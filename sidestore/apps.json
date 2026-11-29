@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.11.1",
-      "versionDate": "2026-11-17T22:59:56.230Z",
-      "versionDescription": "Playback recovers from audio interruptions and service resets instead of stalling: Play is never swallowed, and the restart banner clears only once audio actually starts.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.1/mmdrome.ipa",
+      "version": "1.11.2",
+      "versionDate": "2026-11-29T08:46:35.722Z",
+      "versionDescription": "Shuffle Up next is a plain toggle now: it stays pressable at the end of the queue, so you can arm the next pass.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.2/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.11.2",
+          "buildVersion": "97",
+          "date": "2026-11-29T08:46:35.722Z",
+          "localizedDescription": "Shuffle Up next is a plain toggle now: it stays pressable at the end of the queue, so you can arm the next pass.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.2/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.11.1",
           "buildVersion": "96",
@@ -881,6 +889,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.11.2",
+      "identifier": "ios-v1.11.2",
+      "appID": "com.mmdrome.player",
+      "caption": "Shuffle Up next is a plain toggle now: it stays pressable at the end of the queue, so you can arm the next pass.",
+      "date": "2026-11-29T08:46:35.722Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.11.1",
       "identifier": "ios-v1.11.1",
       "appID": "com.mmdrome.player",
@@ -913,15 +930,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Range sliders: both handles at the right edge can be dragged apart again.",
       "date": "2026-11-14T08:53:49.383Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.9.3",
-      "identifier": "ios-v1.9.3",
-      "appID": "com.mmdrome.player",
-      "caption": "Pausing during a crossfade now stops both songs. Playback resumes from the paused position in the current song.",
-      "date": "2026-11-13T07:34:15.166Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
