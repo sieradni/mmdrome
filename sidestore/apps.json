@@ -27,7 +27,8 @@
           "date": "2026-11-29T09:29:59.453Z",
           "localizedDescription": "Covers now size themselves to your screen: grid cells and artwork panels request sharper renditions on 2x/3x displays (up to 1024), while list rows and low-data mode keep the small ones.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.3/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5268543
         },
         {
           "version": "1.11.2",
