@@ -245,6 +245,41 @@ test('the shuffle pill sits on the Up next header, is gated on a non-empty queue
   await expect.poll(() => playingMediaTime(page), { timeout: 15_000 }).toBeGreaterThan(beforeTime)
 })
 
+test('the shuffle toggle stays pressable with nothing left to reorder', async ({ page }) => {
+  test.setTimeout(120_000)
+  await bootSongLibrary(page, SONGS)
+  await page.waitForTimeout(600)
+
+  // ONE queued song, and it is the audible row: zero rows are still to come, so
+  // a press cannot permute anything. The pill is a TOGGLE that owns every later
+  // repeat-all pass, so it must still be pressable (2026-11-29).
+  await page.locator('[data-track-id]').first().click()
+  await expect(page.getByTestId('mini-player')).toContainText(titleOf('ush-0'))
+  await expect.poll(async () => (await persistedQueue(page)).userQueue.length).toBe(1)
+  await openQueue(page)
+
+  const pill = page.locator('[data-testid="shuffle-user-queue"]')
+  await expect(pill).toBeVisible()
+  await expect(pill).toBeEnabled()
+  await expect(pill).toHaveAttribute('aria-pressed', 'false')
+
+  const before = await persistedQueue(page)
+  await pill.click()
+  // The press flips and persists the switch…
+  await expect(pill).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => settingValue<boolean>(page, 'userQueueShuffle')).toBe(true)
+  // …and writes no queue row, because there is nothing to permute.
+  const after = await persistedQueue(page)
+  expect(after.userQueue, 'the single row is untouched').toEqual(before.userQueue)
+  expect(after.activeIndex, 'the audible row is still the anchor').toBe(before.activeIndex)
+
+  // Always escapable: the lit switch turns off again with the same press.
+  await pill.click()
+  await expect(pill).toHaveAttribute('aria-pressed', 'false')
+  await expect.poll(() => settingValue<boolean>(page, 'userQueueShuffle')).toBe(false)
+  await expect(pill).toBeEnabled()
+})
+
 test('a repeat-all pass that finishes its last song re-enters shuffled and never with the finished song', async ({ page }) => {
   test.setTimeout(150_000)
   await instrumentMedia(page)

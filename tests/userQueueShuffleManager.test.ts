@@ -41,6 +41,27 @@ test('an inert press writes nothing', () => {
   assert.deepEqual(get(queue).userQueue, ['a'])
 })
 
+test('a queue with nothing to reorder still flips the switch (a toggle is never disabled)', () => {
+  userQueueShuffle.set(false)
+  // One row, and it is the audible one: zero rows are still to come, so the
+  // press has nothing to permute. The SWITCH is still a real control — it owns
+  // every later repeat-all pass — so it must flip and persist, and the planner
+  // must keep the write out of the queue (2026-11-29).
+  setQueue({ userQueue: ['a'], activeIndex: 0 })
+  queueManager.toggleUserQueueShuffle()
+  assert.equal(get(userQueueShuffle), true, 'the toggle flips even when there is nothing to shuffle')
+  assert.deepEqual(get(queue).userQueue, ['a'], 'and leaves the section exactly as it was')
+  assert.equal(playQueueWrites.length, 0, 'an inert press writes no queue row')
+
+  // The lit switch is live: the NEXT repeat-all pass reorders once the section
+  // can differ, without another press.
+  setQueue({ userQueue: ['a', 'b', 'c'], activeIndex: 2 })
+  assert.equal(queueManager.reshuffleForWrap('c'), true)
+  assert.notEqual(get(queue).userQueue[0], 'c')
+  assert.equal(playQueueWrites.length, 1)
+  userQueueShuffle.set(false)
+})
+
 test('the switch turns on with one immediate shuffle', () => {
   userQueueShuffle.set(false)
   setQueue({ userQueue: ['a', 'b', 'c', 'd'], activeIndex: 0 })
