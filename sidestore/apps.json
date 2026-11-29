@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.11.3",
-      "versionDate": "2026-11-29T09:29:59.453Z",
-      "versionDescription": "Covers now size themselves to your screen: grid cells and artwork panels request sharper renditions on 2x/3x displays (up to 1024), while list rows and low-data mode keep the small ones.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.3/mmdrome.ipa",
+      "version": "1.11.4",
+      "versionDate": "2026-11-29T09:50:31.008Z",
+      "versionDescription": "Every shuffle control is a proper toggle now: the player and queue shuffle buttons expose their on/off state to assistive tech, matching the Up-next switch.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.4/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.11.4",
+          "buildVersion": "99",
+          "date": "2026-11-29T09:50:31.008Z",
+          "localizedDescription": "Every shuffle control is a proper toggle now: the player and queue shuffle buttons expose their on/off state to assistive tech, matching the Up-next switch.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.4/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.11.3",
           "buildVersion": "98",
@@ -899,6 +907,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.11.4",
+      "identifier": "ios-v1.11.4",
+      "appID": "com.mmdrome.player",
+      "caption": "Every shuffle control is a proper toggle now: the player and queue shuffle buttons expose their on/off state to assistive tech, matching the",
+      "date": "2026-11-29T09:50:31.008Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.11.3",
       "identifier": "ios-v1.11.3",
       "appID": "com.mmdrome.player",
@@ -931,15 +948,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Search understands Japanese: type tuyu or tsuyu to find ツユ, in the library, the auto queue and file matching.",
       "date": "2026-11-16T08:07:07.241Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.10.0",
-      "identifier": "ios-v1.10.0",
-      "appID": "com.mmdrome.player",
-      "caption": "Queue: shuffle Up next from its header, and repeat-all now begins each new pass in a fresh order.",
-      "date": "2026-11-16T02:34:11.820Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
