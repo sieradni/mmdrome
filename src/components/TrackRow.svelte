@@ -176,7 +176,7 @@
         </span>
       </span>
     {/if}
-    <LazyThumb {track} {windowed} wrapperClass="h-10 w-10 flex-shrink-0 rounded" />
+    <LazyThumb {track} cssPx={40} {windowed} wrapperClass="h-10 w-10 flex-shrink-0 rounded" />
     <div class="min-w-0 flex-1">
       <p class="truncate text-sm text-primary">
         {#if highlightTokens.length > 0}

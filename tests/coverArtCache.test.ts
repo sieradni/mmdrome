@@ -8,7 +8,8 @@
 
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { coverLadderUrls, COVER_FALLBACK_SIZES, getCoverUrl, noteCoverLoaded, hasCoverBeenLoaded, LOADED_URL_MEMORY_CAP } from '../src/lib/coverArtCache'
+import { coverLadderUrls, getCoverUrl, noteCoverLoaded, hasCoverBeenLoaded, LOADED_URL_MEMORY_CAP } from '../src/lib/coverArtCache'
+import { CANONICAL_THUMB_SIZES } from '../src/lib/coverSizes'
 import type { Track } from '../src/stores/appState'
 import type { NavidromeConfig } from '../src/lib/navidromeApi'
 
@@ -51,8 +52,22 @@ test('every ladder URL is distinct (canonical sizes only, no duplicate attempts)
   assert.ok(ladder.every((u) => u.includes('getCoverArt.view')), 'all attempts are cover-art URLs')
 })
 
-test('COVER_FALLBACK_SIZES is descending and canonical', () => {
-  assert.deepEqual([...COVER_FALLBACK_SIZES], [512, 256, 128, 96])
+test('the ladder is the canonical size ladder, descending (DPR pass: 768/1024 added)', () => {
+  assert.deepEqual([...CANONICAL_THUMB_SIZES], [1024, 768, 512, 256, 128, 96])
+})
+
+test('a hero-sized request walks the whole extended ladder', () => {
+  const ladder = coverLadderUrls(track('t-hero'), cfg, 1024)
+  assert.equal(ladder.length, 6, 'every canonical step, 1024 down to 96')
+  assert.equal(ladder[0], getCoverUrl(track('t-hero'), cfg, 1024))
+  assert.equal(ladder[1], getCoverUrl(track('t-hero'), cfg, 768))
+  assert.equal(ladder[ladder.length - 1], getCoverUrl(track('t-hero'), cfg, 96))
+})
+
+test('an off-ladder request never asks for a bigger rendition than it was given', () => {
+  const ladder = coverLadderUrls(track('t-off'), cfg, 500)
+  assert.ok(!ladder.includes(getCoverUrl(track('t-off'), cfg, 512)), '512 is above the request — no upsizing on failure')
+  assert.equal(ladder[0], getCoverUrl(track('t-off'), cfg, 256))
 })
 
 // --- The immutable cover path (hash-suffixed id preference + key) -----------

@@ -294,7 +294,7 @@
                 {@const libraryTrack = pushLibraryTracks.get(t.trackId)!}
                 <PushTrackSummary track={t} onopen={() => { detailTrack = libraryTrack }}>
                   {#snippet thumbnail()}
-                    <LazyThumb track={libraryTrack} size={96} wrapperClass="h-full w-full" />
+                    <LazyThumb track={libraryTrack} cssPx={64} wrapperClass="h-full w-full" />
                   {/snippet}
                 </PushTrackSummary>
               {:else}

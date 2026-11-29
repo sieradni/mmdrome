@@ -3,7 +3,7 @@
   import { library, metadataCache, autoQueueScope, currentTrack } from '../stores/appState'
   import { saveViewState, restoreViewState } from '../lib/viewState'
   import { ESTIMATED_ROW_H, computeWindow, endOffsetPx, scrollTopForIndex, startOffsetPx } from '../lib/virtualWindow'
-  import { computeGridWindow, endGapPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
+  import { computeGridWindow, endGapPx, gridCellCssPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
   import { libraryFilters, applyFilterSort, makeGroupAggregates, clearAllLibraryFilters } from '../lib/libraryFilters'
   import { filterRuleSetActive } from '../lib/filterCore'
@@ -96,6 +96,12 @@
   let gridWin = $state({ startCell: 0, endCell: 0, startRow: 0, endRow: 0 })
   let gridRowPx = $state(260)
   let gridCols = $state(2)
+  /** The scroller's CSS width — the grid is full-width with `px-4`/`gap-4`, so
+   *  one cell is `gridCellCssPx` (gridWindow.ts). Seeded from the viewport so
+   *  the FIRST window's covers already request the right rendition (a 0-width
+   *  seed would ask 96 and then upsize every cell). */
+  let gridViewportW = $state(typeof window === 'undefined' ? 0 : window.innerWidth)
+  let gridCellPx = $derived(gridCellCssPx({ viewportWidth: gridViewportW, cols: gridCols }))
   let renderedGroups = $derived(visibleGroups.slice(gridWin.startCell, gridWin.endCell))
   let gridTopGap = $derived(startGapPx(gridWin, { totalCells: visibleGroups.length, cols: gridCols, rowPx: gridRowPx, gridPadTop: 0 }))
   let gridBottomGap = $derived(endGapPx(gridWin, { totalCells: visibleGroups.length, cols: gridCols, rowPx: gridRowPx, gridPadTop: 0 }))
@@ -375,7 +381,7 @@
     <div class="border-b border-white/10 px-4 py-3">
       <h2 class="text-xs font-medium uppercase tracking-wider text-muted">Artists · {visibleGroups.length}</h2>
     </div>
-    <div bind:this={scrollContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24"
+    <div bind:this={scrollContainer} bind:clientWidth={gridViewportW} class="flex-1 overflow-y-auto overflow-anchor-none pb-24"
          onscroll={gridMachine.onScroll}>
       <div style="height:{gridTopGap}px" aria-hidden="true"></div>
       <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -386,7 +392,7 @@
             class="group text-left transition-transform hover:scale-[1.02]"
             use:contextMenuTrigger={{ onOpen: (position, trigger) => openArtistMenu(group, position, trigger) }}
           >
-            <LazyThumb track={group.tracks.find(t => t.trackId === group.thumbnailTrackId) || group.tracks[0]} size={256} windowed wrapperClass="mb-2 aspect-square w-full rounded-lg" />
+            <LazyThumb track={group.tracks.find(t => t.trackId === group.thumbnailTrackId) || group.tracks[0]} cssPx={gridCellPx} surface="grid" windowed wrapperClass="mb-2 aspect-square w-full rounded-lg" />
             <p class="truncate text-sm font-bold text-primary">
               {#if searchTokens.length > 0}
                 {#each fieldSegs(group.artist) as seg, i (i)}{#if seg.match}<mark class="rounded-sm bg-yellow-300/40 px-0 text-primary">{seg.text}</mark>{:else}{seg.text}{/if}{/each}

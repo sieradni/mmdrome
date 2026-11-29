@@ -717,7 +717,7 @@
         </div>
       {/if}
       {#if $currentTrack}
-      <LazyThumb track={$currentTrack} size={128} wrapperClass="h-12 w-12 flex-shrink-0 rounded-md" />
+      <LazyThumb track={$currentTrack} cssPx={48} wrapperClass="h-12 w-12 flex-shrink-0 rounded-md" />
         <div class="min-w-0 flex-1">
           <p class="truncate text-base font-medium text-primary">{$currentTrack.title}</p>
           <p class="truncate text-sm text-muted">{$currentTrack.artist}</p>
@@ -804,7 +804,7 @@
               class="relative aspect-square w-full max-w-sm overflow-hidden rounded-2xl bg-surface-hover shadow-2xl"
               use:contextMenuTrigger={{ onOpen: openCurrentTrackMenu }}
             >
-              <LazyThumb track={$currentTrack} size={512} wrapperClass="h-full w-full" />
+              <LazyThumb track={$currentTrack} cssPx={384} surface="hero" wrapperClass="h-full w-full" />
               {#if $playbackState === 'buffering'}
                 <!-- Absolute overlay: no layout impact. A soft scrim + ring keeps
                   it clearly visible without shouting over the artwork. -->

@@ -1,5 +1,6 @@
 import { buildCoverArtUrl, requestableCoverArtId, type NavidromeConfig } from './navidromeApi'
 import type { Track } from '../stores/appState'
+import { CANONICAL_THUMB_SIZES } from './coverSizes'
 
 const urlCache = new Map<string, string>()
 
@@ -35,12 +36,11 @@ export function microCoverUrl(track: Track, config: NavidromeConfig): string {
 }
 
 /**
- * Canonical thumbnail sizes, descending — the fallback ladder LazyThumb walks
- * when a larger rendition fails (A13 keeps this list canonical so the server's
- * resize cache is reused). Single source for the ladder so LazyThumb and any
- * future consumer can never disagree on the step order.
+ * The failure walk IS the canonical size ladder (`coverSizes.ts`): descending
+ * steps, every one a canonical size so a fallback attempt is still a server
+ * resize-cache hit (A13). One source — the request path (`chooseThumbSize`)
+ * and this walk can never disagree on the order.
  */
-export const COVER_FALLBACK_SIZES = [512, 256, 128, 96] as const
 
 /**
  * Pure ladder builder: the FULL ordered list of cover-art URLs to attempt for
@@ -55,7 +55,7 @@ export function coverLadderUrls(
   config: NavidromeConfig,
   requested: number,
 ): string[] {
-  const ladder = COVER_FALLBACK_SIZES.filter((s) => s <= requested)
+  const ladder = CANONICAL_THUMB_SIZES.filter((s) => s <= requested)
   const attempts: string[] = []
   for (const s of ladder) {
     const url = getCoverUrl(track, config, s)

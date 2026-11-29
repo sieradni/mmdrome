@@ -16,14 +16,16 @@
  * format — never a silent downgrade.
  */
 
+import { stepDownThumbSize, type ThumbSurface } from './coverSizes'
+
 export type TranscodeMode = 'off' | 'lowData' | 'always'
 
 /** The formats Navidrome ships built-in transcode commands for (consts.go). */
 export const BUILTIN_TRANSCODE_FORMATS = ['opus', 'mp3', 'aac', 'flac'] as const
 
-/** Canonical cover sizes — Navidrome caches resizes per size, so arbitrary
- *  values would trigger one-off resize jobs. Stick to these. */
-export type CanonicalThumbSize = 96 | 128 | 256 | 512
+/** Canonical cover sizes + the DPR-aware chooser live in `coverSizes.ts` —
+ *  the one ladder (Navidrome caches resizes per size, so arbitrary values
+ *  would trigger one-off resize jobs). */
 
 /** Server fallback constant (consts.fallbackBitrate) — kept for UI hints. */
 export const SERVER_FALLBACK_BITRATE = 256
@@ -78,28 +80,34 @@ export function isLosslessTranscodeFormat(format: string): boolean {
 }
 
 export interface ThumbSizeInput {
-  /** The context's canonical size (128 rows / 256 grids / 512 now-playing). */
+  /** The canonical size `chooseThumbSize` resolved for this surface (CSS size
+   *  × device pixel ratio, snapped to the ladder). */
   size: number
   lowDataActive: boolean
+  /** The surface family — `hero` art is the one LDM never softens. */
+  surface?: ThumbSurface
 }
 
 /**
- * LDM steps thumbnails DOWN one canonical level (256→128, 128→96); 96 stays.
- * **512 is EXEMPT (2026-09-23 user decision): Now Playing hero art never
- * softens.** The brief removal of the whole step-down was reverted when the
- * cost was quantified — rows+grids carry ~4 MB on a cold full-library browse
- * (grids dominate), real bytes on a metered connection — while the 512
- * exemption keeps the most quality-sensitive surface (the enlarged artwork
- * panel) out of the trade. Rows are 40 px CSS and grids downscale heavily,
- * so their step is invisible in practice. Returns canonical sizes only so
- * the server's disk-cached resizes are reused.
+ * LDM steps a cover request DOWN one canonical level (1024→768→512→256→128→
+ * 96; 96 floors). **Hero art is EXEMPT (2026-09-23 user decision, kept through
+ * the 2026-11-29 DPR pass): Now Playing / Detail / Track Options never
+ * soften.**
+ *
+ * The exemption used to be numeric ("512 and up"), which stopped being
+ * meaningful once DPR-aware sizing made a GRID CELL ask for 512 on 2x/3x
+ * devices: the number could no longer tell the hero panel from bulk art, and
+ * a numeric exemption would have silently disabled the data saver on exactly
+ * the surfaces it was quantified for (rows+grids carry the ~4 MB cold
+ * full-library browse). It is the SURFACE's rule now, so a grid's 512 steps
+ * to 256 while the hero keeps its pixels.
+ *
+ * Returns canonical sizes only so the server's disk-cached resizes are reused.
  */
 export function effectiveThumbSize(input: ThumbSizeInput): number {
   if (!input.lowDataActive) return input.size
-  if (input.size >= 512) return 512
-  if (input.size >= 256) return 128
-  if (input.size >= 128) return 96
-  return input.size
+  if (input.surface === 'hero') return input.size
+  return stepDownThumbSize(input.size)
 }
 
 export interface ThumbSwapInput {

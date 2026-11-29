@@ -17,6 +17,7 @@ import {
   startGapPx,
   endGapPx,
   scrollTopForCell,
+  gridCellCssPx,
 } from '../src/lib/gridWindow'
 
 // A 2-col grid, 100 px rows (90 px cell + 10 gap), 12 px top pad.
@@ -36,6 +37,15 @@ test('computeGridWindow: row-exact cut, FIXED window size', () => {
   // Mid-list, a DIFFERENT scrollTop renders the SAME row count.
   const w2 = computeGridWindow({ ...G, scrollTop: 12_345, viewportH: 700 })
   assert.equal(w2.endRow - w2.startRow, w.endRow - w.startRow)
+})
+
+test('gridCellCssPx: the cell width covers are sized from (padding + gaps out)', () => {
+  // The 2-col phone case: (390 − 32 padding − 16 gap) / 2 = 171 CSS px.
+  assert.equal(gridCellCssPx({ viewportWidth: 390, cols: 2 }), 171)
+  // The 5-col desktop case: (1440 − 32 − 4×16) / 5 = 268.8.
+  assert.ok(Math.abs(gridCellCssPx({ viewportWidth: 1440, cols: 5 }) - 268.8) < 1e-9)
+  assert.equal(gridCellCssPx({ viewportWidth: 0, cols: 2 }), 0, 'not laid out yet — the caller seeds from the viewport')
+  assert.equal(gridCellCssPx({ viewportWidth: 390, cols: 0 }), 358, 'a corrupt column count collapses to one column')
 })
 
 test('computeGridWindow: clamps at both ends', () => {

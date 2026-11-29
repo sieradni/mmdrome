@@ -107,17 +107,21 @@ test('isLosslessTranscodeFormat: flac/wav/alac yes, opus/mp3/aac no', () => {
   assert.equal(isLosslessTranscodeFormat('aac'), false)
 })
 
-// ── effectiveThumbSize (LDM step-down, 512 EXEMPT per the 2026-09-23 decision) ──
+// ── effectiveThumbSize (LDM step-down; HERO art exempt per the 2026-09-23 decision) ──
 
-test('effectiveThumbSize: steps down one canonical level under LDM, 512 exempt', () => {
-  assert.equal(effectiveThumbSize({ size: 512, lowDataActive: true }), 512, 'Now Playing hero art never softens (2026-09-23 decision)')
+test('effectiveThumbSize: steps down one canonical level under LDM, hero art exempt', () => {
+  assert.equal(effectiveThumbSize({ size: 1024, lowDataActive: true, surface: 'hero' }), 1024, 'the DPR ladder top (a 384 px panel at 3x) never softens')
+  assert.equal(effectiveThumbSize({ size: 768, lowDataActive: true, surface: 'hero' }), 768)
+  assert.equal(effectiveThumbSize({ size: 512, lowDataActive: true, surface: 'hero' }), 512, 'Now Playing hero art never softens (2026-09-23 decision)')
+  assert.equal(effectiveThumbSize({ size: 512, lowDataActive: true, surface: 'grid' }), 256, 'the exemption is the SURFACE, not the number: a 2x/3x grid cell asking 512 is bulk art and still steps down')
   assert.equal(effectiveThumbSize({ size: 256, lowDataActive: true }), 128)
-  assert.equal(effectiveThumbSize({ size: 128, lowDataActive: true }), 96)
+  assert.equal(effectiveThumbSize({ size: 128, lowDataActive: true, surface: 'row' }), 96)
   assert.equal(effectiveThumbSize({ size: 96, lowDataActive: true }), 96, '96 floors — no smaller canonical size exists')
 })
 
 test('effectiveThumbSize: unchanged when LDM is off', () => {
-  assert.equal(effectiveThumbSize({ size: 512, lowDataActive: false }), 512)
+  assert.equal(effectiveThumbSize({ size: 1024, lowDataActive: false, surface: 'hero' }), 1024)
+  assert.equal(effectiveThumbSize({ size: 512, lowDataActive: false, surface: 'grid' }), 512)
   assert.equal(effectiveThumbSize({ size: 128, lowDataActive: false }), 128)
 })
 

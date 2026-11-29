@@ -57,6 +57,31 @@ export function clampGridRowPx(rowPx: number): number {
  *  layout. This ladder exists only for tests + doc clarity. */
 export const GRID_COLUMN_LADDER = [1, 2, 3, 4, 5]
 
+/** The grid's own inline box: `px-4` on the grid element (16 px each side). */
+export const GRID_INLINE_PAD_PX = 32
+/** `gap-4` between cells. */
+export const GRID_CELL_GAP_PX = 16
+
+/**
+ * The CSS width of one square cover CELL in the current breakpoint: the
+ * scroller's inline size minus the grid's padding and gaps, split by the
+ * MEASURED column count (`syncGridCols` — never re-derived from breakpoints
+ * here, so this can never disagree with the layout).
+ *
+ * Covers are sized from this (`LazyThumb cssPx`), so it must be the cell's real
+ * layout width rather than a per-surface guess: the same grid renders ~136 px
+ * cells on a 320 px phone and ~268 px cells on a 1440 px desktop, and a single
+ * hardcoded hint either softens the big end or over-fetches the small end.
+ * Returns 0 when the box is not laid out yet — callers seed from the viewport
+ * so that is a first-frame-only case.
+ */
+export function gridCellCssPx(opts: { viewportWidth: number; cols: number }): number {
+  if (!Number.isFinite(opts.viewportWidth) || opts.viewportWidth <= 0) return 0
+  const cols = Number.isFinite(opts.cols) && opts.cols >= 1 ? Math.floor(opts.cols) : 1
+  const cell = (opts.viewportWidth - GRID_INLINE_PAD_PX - GRID_CELL_GAP_PX * (cols - 1)) / cols
+  return cell > 0 ? cell : 0
+}
+
 export interface GridWindowState {
   /** First rendered CELL index (a multiple of cols). */
   startCell: number

@@ -5,20 +5,32 @@
   import { requestThumb, cancelThumb } from '../lib/thumbLoader'
   import { effectiveLowData } from '../lib/networkMode'
   import { effectiveThumbSize, shouldSwapThumbSize } from '../lib/transcodePolicy'
+  import { chooseThumbSize, type ThumbSurface } from '../lib/coverSizes'
+  import { devicePixelRatio } from '../lib/devicePixelRatio'
 import { thumbFlowGestureActive } from '../lib/thumbFlow'
   import { coverStatsRecord } from '../lib/coverStats'
   import { createCoverLoadTiming } from '../lib/coverLoadTiming'
   import type { Track } from '../stores/appState'
 
-  let { track, wrapperClass = '', size = 128, windowed = false }: { track: Track; wrapperClass?: string; size?: 96 | 128 | 256 | 512; windowed?: boolean } = $props()
+  let { track, wrapperClass = '', cssPx, surface = 'row', windowed = false }: { track: Track; wrapperClass?: string; cssPx: number; surface?: ThumbSurface; windowed?: boolean } = $props()
+
+  /** The rendition this box wants on THIS display: the rendered CSS size × the
+   *  live device pixel ratio, snapped to a canonical ladder step
+   *  (`coverSizes.ts` — `surface` picks the density rule: rows/hero chase
+   *  device pixels, grids cap at 2x and may undershoot 20% for bytes). A DPR
+   *  change (another display, page zoom) re-derives through the same upsize
+   *  path as an LDM release. */
+  let chosenSize = $derived(chooseThumbSize({ cssPx, dpr: $devicePixelRatio, surface }))
 
   /** Blur the micro only when its 32 px source is genuinely UPSCALED into the
-   *  target (grid cells 256/512 — the wash is the point there, and the upscale
-   *  needs hiding). Row thumbs (96/128 → 40 px CSS) render the micro ~1:1 or
-   *  downscaled: an unblurred 32 px upscale of a 40 px box reads as an
+   *  chosen rendition (grid cells/hero — the wash is the point there, and the
+   *  upscale needs hiding). Row thumbs (96/128 → 40 px CSS) render the micro
+   *  ~1:1 or downscaled: an unblurred 32 px upscale of a 40 px box reads as an
    *  intentional soft thumbnail, and the blur was a per-loading-row filter
-   *  surface paid during exactly the landing bursts (P4, 2026-09-23). */
-  let blurMicro = $derived(size >= 256)
+   *  surface paid during exactly the landing bursts (P4, 2026-09-23). Keyed on
+   *  the CHOSEN size, not the LDM-effective one: an LDM step must not bare the
+   *  pixelation the blur exists to hide. */
+  let blurMicro = $derived(chosenSize >= 256)
 
   let visible = $state(false)
   /** The loader's cached-lane claim at arm time: the cover URL already loaded
@@ -83,16 +95,17 @@ import { thumbFlowGestureActive } from '../lib/thumbFlow'
     coverStatsRecord({ role: 'main', size: renderTarget, ladderStep, loadMs, outcome })
   }
 
-  // LDM steps the thumbnail down one canonical level (256→128, 128→96) — the
-  // quantified data saving (~4 MB on a cold full-library browse; grids
-  // dominate) with 512 EXEMPT (2026-09-23 decision: Now Playing hero art
-  // never softens; row thumbs are 40 px CSS and grids downscale heavily, so
-  // their step is invisible). The derived chain re-derives the URL when the
+  // LDM steps a cover request down one canonical level — the quantified data
+  // saving (~4 MB on a cold full-library browse; grids dominate). HERO ART IS
+  // EXEMPT (2026-09-23 decision): Now Playing / Detail / Track Options never
+  // soften. The exemption rides the `surface`, not the number, because
+  // DPR-aware sizing makes grid cells ask for 512 too (2x/3x) while bulk art
+  // must still step down. The derived chain re-derives the URL when the
   // effective mode flips. A track/config change restarts the ladder (the
   // fallback icon must never outlive its failure — the stale-snapshot cover
   // bug); the FAILURE ladder still only steps down after a URL fails.
   let lowDataActive = $derived($effectiveLowData)
-  let effectiveSize = $derived(effectiveThumbSize({ size, lowDataActive }))
+  let effectiveSize = $derived(effectiveThumbSize({ size: chosenSize, lowDataActive, surface }))
 
   /** The size the row's cover was last RENDERED with — the render-derived
    *  variant of `displayedSize`. When LDM toggles, the wanted size changes;
