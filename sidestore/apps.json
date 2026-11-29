@@ -27,7 +27,8 @@
           "date": "2026-11-29T09:50:31.008Z",
           "localizedDescription": "Every shuffle control is a proper toggle now: the player and queue shuffle buttons expose their on/off state to assistive tech, matching the Up-next switch.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.4/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5268620
         },
         {
           "version": "1.11.3",
