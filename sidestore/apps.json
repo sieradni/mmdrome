@@ -27,7 +27,8 @@
           "date": "2026-12-06T03:21:52.575Z",
           "localizedDescription": "Search finds a track by credits that exist only in its file's tags or description, and Settings → Library has a one-time tag refresh that never re-links files.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.5/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5270086
         },
         {
           "version": "1.11.4",
