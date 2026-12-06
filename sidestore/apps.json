@@ -16,11 +16,20 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.11.4",
-      "versionDate": "2026-11-29T09:50:31.008Z",
-      "versionDescription": "Every shuffle control is a proper toggle now: the player and queue shuffle buttons expose their on/off state to assistive tech, matching the Up-next switch.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.4/mmdrome.ipa",
+      "version": "1.11.5",
+      "versionDate": "2026-12-06T03:21:52.575Z",
+      "versionDescription": "Search finds a track by credits that exist only in its file's tags or description, and Settings → Library has a one-time tag refresh that never re-links files.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.5/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.11.5",
+          "buildVersion": "100",
+          "date": "2026-12-06T03:21:52.575Z",
+          "localizedDescription": "Search finds a track by credits that exist only in its file's tags or description, and Settings → Library has a one-time tag refresh that never re-links files.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.5/mmdrome.ipa",
+          "minOSVersion": "15.0",
+          "size": 5270086
+        },
         {
           "version": "1.11.4",
           "buildVersion": "99",
@@ -908,6 +917,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.11.5",
+      "identifier": "ios-v1.11.5",
+      "appID": "com.mmdrome.player",
+      "caption": "Search finds a track by credits that exist only in its file's tags or description, and Settings → Library has a one-time tag refresh that ne",
+      "date": "2026-12-06T03:21:52.575Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.11.4",
       "identifier": "ios-v1.11.4",
       "appID": "com.mmdrome.player",
@@ -940,15 +958,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Playback recovers from audio interruptions and service resets instead of stalling: Play is never swallowed, and the restart banner clears on",
       "date": "2026-11-17T22:59:56.230Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.11.0",
-      "identifier": "ios-v1.11.0",
-      "appID": "com.mmdrome.player",
-      "caption": "Search understands Japanese: type tuyu or tsuyu to find ツユ, in the library, the auto queue and file matching.",
-      "date": "2026-11-16T08:07:07.241Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
