@@ -165,7 +165,10 @@ export function matchesAutoQueueFilters(
 
   if (filters.searchQuery) {
     const tokens = parseSearchQuery(filters.searchQuery)
-    if (tokens.length > 0 && !trackMatchesQuery(track, tokens)) return false
+    // Same extras the library search reads (`LocalMetadataStore.searchText`),
+    // via the map this predicate already receives — so the queue's search can
+    // never mean something different from the Songs box.
+    if (tokens.length > 0 && !trackMatchesQuery(track, tokens, meta.get(track.trackId)?.searchText)) return false
   }
 
   return true

@@ -35,6 +35,12 @@ export interface Track {
   duration: number
   fileType: "mp3" | "flac" | "m4a" | "ogg" | "opus" | "wav" | "aac" | "aiff" | "wma"
   composer?: string
+  /** Role credits the server already reports (OpenSubsonic song fields) —
+   *  searchable like composer, and often the only place a credit exists for
+   *  files whose tags omit it. */
+  lyricist?: string
+  producer?: string
+  performer?: string
   bitrate?: number
   size?: number
   createdAt?: number
@@ -935,6 +941,9 @@ export function seedNavidromeFeedback(tracks: Track[]): void {
       // a later orphan never carries a stale identity.
       title: existing?.syncStatus === 'pending_sync' ? existing.title : t.title,
       artist: existing?.syncStatus === 'pending_sync' ? existing.artist : t.artist,
+      // Search-only text comes from the FILE tags, not from this seed — carry it
+      // through or a server reconnect silently un-indexes every file credit.
+      searchText: existing?.searchText,
     }
     updates.push(next)
   }

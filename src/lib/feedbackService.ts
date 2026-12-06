@@ -63,6 +63,9 @@ export function commitFeedback(track: Track, rating: number, loved: boolean): vo
       // title+artist evidence and the dialog can name it.
       title: track.title,
       artist: track.artist,
+      // Search-only text belongs to the bound FILE's tags: a rating edit must
+      // carry it through, or the track loses its file credits from search.
+      searchText: existing?.searchText,
     }
     updateMetadata(meta)
     // prevRating lets the mirror clear a prior rating when it's actually being
@@ -91,6 +94,7 @@ export function commitFeedback(track: Track, rating: number, loved: boolean): vo
     ignored: existing?.ignored,
     title: track.title,
     artist: track.artist,
+    searchText: existing?.searchText,
   }
   updateMetadata(meta)
 

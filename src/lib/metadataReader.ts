@@ -1,6 +1,13 @@
 import { webdavFetch, authHeaders, buildWebdavUrl, stripBasePath } from "./webdavUtils"
 import { getTagLib } from "./taglibSingleton"
 import { popmToLocalRating } from "./tagWriter"
+import {
+  collectTagText,
+  COMPOSER_TAG_KEYS,
+  DESCRIPTION_TAG_KEYS,
+  LYRICIST_TAG_KEYS,
+  PRODUCER_TAG_KEYS,
+} from "./searchTextCore"
 import type { WebdavFileEntry } from "./db"
 
 const METADATA_FETCH_TIMEOUT = 30000
@@ -300,6 +307,17 @@ export interface FileMetadata {
   year?: number
   /** Audio duration in seconds; absent means taglib had no usable duration. */
   duration?: number
+  // ── Search-only extras (2026-12-06) ─────────────────────────────────
+  // Read from the SAME taglib pass (zero extra requests), stored on the tag
+  // cache entry via `metadata`, and projected onto the bound row as
+  // `searchText` by `searchTextCore`. They are deliberately NOT part of
+  // `metadataToTags`: matching/scoring must keep reading identity evidence only.
+  composer?: string
+  lyricist?: string
+  producer?: string
+  /** Free-text description/synopsis — where a file may carry its credits
+   *  (e.g. `Composer: PSYQUI`) with no role tag at all. */
+  description?: string
 }
 
 function firstPropValue(value: unknown): string | undefined {
@@ -345,6 +363,10 @@ export async function extractMetadataFromBuffer(
   let trackNumber: number | undefined
   let year: number | undefined
   let duration: number | undefined
+  let composer: string | undefined
+  let lyricist: string | undefined
+  let producer: string | undefined
+  let description: string | undefined
 
   const taglib = await getTagLib()
   const file = await taglib.open(new Uint8Array(buffer))
@@ -380,6 +402,16 @@ export async function extractMetadataFromBuffer(
 
     comments = getPropValue(props, ['COMMENTS', 'COMMENT']) ?? ''
 
+    // Search-only extras: unlike the identity fields above these gather EVERY
+    // alias (a file can hold the same credit in more than one frame). Keep
+    // `comments` untouched — the File Comments panel and push reconciliation
+    // own that value, and overwriting it with a description would change what
+    // a push writes.
+    composer = collectTagText(props, COMPOSER_TAG_KEYS)
+    lyricist = collectTagText(props, LYRICIST_TAG_KEYS)
+    producer = collectTagText(props, PRODUCER_TAG_KEYS)
+    description = collectTagText(props, DESCRIPTION_TAG_KEYS)
+
     title = getPropValue(props, ['TITLE'])
     artist = getPropValue(props, ['ARTIST'])
     album = getPropValue(props, ['ALBUM'])
@@ -411,9 +443,29 @@ export async function extractMetadataFromBuffer(
       rating,
       loved,
       comments: comments || undefined,
+      // Search extras + the exact keys they arrived under, so a tag dump can
+      // prove which alias a server/format actually uses.
+      searchExtras: { composer, lyricist, producer, description },
+      searchExtraKeys: Object.keys(props).filter((k) =>
+        /^(COMPOSER|TCOM|©wrt|WRITER|LYRICIST|TEXT|TEXTWRITER|PRODUCER|TPRO|TIPL|PRODUCEDBY|DESCRIPTION|SYNOPSIS|LONGDESCRIPTION|©cmt)$/i.test(k.replace(/\s+/g, '')),
+      ),
     })
 
-    return { rating, loved, comments: comments || undefined, title, artist, album, trackNumber, year, duration }
+    return {
+      rating,
+      loved,
+      comments: comments || undefined,
+      title,
+      artist,
+      album,
+      trackNumber,
+      year,
+      duration,
+      composer,
+      lyricist,
+      producer,
+      description,
+    }
   } catch (err) {
     console.warn(`[metadata-reader] TagLib parse error for ${fileType}:`, err)
     throw err

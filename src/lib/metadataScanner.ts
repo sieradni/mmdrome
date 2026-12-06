@@ -8,6 +8,7 @@ import { saveWebdavFileIndex, clearWebdavFileIndex, clearAllMetadata, clearAllWe
 import type { LocalMetadataStore, FileTagCacheEntry } from "./db"
 import { buildWebdavFileIndexDetailed, readFileMetadata } from "./metadataReader"
 import { parseSearchQuery, fieldsMatchQuery } from "./searchCore"
+import { applySearchText, searchTextOf } from "./searchTextCore"
 import {
   matchTrackToWebdav,
   matchTrackToWebdavCandidates,
@@ -112,7 +113,12 @@ export function __resetScannerState(): void {
   tagProbeGen = 0
   tagProbePromise = null
   tagProbePromiseGeneration = null
-  tagProbeState.set({ active: false, done: 0, remaining: 0, revision: 0, resolved: 0 })
+  forceProbePaths = null
+  probeBind = true
+  probeKeepOnFailure = false
+  probeMode = 'bind'
+  probeFailures = 0
+  tagProbeState.set({ active: false, done: 0, remaining: 0, revision: 0, resolved: 0, mode: 'bind', failures: 0 })
 }
 
 const CONCURRENCY = 6
@@ -476,9 +482,26 @@ export interface TagProbeState {
   /** Tracks auto-bound by THIS probe run, so the scan result line can
    *  reconcile "no safe match" rows that the post-scan probe resolved. */
   resolved: number
+  /** `bind` = the ordinary probe (may auto-bind a file to its song); `refresh`
+   *  = the explicit search-metadata refresh, which only caches metadata and
+   *  re-stamps search text. The status line reads this so a refresh can never
+   *  claim "N matched" — it binds nothing. */
+  mode: TagProbeMode
+  /** Files whose re-read failed in THIS run (refresh reports them honestly). */
+  failures: number
 }
 
-export const tagProbeState = writable<TagProbeState>({ active: false, done: 0, remaining: 0, revision: 0, resolved: 0 })
+export type TagProbeMode = 'bind' | 'refresh'
+
+export const tagProbeState = writable<TagProbeState>({
+  active: false,
+  done: 0,
+  remaining: 0,
+  revision: 0,
+  resolved: 0,
+  mode: 'bind',
+  failures: 0,
+})
 
 // Native pays per-request TLS/radio latency that the browser hides with
 // keep-alive, so it needs more in-flight reads to reach the same throughput;
@@ -500,6 +523,16 @@ let tagProbePromiseGeneration: number | null = null
 let tagCachePersistence: Promise<void> = Promise.resolve()
 /** Force re-read for specific paths on next probe (Refresh / per-row Retry) */
 let forceProbePaths: Set<string> | null = null
+// Per-run probe policy (set when the operation starts, cleared in its finally).
+// `probeBind = false` is the search-metadata refresh's structural guarantee: it
+// caches metadata + re-stamps search text and NEVER binds, releases or heals.
+let probeBind = true
+// `probeKeepOnFailure = true` keeps a prior good cache entry when a forced
+// re-read fails, so an offline/cancelled refresh cannot blank the tag evidence
+// the File Matching auditor and the matcher read.
+let probeKeepOnFailure = false
+let probeMode: TagProbeMode = 'bind'
+let probeFailures = 0
 
 function fileTagId(baseKey: string, path: string): string {
   return `${baseKey}\u0000${path}`
@@ -542,6 +575,40 @@ async function pruneTagCacheForIndex(
   return new Map(pruned.kept.map((entry) => [entry.path, entry]))
 }
 
+/**
+ * Re-stamp the search-only extras text (derived from a file read) onto every
+ * row that file backs. This is the ONE place file tags reach search.
+ *
+ * Only `searchText` changes — rating/loved/comments/syncStatus/identity are
+ * copied through untouched, which is what lets this run on a pending-edit row
+ * without violating the scan's "never rewrite what the row holds" rule. A read
+ * that yields no extras text leaves any existing value alone (a vanished
+ * description must not silently unsearch a track).
+ *
+ * `ownersByPath` is the probe's prebuilt path → trackIds index; without it the
+ * handful of single-file paths (bind/re-read) resolve their owner here.
+ */
+function projectSearchText(
+  path: string,
+  meta: FileMetadata,
+  ownersByPath?: Map<string, string[]>,
+): void {
+  if (!searchTextOf(meta)) return
+  const known = ownersByPath?.get(path)
+  if (ownersByPath && !known) return
+  const ids = known ?? [...get(metadataCache).values()]
+    .filter((row) => row.webdavPath === path)
+    .map((row) => row.trackId)
+  for (const id of ids) {
+    // Re-read the LIVE row per id: a rating edit/dismissal may have landed
+    // while the read was in flight, and the projection must build on it.
+    const row = get(metadataCache).get(id)
+    if (!row) continue
+    const next = applySearchText(row, meta)
+    if (next !== row) updateMetadata(next)
+  }
+}
+
 /** Attach a file binding to a row and change NOTHING else — the one write a
  *  scan may apply to a row that carries an un-pushed local edit. The edit's own
  *  values ARE the row (rating/loved/comments/syncStatus/ignored survive
@@ -549,20 +616,26 @@ async function pruneTagCacheForIndex(
  *  pushed, so refusing it left the user with a manual pick as their only
  *  recovery (2026-10-27 field report) — while never rewriting what the row is
  *  holding. `matchSource` is cleared because the binding written here is the
- *  scan's own automatic one (a manual row never reaches these call sites). */
+ *  scan's own automatic one (a manual row never reaches these call sites).
+ *
+ * The read's search text rides along (it is search-only, so it cannot disturb
+ * the edit) — otherwise a linked pending row would stay unfindable by its file
+ * credits until some later scan re-read the file. */
 function writePendingBind(
   current: LocalMetadataStore,
   path: string,
   lastModified: string | undefined,
   baseKey: string,
+  meta?: FileMetadata,
 ): void {
-  updateMetadata({
+  const row: LocalMetadataStore = {
     ...current,
     webdavPath: path,
     webdavLastModified: lastModified,
     webdavBase: baseKey,
     matchSource: undefined,
-  })
+  }
+  updateMetadata(meta ? applySearchText(row, meta) : row)
 }
 
 /** Apply a confident reverse match from the probe without doing another file
@@ -614,12 +687,12 @@ function maybeAutoBindFromProbe(
   // (a bound pending row is refused by `already-bound`), so the match may give
   // it a push target but must not touch a single value it holds.
   if (current?.syncStatus === 'pending_sync') {
-    writePendingBind(current, entry.path, entry.lastModified, session.baseKey)
+    writePendingBind(current, entry.path, entry.lastModified, session.baseKey, meta)
     return track.trackId
   }
 
   const navidromeAuthoritative = current != null && get(settings).ratingSource === 'navidrome'
-  updateMetadata({
+  updateMetadata(applySearchText({
     trackId: track.trackId,
     rating: navidromeAuthoritative ? current.rating : meta.rating,
     loved: navidromeAuthoritative ? current.loved : meta.loved,
@@ -632,7 +705,7 @@ function maybeAutoBindFromProbe(
     comments: navidromeAuthoritative ? current?.comments : mergeFileComments(current?.comments, meta.comments),
     matchSource: undefined,
     ignored: current?.ignored,
-  })
+  }, meta))
   return track.trackId
 }
 
@@ -825,19 +898,38 @@ async function waitForCurrentIndexRefresh(): Promise<boolean> {
   }
 }
 
-export function ensureTagProbe(forcePaths?: Set<string>): Promise<Set<string>> {
+/**
+ * Run (or join) the tag probe.
+ *
+ * `opts.bind === false` makes this a read-only refresh: metadata is cached and
+ * search text re-stamped, but nothing is bound, released or healed. `opts.
+ * keepOnFailure` keeps a previous good cache entry when a forced re-read fails
+ * (the refresh must not erase evidence it could not re-obtain). `opts.mode`
+ * only drives the status-line copy.
+ */
+export function ensureTagProbe(
+  forcePaths?: Set<string>,
+  opts: { bind?: boolean; keepOnFailure?: boolean; mode?: TagProbeMode } = {},
+): Promise<Set<string>> {
   if (forcePaths && forcePaths.size > 0) {
     forceProbePaths = forcePaths
     // Invalidate those cache entries now so the next runTagProbe sees them as uncached.
     // Deletion is async but we set the in-memory flag synchronously so the pool
-    // builder already treats them as force.
-    for (const p of forcePaths) tagCache.delete(p)
+    // builder already treats them as force. A `keepOnFailure` run skips the
+    // pre-delete: its whole point is that a failed re-read leaves the earlier
+    // evidence intact (`isForced` alone already pulls the path into the pool).
+    if (!opts.keepOnFailure) {
+      for (const p of forcePaths) tagCache.delete(p)
+    }
   }
   if (!webdavUrl || !webdavUser || !webdavToken) return Promise.resolve(new Set<string>())
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(new Set<string>())
 
   const current = tagProbePromise
   if (current) {
+    // A refresh needs its OWN run (it must not inherit an ordinary probe's
+    // binding behaviour): wait for the in-flight pass, then run ours.
+    if (opts.mode === 'refresh') return current.then(() => ensureTagProbe(forcePaths, opts), () => ensureTagProbe(forcePaths, opts))
     // A credential change increments scanGen. Let the stale operation settle,
     // then recursively start the operation for the current session instead of
     // returning its empty/cancelled result.
@@ -852,6 +944,13 @@ export function ensureTagProbe(forcePaths?: Set<string>): Promise<Set<string>> {
     // shared slot before this recovery callback starts a replacement.
     return current.catch(() => ensureTagProbe())
   }
+
+  // Capture the policy for THIS run before any await: two callers racing for
+  // the same probe share one operation, and it must have one behaviour.
+  probeBind = opts.bind ?? true
+  probeKeepOnFailure = opts.keepOnFailure ?? false
+  probeMode = opts.mode ?? 'bind'
+  probeFailures = 0
 
   let operation: Promise<Set<string>> | null = null
   let operationSession: WebdavSession | null = null
@@ -885,7 +984,15 @@ export function ensureTagProbe(forcePaths?: Set<string>): Promise<Set<string>> {
       }
     }
     const mutex = ++tagProbeGen
-    tagProbeState.update((state) => ({ ...state, active: true, done: 0, remaining: 0, resolved: 0 }))
+    tagProbeState.update((state) => ({
+      ...state,
+      active: true,
+      done: 0,
+      remaining: 0,
+      resolved: 0,
+      mode: probeMode,
+      failures: 0,
+    }))
     try {
       const autoBoundTrackIds = await runTagProbe(mutex)
       if (tagProbeGen === mutex && isCurrentSession(operationSession) && indexBuilt) {
@@ -915,6 +1022,11 @@ export function ensureTagProbe(forcePaths?: Set<string>): Promise<Set<string>> {
           tagProbeState.update((state) => ({ ...state, active: false, remaining: 0, resolved: 0 }))
         }
       }
+      // The policy belongs to the run that just ended; a later ordinary probe
+      // must never inherit a refresh's no-bind/keep-on-failure flags.
+      probeBind = true
+      probeKeepOnFailure = false
+      probeMode = 'bind'
     }
   })()
 
@@ -938,15 +1050,23 @@ async function runTagProbe(gen: number): Promise<Set<string>> {
   const autoBoundTrackIds = new Set<string>()
   const session = captureSession()
   if (!session || !isCurrentWebdavSession(session, currentCredentials(), scanGen)) return autoBoundTrackIds
+  // This run's policy, read once: a refresh pass caches + re-stamps only.
+  const bind = probeBind
+  const keepOnFailure = probeKeepOnFailure
   // Capture and clear the force set so concurrent force requests don't race.
   const myForce = forceProbePaths ? new Set(forceProbePaths) : null
   if (myForce) {
     forceProbePaths = null
-    // Also delete from Dexie so isFresh check fails and pool includes them.
-    const ids = [...myForce].map(p => fileTagId(session.baseKey, p))
-    // Fire-and-forget, but await before building pool so deletion is visible.
-    await deleteFileTagsByIds(ids).catch(() => {})
-    for (const p of myForce) tagCache.delete(p)
+    // Also delete from Dexie so isFresh check fails and pool includes them —
+    // unless the caller asked to keep evidence on failure, in which case the
+    // forced entries are still read (isForced forces them into the pool) and
+    // their old rows stay until a successful re-read replaces them.
+    if (!keepOnFailure) {
+      const ids = [...myForce].map(p => fileTagId(session.baseKey, p))
+      // Fire-and-forget, but await before building pool so deletion is visible.
+      await deleteFileTagsByIds(ids).catch(() => {})
+      for (const p of myForce) tagCache.delete(p)
+    }
   }
   const loadedCache = await loadTagCacheFor(session.baseKey)
   if (tagProbeGen !== gen || !isCurrentSession(session)) return autoBoundTrackIds
@@ -1000,8 +1120,16 @@ async function runTagProbe(gen: number): Promise<Set<string>> {
   // would work). The pendingRelink pass moves such an orphan's edit onto the
   // re-encoded id once the file is re-bound to it.
   const zombieLibraryIds = new Set(tracks.map((t) => t.trackId))
+  // path → owning track ids, so a probe read can re-stamp search text on the
+  // rows that file backs without scanning the whole cache per file.
+  const ownersByPath = new Map<string, string[]>()
   for (const row of cache.values()) {
-    if (row.webdavPath && zombieLibraryIds.has(row.trackId)) claimedPaths.add(row.webdavPath)
+    if (row.webdavPath && zombieLibraryIds.has(row.trackId)) {
+      claimedPaths.add(row.webdavPath)
+      const owners = ownersByPath.get(row.webdavPath)
+      if (owners) owners.push(row.trackId)
+      else ownersByPath.set(row.webdavPath, [row.trackId])
+    }
   }
 
   // Revisit fresh cached metadata before selecting new network reads. This is
@@ -1019,6 +1147,10 @@ async function runTagProbe(gen: number): Promise<Set<string>> {
     if (!cached || !tagCacheEntryIsFresh(cached, entry.size, entry.lastModified)) continue
     entry.probeStatus = cached.status
     if (cached.metadata) entry.tags = metadataToTags(cached.metadata)
+    // A refresh pass consumes cached evidence for its search text (free, no
+    // network) but never binds.
+    if (!bind && cached.metadata) projectSearchText(entry.path, cached.metadata, ownersByPath)
+    if (!bind) continue
     // Binds still require successful identity evidence; claimed files never
     // re-bind here (their owner row is already linked).
     if (claimedPaths.has(entry.path) || cached.status !== 'ok' || !cached.metadata) continue
@@ -1145,12 +1277,15 @@ async function runTagProbe(gen: number): Promise<Set<string>> {
         if (tagProbeGen !== gen || !isCurrentSession(session)) return
         tagCache.set(entry.path, next)
         entry.probeStatus = next.status
+        // Search text is derived from THIS read for every row the file backs —
+        // the lazy backfill path: an ordinary scan/probe fills it as it goes.
+        projectSearchText(entry.path, meta, ownersByPath)
         let boundTrackId: string | null = null
-        if (hasIdentity && next.metadata) {
-          entry.tags = metadataToTags(next.metadata)
+        if (bind && hasIdentity) {
+          entry.tags = metadataToTags(meta)
           boundTrackId = maybeAutoBindFromProbe(
             entry,
-            next.metadata,
+            meta,
             titleIndex,
             excludedTrackIds,
             claimedPaths,
@@ -1172,6 +1307,26 @@ async function runTagProbe(gen: number): Promise<Set<string>> {
         })
       } catch (err) {
         if (tagProbeGen !== gen || !isCurrentSession(session)) return
+        probeFailures++
+        // A keep-on-failure run (the search refresh) must not replace usable
+        // evidence it could not re-obtain: an offline or cancelled pass would
+        // otherwise blank the cache the matcher and the auditor read.
+        const prior = tagCache.get(entry.path)
+        if (keepOnFailure && prior && prior.metadata) {
+          entry.probeStatus = prior.status
+          if (prior.metadata) entry.tags = metadataToTags(prior.metadata)
+          done++
+          const remaining = Math.max(0, hinted.length - (i + batch.length))
+          tagProbeState.update((state) => ({
+            ...state,
+            active: true,
+            done,
+            remaining,
+            resolved: autoBoundTrackIds.size,
+            failures: probeFailures,
+          }))
+          return
+        }
         const next: FileTagCacheEntry = {
           id,
           baseKey,
@@ -1197,7 +1352,14 @@ async function runTagProbe(gen: number): Promise<Set<string>> {
       const remaining = Math.max(0, hinted.length - (i + batch.length))
       // resolved mirrors autoBoundTrackIds.size — the batch loop is the only
       // place binds land, so this is always current for a live run.
-      tagProbeState.update((state) => ({ ...state, active: true, done, remaining, resolved: autoBoundTrackIds.size }))
+      tagProbeState.update((state) => ({
+        ...state,
+        active: true,
+        done,
+        remaining,
+        resolved: autoBoundTrackIds.size,
+        failures: probeFailures,
+      }))
     }))
   }
 
@@ -1463,6 +1625,65 @@ export async function refreshIndexAndProbe(): Promise<boolean> {
 export async function reprobeFiles(paths: string[]): Promise<void> {
   if (paths.length === 0) return
   await ensureTagProbe(new Set(paths))
+}
+
+export interface RefreshSearchMetadataResult {
+  /** False when credentials are missing or the fresh index probe failed. */
+  ok: boolean
+  /** Audio files the pass tried to read. */
+  files: number
+  /** Files re-read successfully (their search text was re-stamped). */
+  read: number
+  /** Files whose read failed and whose previous evidence was kept. */
+  failed: number
+  /** True when a cancel/credential swap superseded the pass mid-run. */
+  cancelled: boolean
+}
+
+/**
+ * The explicit search-metadata refresh (Settings → Library).
+ *
+ * WHY it exists: search text is derived from tag reads, and the tag cache is
+ * freshness-keyed on size (+ mtime) — so a library scanned before the reader
+ * learned to read a field would never fill that field in, no matter how many
+ * ordinary scans ran. This pass re-reads EVERY audio file once, on demand.
+ *
+ * WHAT it does not do, by construction: `bind: false` — it never binds,
+ * releases, heals or re-matches, so no file↔track link can move and no local
+ * edit can be rewritten (only `searchText` is projected). `keepOnFailure` — a
+ * failed read keeps the previous cache entry, so an offline or cancelled run
+ * cannot blank evidence. It is NOT `scanAll('force')` (that path heals links,
+ * D16) and NOT the reset action (D15).
+ */
+export async function refreshSearchMetadata(): Promise<RefreshSearchMetadataResult> {
+  const empty: RefreshSearchMetadataResult = { ok: false, files: 0, read: 0, failed: 0, cancelled: false }
+  if (!webdavUrl || !webdavUser || !webdavToken) return empty
+  // Offline is a refusal, not a silent no-op: `ensureTagProbe` would return an
+  // empty resolution and the caller would report "Read 0 of N files" as if the
+  // pass had run.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return empty
+  await waitForCurrentScan()
+  await waitForCurrentTagProbe()
+  const startedGen = scanGen
+  // One PROPFIND first: a stale index cannot see renamed/added files, and the
+  // pass must read the CURRENT server contents to be worth anything.
+  const refreshed = await refreshIndex()
+  if (!refreshed) return empty
+  if (scanGen !== startedGen) return { ...empty, ok: true, cancelled: true }
+  const paths = index.filter((entry) => isAudioFilePath(entry.filename)).map((entry) => entry.path)
+  if (paths.length === 0) return { ok: true, files: 0, read: 0, failed: 0, cancelled: false }
+  await ensureTagProbe(new Set(paths), { bind: false, keepOnFailure: true, mode: 'refresh' })
+  const state = get(tagProbeState)
+  return {
+    ok: true,
+    files: paths.length,
+    // `done` counts ATTEMPTS (a kept-on-failure file is done too), so the
+    // reported read count is the successes — otherwise the copy reads
+    // "Read 1 of 1 files — 1 could not be read".
+    read: Math.max(0, state.done - state.failures),
+    failed: state.failures,
+    cancelled: scanGen !== startedGen,
+  }
 }
 
 /** Refresh index then force re-probe given paths (tail-tag wav/m4a) plus
@@ -1821,7 +2042,7 @@ async function processItem(item: QueueItem, runGen: number): Promise<void> {
       // Navidrome mode: the server is authoritative — keep cached values,
       // only refresh the path stamps. Webdav mode: propagate the file's tags.
       const navidrome = current != null && get(settings).ratingSource === 'navidrome'
-      updateMetadata({
+      updateMetadata(applySearchText({
         trackId: track.trackId,
         rating: navidrome ? current.rating : meta.rating,
         loved: navidrome ? current.loved : meta.loved,
@@ -1836,7 +2057,7 @@ async function processItem(item: QueueItem, runGen: number): Promise<void> {
         // The full-row replace must not drop a dismissal made before/during
         // the re-read (aligns with the auto-match branch, TODO 3.6b).
         ignored: current?.ignored,
-      })
+      }, meta))
       scannedCount++
     } catch {
       if (scanGen === myGen) failedCount++
@@ -1953,7 +2174,7 @@ async function processItem(item: QueueItem, runGen: number): Promise<void> {
     // it holds. Only an UNLINKED pending row can be here — a bound pending row
     // is skipped at the top of processItem.
     if (current?.syncStatus === 'pending_sync') {
-      writePendingBind(current, match.entry.path, match.entry.lastModified, currentIndexKey())
+      writePendingBind(current, match.entry.path, match.entry.lastModified, currentIndexKey(), meta)
       scannedCount++
       updateScanProgress()
       return
@@ -1970,7 +2191,7 @@ async function processItem(item: QueueItem, runGen: number): Promise<void> {
     // path/stamps so Push targeting stays accurate.
     const navidromeAuthoritative = current != null
       && get(settings).ratingSource === 'navidrome'
-    updateMetadata({
+    updateMetadata(applySearchText({
       trackId: track.trackId,
       rating: navidromeAuthoritative ? current.rating : meta.rating,
       loved: navidromeAuthoritative ? current.loved : meta.loved,
@@ -1982,7 +2203,7 @@ async function processItem(item: QueueItem, runGen: number): Promise<void> {
       webdavBase: currentIndexKey(),
       comments: navidromeAuthoritative ? current?.comments : mergeFileComments(current?.comments, meta.comments),
       matchSource: undefined,
-    })
+    }, meta))
     scannedCount++
   } catch {
     // The read failed — nothing was bound, so release the claim (a later

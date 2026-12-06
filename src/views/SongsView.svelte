@@ -58,7 +58,7 @@
       // stable, so score ties keep library order; an active shared sort
       // below overrides the relevance order by re-sorting afterward.
       const scored = list
-        .map((t) => ({ t, rank: rankTrackMatch(t, tokens) }))
+        .map((t) => ({ t, rank: rankTrackMatch(t, tokens, getMeta(t.trackId)?.searchText) }))
         .filter((s) => s.rank > 0)
       scored.sort((a, b) => b.rank - a.rank)
       list = scored.map((s) => s.t)

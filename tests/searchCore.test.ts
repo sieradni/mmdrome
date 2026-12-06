@@ -12,6 +12,7 @@ import {
   highlightSegments,
   parseSearchQuery,
   rankTrackMatch,
+  foldTrackSearchForms,
   trackMatchesQuery,
   trackMatchesQueryFast,
 } from '../src/lib/searchCore'
@@ -94,6 +95,7 @@ test('trackMatchesQuery: multi-token cross-field match (the headline case)', () 
 })
 
 test('trackMatchesQuery: searches title/artist/album/composer/albumArtist', () => {
+  // (the registry also covers the server role credits — see the next case)
   const tokens = parseSearchQuery('lennon white')
   assert.equal(
     trackMatchesQuery(track({ composer: 'John Lennon', albumArtist: 'Various Artists', album: 'The White Album' }), tokens),
@@ -109,16 +111,56 @@ test('trackMatchesQuery: searches title/artist/album/composer/albumArtist', () =
 
 // ── memoized folding + fast path ──────────────────────────────────────
 
+test('trackMatchesQuery: every role credit the server reports is searchable', () => {
+  // A credit that exists only as a role tag (no composer) must still be
+  // findable — the registry treats each role as an equal-weight field.
+  assert.equal(trackMatchesQuery(track({ lyricist: 'PSYQUI' }), parseSearchQuery('psyqui')), true)
+  assert.equal(trackMatchesQuery(track({ producer: 'PSYQUI' }), parseSearchQuery('psyqui')), true)
+  assert.equal(trackMatchesQuery(track({ performer: 'PSYQUI' }), parseSearchQuery('psyqui')), true)
+  assert.equal(trackMatchesQuery(track({ composer: 'PSYQUI' }), parseSearchQuery('psyqui')), true)
+  assert.equal(trackMatchesQuery(track(), parseSearchQuery('psyqui')), false)
+})
+
+test('trackMatchesQuery: the file-metadata extras text is a searchable field (weight 1)', () => {
+  const t = track({ title: 'パスファインダー' })
+  const extras = 'Composer: PSYQUI Lyricist: ななひら https://example.com/x'
+  assert.equal(trackMatchesQuery(t, parseSearchQuery('psyqui')), false, 'without the extras it is unreachable')
+  assert.equal(trackMatchesQuery(t, parseSearchQuery('psyqui'), extras), true)
+  assert.equal(trackMatchesQuery(t, parseSearchQuery('psyqui clarinet'), extras), false, 'extras are one more field, not an always-match')
+  // Ranking still prefers the real fields; extras are supporting evidence.
+  const extrasOnly = rankTrackMatch(track({ title: 'X', artist: 'Y', album: 'Z' }), parseSearchQuery('psyqui'), extras)
+  const titleHit = rankTrackMatch(track({ title: 'PSYQUI', artist: 'Y', album: 'Z' }), parseSearchQuery('psyqui'), extras)
+  assert.ok(titleHit > extrasOnly, `${titleHit} > ${extrasOnly}`)
+})
+
 test('trackMatchesQueryFast agrees with trackMatchesQuery; foldTrackFields memoizes per object', () => {
   const t = track({ composer: 'John Lennon' })
   const tokens = parseSearchQuery('hey lennon')
   assert.equal(trackMatchesQueryFast(t, tokens), trackMatchesQuery(t, tokens))
-  assert.deepEqual(foldTrackFields(t), ['hey jude', 'the beatles', 'abbey road', 'john lennon', ''])
+  assert.deepEqual(
+    foldTrackFields(t),
+    // Registry order: title, artist, album, composer, albumArtist,
+    // lyricist, producer, performer.
+    ['hey jude', 'the beatles', 'abbey road', 'john lennon', '', '', '', '']
+  )
   assert.equal(foldTrackFields(t), foldTrackFields(t), 'same array identity on repeat calls (memo hit)')
 })
 
+test('extras participate in the memo KEY: a changed extras string re-folds, the same one is a memo hit', () => {
+  const t = track()
+  const tokens = parseSearchQuery('psyqui')
+  assert.equal(trackMatchesQueryFast(t, tokens), false)
+  // The metadata row can gain its search text AFTER the track object was first
+  // folded (a refresh mid-session) — the memo must not hide it.
+  assert.equal(trackMatchesQueryFast(t, tokens, 'Composer: PSYQUI'), true)
+  const withExtras = foldTrackSearchForms(t, 'Composer: PSYQUI')
+  assert.equal(foldTrackSearchForms(t, 'Composer: PSYQUI'), withExtras, 'same extras = memo hit')
+  assert.notEqual(foldTrackSearchForms(t, 'Composer: OTHER'), withExtras, 'different extras = fresh fold')
+  assert.equal(foldTrackFields(t).length, 8, 'the base fold stays extras-free')
+})
+
 test('foldTrackFields: a NEW track object folds fresh (library reload), old objects collect via WeakMap', () => {
-  assert.deepEqual(foldTrackFields(track({ title: 'A' })), ['a', 'the beatles', 'abbey road', '', ''])
+  assert.deepEqual(foldTrackFields(track({ title: 'A' })), ['a', 'the beatles', 'abbey road', '', '', '', '', ''])
 })
 
 // ── relevance ranking ─────────────────────────────────────────────────

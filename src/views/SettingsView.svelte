@@ -20,7 +20,7 @@ import {
   import { testWebdavConn, testNavidromeConn, loadLibraryFromNavidrome, cancelLongOperation } from '../lib/syncEngine'
   import { metadataCache } from '../stores/appState'
   import { getPendingSyncMetadata } from '../lib/db'
-  import { setWebdavCredentials, rebuildIndex, refreshIndexAndProbe, refreshIndexAndProbeForced, reprobeFiles, scanAll, resetMetadataAndRelink, cancelScan, listUnresolvedMatches, searchWebdavFiles, bindTrackToFile, unbindTrack, ignoreTrack, unignoreTrack, discardLocalEdit, tagProbeState, reverifyStaleLinks, reverifyTrack, WEBDAV_INDEX_REFRESH_FAILED } from '../lib/metadataScanner'
+  import { setWebdavCredentials, rebuildIndex, refreshIndexAndProbe, refreshIndexAndProbeForced, reprobeFiles, scanAll, resetMetadataAndRelink, cancelScan, listUnresolvedMatches, searchWebdavFiles, bindTrackToFile, unbindTrack, ignoreTrack, unignoreTrack, discardLocalEdit, tagProbeState, reverifyStaleLinks, reverifyTrack, refreshSearchMetadata, WEBDAV_INDEX_REFRESH_FAILED } from '../lib/metadataScanner'
   import { parseSearchQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch, normalizeForSearch } from '../lib/matchNormalize'
   import type { UnresolvedTrack } from '../lib/metadataScanner'
@@ -448,6 +448,44 @@ import {
       setWebdavCredentials(s.webdavUrl, s.webdavUser, s.webdavToken)
     }
     scanAll('force')
+  }
+
+  // ── Search metadata refresh (tags only) ──────────────────────────────
+  // Search reads a derived text built from the bound file's own tags
+  // (composer/lyricist/producer/description). Existing tag-cache rows predate
+  // that read, so this one explicit pass re-reads every audio file and
+  // re-stamps ONLY the search text — it never binds, releases or re-matches,
+  // so no link and no local edit can move.
+  let searchRefresh = $state({ running: false, result: '', error: '' })
+
+  async function refreshSearchText() {
+    if (searchRefresh.running) return
+    searchRefresh = { running: true, result: '', error: '' }
+    try {
+      await commitCredentials()
+      const s = $settings
+      if (s.webdavUrl && s.webdavUser && s.webdavToken) {
+        setWebdavCredentials(s.webdavUrl, s.webdavUser, s.webdavToken)
+      }
+      const res = await refreshSearchMetadata()
+      if (!res.ok) {
+        searchRefresh = { running: false, result: '', error: 'Could not read the file list — check the WebDAV connection and try again.' }
+        return
+      }
+      if (res.files === 0) {
+        searchRefresh = { running: false, result: 'No audio files found on the server.', error: '' }
+        return
+      }
+      const head = res.cancelled
+        ? `Stopped after ${res.read} of ${res.files} files`
+        : `Read ${res.read} of ${res.files} files`
+      const tail = res.failed > 0
+        ? ` — ${res.failed} could not be read (their existing tag data was kept)`
+        : ' — search now includes file credits and descriptions.'
+      searchRefresh = { running: false, result: `${head}${tail}`, error: '' }
+    } catch (err) {
+      searchRefresh = { running: false, result: '', error: err instanceof Error ? err.message : 'Search refresh failed' }
+    }
   }
 
   // One-click continuation of a CANCELLED scan: the landing state carries the
@@ -1985,6 +2023,26 @@ import {
                 Rescan All Metadata (re-reads all tags)
               {/if}
             </button>
+            <button
+              onclick={refreshSearchText}
+              disabled={$metadataScanState.status === 'scanning' || $tagProbeState.active || searchRefresh.running}
+              class="flex w-full items-center justify-center gap-2 rounded-lg bg-surface-hover px-4 py-3 text-base font-medium text-primary transition-opacity hover:opacity-80 disabled:opacity-50"
+            >
+              {#if searchRefresh.running}
+                <svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+                Reading tags — {$tagProbeState.done}/{$tagProbeState.done + $tagProbeState.remaining}…
+              {:else}
+                Refresh search metadata (tags only — no re-linking)
+              {/if}
+            </button>
+            {#if searchRefresh.result || searchRefresh.error}
+              <p class="text-sm" class:text-muted={!searchRefresh.error} class:text-red-400={!!searchRefresh.error}>
+                {searchRefresh.error || searchRefresh.result}
+              </p>
+            {/if}
             <button
               onclick={buildIndex}
               disabled={indexing || $metadataScanState.status === 'scanning'}

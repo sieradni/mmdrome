@@ -64,29 +64,97 @@ export function fieldsMatchQuery(
 }
 
 /**
- * The track-level field set: title, artist, album, composer, albumArtist
- * (compilations grouped under a various-artists name were previously
- * unreachable by search).
+ * ONE registry of the track-level searchable fields.
+ *
+ * This replaced an index-aligned `fields[] + FIELD_WEIGHTS[]` pair (2026-12-06):
+ * the two arrays had to grow in lockstep, so adding a field silently shifted
+ * every weight below it. A field now carries its own name, weight and reader —
+ * adding one is a single row here, and ranking can never misalign.
+ *
+ * Weights: title 4 > artist 3 > album 2 > every credit/thin field 1.
  */
-export function trackMatchesQuery(track: Track, tokens: readonly string[]): boolean {
-  return fieldsMatchQuery(trackSearchFields(track), tokens)
+export interface TrackSearchField {
+  /** Stable name (tests, logs) — not user-facing. */
+  label: string
+  weight: number
+  get: (track: Track) => string | null | undefined
 }
 
-/** The five searchable fields, in ranking order (`FIELD_WEIGHTS`). */
+export const TRACK_SEARCH_FIELDS: readonly TrackSearchField[] = [
+  { label: 'title', weight: 4, get: (t) => t.title },
+  { label: 'artist', weight: 3, get: (t) => t.artist },
+  { label: 'album', weight: 2, get: (t) => t.album },
+  { label: 'composer', weight: 1, get: (t) => t.composer },
+  { label: 'albumArtist', weight: 1, get: (t) => t.albumArtist },
+  // Role credits the SERVER reports (OpenSubsonic). A track whose file tags
+  // omit the composer may still expose a lyricist/producer/performer, and a
+  // credit nobody can search is a credit the user has to remember by hand.
+  { label: 'lyricist', weight: 1, get: (t) => t.lyricist },
+  { label: 'producer', weight: 1, get: (t) => t.producer },
+  { label: 'performer', weight: 1, get: (t) => t.performer },
+]
+
+/** Ranking weight of the search-only extras field (derived file text). */
+export const EXTRAS_WEIGHT = 1
+
+/**
+ * The track-level field set. `extras` is the search-only text derived from the
+ * track's bound FILE tags (`LocalMetadataStore.searchText`) — appended as one
+ * more field so a credit that exists only in a file's description becomes
+ * findable without becoming matching evidence (see `searchTextCore`).
+ */
+export function trackMatchesQuery(
+  track: Track,
+  tokens: readonly string[],
+  extras?: string | null,
+): boolean {
+  const fields = trackSearchFields(track)
+  if (extras) fields.push(extras)
+  return fieldsMatchQuery(fields, tokens)
+}
+
 function trackSearchFields(track: Track): (string | null | undefined)[] {
-  return [track.title, track.artist, track.album, track.composer, track.albumArtist]
+  return TRACK_SEARCH_FIELDS.map((field) => field.get(track))
 }
 
 // ── Perf: memoized per-track folding ──────────────────────────────────
 
 /**
- * Folded (normalized) search fields per track, memoized by track OBJECT
- * identity (WeakMap — no eviction needed; a library reload produces new
- * objects and the old entries collect with them). The folding pipeline is
- * the expensive half of every keystroke's filter pass; without the memo
- * each keystroke re-normalized every field of every candidate.
+ * The folded/formed view of one track, memoized by track OBJECT identity
+ * (WeakMap — no eviction needed; a library reload produces new objects and the
+ * old entries collect with them). The folding pipeline is the expensive half
+ * of every keystroke's filter pass; without the memo each keystroke
+ * re-normalized every field of every candidate.
+ *
+ * `extras` participates in the memo KEY: the search-only text lives on the
+ * metadata row, which changes independently of the track object (a refresh can
+ * fill it in mid-session). A memo that ignored it would keep searching an empty
+ * extras field forever, and one keyed on the track alone could not be
+ * invalidated at all. Comparing the STRING is what keeps a 2000-char
+ * description from being re-lexed on every keystroke.
  */
-const foldedFieldsCache = new WeakMap<Track, string[]>()
+interface FoldedTrack {
+  extras: string
+  forms: SearchTextForm[]
+  folded: string[]
+}
+
+const foldedTrackCache = new WeakMap<Track, FoldedTrack>()
+
+function foldedTrack(track: Track, extras?: string | null): FoldedTrack {
+  const key = extras ?? ''
+  const cached = foldedTrackCache.get(track)
+  if (cached && cached.extras === key) return cached
+  const fields = trackSearchFields(track)
+  if (key) fields.push(key)
+  const entry: FoldedTrack = {
+    extras: key,
+    forms: fields.map((f) => searchTextForm(f ?? '')),
+    folded: fields.map((f) => normalizeForSearch(f ?? '')),
+  }
+  foldedTrackCache.set(track, entry)
+  return entry
+}
 
 /**
  * Memoized folded fields — the FOLDED LANE ONLY (no romaji), kept for callers
@@ -94,13 +162,8 @@ const foldedFieldsCache = new WeakMap<Track, string[]>()
  * `.includes()` over these silently drops romaji search. Use
  * `trackMatchesQueryFast` / `fieldsMatchQuery`.
  */
-export function foldTrackFields(track: Track): string[] {
-  let folded = foldedFieldsCache.get(track)
-  if (!folded) {
-    folded = trackSearchFields(track).map((f) => normalizeForSearch(f ?? ''))
-    foldedFieldsCache.set(track, folded)
-  }
-  return folded
+export function foldTrackFields(track: Track, extras?: string | null): string[] {
+  return foldedTrack(track, extras).folded
 }
 
 /**
@@ -110,15 +173,8 @@ export function foldTrackFields(track: Track): string[] {
  * `textMatchCore`, so a library of repeated artist/album names romanizes each
  * distinct value once.
  */
-const formFieldsCache = new WeakMap<Track, SearchTextForm[]>()
-
-export function foldTrackSearchForms(track: Track): SearchTextForm[] {
-  let forms = formFieldsCache.get(track)
-  if (!forms) {
-    forms = trackSearchFields(track).map((f) => searchTextForm(f ?? ''))
-    formFieldsCache.set(track, forms)
-  }
-  return forms
+export function foldTrackSearchForms(track: Track, extras?: string | null): SearchTextForm[] {
+  return foldedTrack(track, extras).forms
 }
 
 /**
@@ -141,21 +197,19 @@ export function foldedFieldsMatchQuery(
  * Memoized fast path for the track predicate (the per-keystroke hot loop).
  * Semantically identical to `trackMatchesQuery`.
  */
-export function trackMatchesQueryFast(track: Track, tokens: readonly string[]): boolean {
+export function trackMatchesQueryFast(
+  track: Track,
+  tokens: readonly string[],
+  extras?: string | null,
+): boolean {
   const toks = tokens.filter((t) => t.length > 0).map(searchToken)
   if (toks.length === 0) return true
-  const forms = foldTrackSearchForms(track)
+  const forms = foldTrackSearchForms(track, extras)
   return toks.every((tok) => forms.some((form) => formMatchesToken(form, tok)))
 }
 
 // ── Relevance ranking ─────────────────────────────────────────────────
 
-/**
- * Field importance for ranking: a title hit outranks an artist hit, which
- * outranks album; composer/albumArtist are supporting evidence. Indexes
- * align with the foldTrackSearchForms order.
- */
-const FIELD_WEIGHTS = [4, 3, 2, 1, 1] as const
 
 /** Match-quality multipliers: exact field > word-start > plain substring. */
 const QUALITY_EXACT = 3
@@ -181,8 +235,12 @@ function laneQuality(hay: string, needle: string): number {
  * better; ties fall back to the caller's input order (stable sort) — i.e.
  * library order, same as the unfiltered view.
  */
-export function rankTrackMatch(track: Track, tokens: readonly string[]): number {
-  const forms = foldTrackSearchForms(track)
+export function rankTrackMatch(
+  track: Track,
+  tokens: readonly string[],
+  extras?: string | null,
+): number {
+  const forms = foldTrackSearchForms(track, extras)
   let total = 0
   for (const tok of tokens) {
     if (!tok) continue
@@ -190,7 +248,9 @@ export function rankTrackMatch(track: Track, tokens: readonly string[]): number 
     let best = 0
     for (let i = 0; i < forms.length; i++) {
       const form = forms[i]
-      const w = FIELD_WEIGHTS[i]
+      // Registry order is the weights' order; the extras field (when present)
+      // is the ONE entry past the registry.
+      const w = TRACK_SEARCH_FIELDS[i]?.weight ?? EXTRAS_WEIGHT
       let quality = laneQuality(form.folded, token.text)
       // The romaji lanes of `formMatchesToken`, so a positive rank is exactly
       // "the predicate says yes".

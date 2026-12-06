@@ -35,6 +35,7 @@ import {
   wipeMetadataForRelink,
   resetMetadataAndRelink,
   tagProbeState,
+  refreshSearchMetadata,
   listUnresolvedMatches,
   searchWebdavFiles,
   bindTrackToFile,
@@ -2109,6 +2110,149 @@ test('searchWebdavFiles: a romaji query reaches a kana directory and filename', 
   )
   assert.equal(searchWebdavFiles('kurabe', 'flac').length, 1, 'any kana run in the path is searchable')
   assert.deepEqual(searchWebdavFiles('tuyu', 'mp3'), [], 'the extension filter still applies')
+
+  teardown()
+})
+
+// ── Search metadata refresh (tag-only) ─────────────────────────────────────
+
+test('refreshSearchMetadata: re-reads every file, re-stamps search text, binds nothing', async () => {
+  setupMocks()
+  initWebdav()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  const pathA = '/dav/files/user/Song A.flac'
+  const stamp = 'Mon, 01 Jan 2024 00:00:00 GMT'
+  // t1 owns the file; t2 is a duplicate-title track with NO binding — a
+  // binding-mode probe would link it, so it is the "never binds" canary.
+  const t1 = track({ trackId: 't1', title: 'Song A', artist: 'Artist', size: 111 })
+  const t2 = track({ trackId: 't2', title: 'Song A', artist: 'Artist', size: 111 })
+  library.set([t1, t2])
+  updateMetadata({
+    trackId: 't1', rating: 20, loved: true, fileType: 'flac', syncStatus: 'synced',
+    lastModifiedLocally: 1, webdavPath: pathA, webdavLastModified: stamp,
+    webdavBase: 'http://test.com|user', comments: 'user note',
+  })
+
+  mockEntries = [{ path: pathA, filename: 'Song A.flac', size: 111, lastModified: stamp }]
+  mockComplete = true
+  mockMeta = {
+    [pathA]: fileMeta({
+      title: 'Song A',
+      artist: 'Artist',
+      composer: 'PSYQUI',
+      description: 'Composer: PSYQUI\nLyricist: ななひら https://example.com/x',
+    }),
+  }
+
+  const res = await refreshSearchMetadata()
+  assert.equal(res.ok, true)
+  assert.equal(res.files, 1)
+  assert.equal(res.read, 1)
+  assert.equal(res.failed, 0)
+  assert.equal(readCallCount, 1, 'exactly one read per indexed audio file')
+
+  const row = get(metadataCache).get('t1')
+  assert.ok(row?.searchText?.includes('PSYQUI'), 'file credits land in the search-only field')
+  assert.ok(row?.searchText?.includes('ななひら'))
+  assert.ok(!row?.searchText?.includes('example.com'), 'URLs are stripped')
+  // The projection owns ONE field: everything the row held survives verbatim.
+  assert.equal(row?.rating, 20)
+  assert.equal(row?.loved, true)
+  assert.equal(row?.comments, 'user note')
+  assert.equal(row?.syncStatus, 'synced')
+  assert.equal(row?.webdavPath, pathA)
+
+  // bind:false — the duplicate-title track stays unlinked, and the file keeps
+  // its existing owner.
+  assert.equal(get(metadataCache).get('t2')?.webdavPath, undefined, 'a refresh never binds')
+  assert.equal(get(metadataCache).get('t1')?.webdavPath, pathA)
+
+  teardown()
+})
+
+test('refreshSearchMetadata: a FRESH tag-cache entry is still re-read (the backfill case)', async () => {
+  setupMocks()
+  initWebdav()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  const pathA = '/dav/files/user/Song A.flac'
+  const stamp = 'Mon, 01 Jan 2024 00:00:00 GMT'
+  const base = 'http://test.com|user'
+  library.set([track({ trackId: 't1', title: 'Song A', artist: 'Artist', size: 111 })])
+  updateMetadata({
+    trackId: 't1', rating: 40, loved: false, fileType: 'flac', syncStatus: 'synced',
+    lastModifiedLocally: 1, webdavPath: pathA, webdavLastModified: stamp, webdavBase: base,
+  })
+  mockEntries = [{ path: pathA, filename: 'Song A.flac', size: 111, lastModified: stamp }]
+  mockComplete = true
+  // A FRESH entry in the OLD read shape: cached by a build that did not read
+  // the search extras. `keepOnFailure` deliberately keeps this row, so the
+  // refresh must still FORCE the re-read — freshness alone would skip it and
+  // the whole feature would be a no-op for every already-scanned library.
+  await db.webdavFileTags.put({
+    id: `${base}\u0000${pathA}`,
+    baseKey: base,
+    path: pathA,
+    size: 111,
+    lastModified: stamp,
+    metadata: fileMeta({ title: 'Song A', artist: 'Artist' }),
+    status: 'ok',
+    probedAt: Date.now(),
+  })
+  mockMeta = {
+    [pathA]: fileMeta({ title: 'Song A', artist: 'Artist', description: 'Composer: PSYQUI' }),
+  }
+
+  const res = await refreshSearchMetadata()
+  assert.equal(readCallCount, 1, 'a fresh cached entry is forced, not skipped')
+  assert.equal(res.read, 1)
+  assert.ok(get(metadataCache).get('t1')?.searchText?.includes('PSYQUI'))
+  const cached = await db.webdavFileTags.get(`${base}\u0000${pathA}`)
+  assert.equal(cached?.metadata?.description, 'Composer: PSYQUI', 'the re-read replaces the cached metadata')
+
+  teardown()
+})
+
+test('refreshSearchMetadata: a failed re-read keeps the previous tag evidence', async () => {
+  setupMocks()
+  initWebdav()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  const pathA = '/dav/files/user/Song A.flac'
+  const stamp = 'Mon, 01 Jan 2024 00:00:00 GMT'
+  const base = 'http://test.com|user'
+  library.set([track({ trackId: 't1', title: 'Song A', artist: 'Artist', size: 111 })])
+  updateMetadata({
+    trackId: 't1', rating: 30, loved: false, fileType: 'flac', syncStatus: 'synced',
+    lastModifiedLocally: 1, webdavPath: pathA, webdavLastModified: stamp, webdavBase: base,
+  })
+  mockEntries = [{ path: pathA, filename: 'Song A.flac', size: 111, lastModified: stamp }]
+  mockComplete = true
+  // Prior evidence the refresh must not destroy: an already-good cache entry.
+  await db.webdavFileTags.put({
+    id: `${base}\u0000${pathA}`,
+    baseKey: base,
+    path: pathA,
+    size: 111,
+    lastModified: stamp,
+    metadata: fileMeta({ title: 'Song A', artist: 'Artist', composer: 'PSYQUI' }),
+    status: 'ok',
+    probedAt: 1,
+  })
+  // No mock metadata → the re-read throws (the offline/failed case).
+  mockMeta = {}
+
+  const res = await refreshSearchMetadata()
+  assert.equal(res.ok, true)
+  assert.equal(res.failed, 1, 'the failure is reported, not hidden')
+  assert.equal(res.read, 0, 'a kept-on-failure file is not counted as read')
+
+  const cached = await db.webdavFileTags.get(`${base}\u0000${pathA}`)
+  assert.equal(cached?.status, 'ok', 'the failed read must not poison the entry')
+  assert.equal(cached?.metadata?.composer, 'PSYQUI', 'prior tag evidence survives')
+  assert.equal(cached?.metadata?.title, 'Song A')
+  assert.equal(get(metadataCache).get('t1')?.rating, 30, 'the row is untouched by a failed read')
 
   teardown()
 })

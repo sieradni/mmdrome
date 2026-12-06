@@ -31,6 +31,12 @@ export interface LocalMetadataStore {
    *  is — and only carried on pending-edit writes. */
   title?: string
   artist?: string
+  /** Search-only text derived from the bound file's tags (composer/lyricist/
+   *  producer/description) — see `searchTextCore.buildSearchText`. Optional and
+   *  additive: no Dexie version bump, and a row written before this field
+   *  existed simply has none. NEVER identity evidence: matching/scoring still
+   *  reads `metadataToTags` only. */
+  searchText?: string
 }
 
 export interface WebdavFileEntry {

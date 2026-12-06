@@ -89,7 +89,7 @@
       return result.filter(
         (g) =>
           fieldsMatchQuery([g.album, g.artist], tokens) ||
-          g.tracks.some((t) => trackMatchesQuery(t, tokens))
+          g.tracks.some((t) => trackMatchesQuery(t, tokens, $metadataCache.get(t.trackId)?.searchText))
       )
     }
     return result

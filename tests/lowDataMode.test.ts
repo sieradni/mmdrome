@@ -273,7 +273,7 @@ test('LDM engage aborts an ACTIVE standalone tag probe (the tail runs after the 
   // alone misses them — engage must abort the probe itself. The probe's
   // `active` flag is the user-visible signal the edge's cancel resets
   // (the gen-bump abort semantics are pinned in scannerLifecycle.test.ts).
-  const idle = { active: false, done: 0, remaining: 0, revision: 0, resolved: 0 }
+  const idle = { active: false, done: 0, remaining: 0, revision: 0, resolved: 0, mode: 'bind' as const, failures: 0 }
   // The lift edge kicks the module-singleton engine — patch it out so the
   // real Dexie-backed kick never fires in Node (the lift-kick behavior is
   // pinned separately below).
@@ -283,7 +283,7 @@ test('LDM engage aborts an ACTIVE standalone tag probe (the tail runs after the 
   try {
     subscribeShared(h)
 
-    tagProbeState.set({ active: true, done: 3, remaining: 5, revision: 1, resolved: 0 })
+    tagProbeState.set({ active: true, done: 3, remaining: 5, revision: 1, resolved: 0, mode: 'bind', failures: 0 })
     settings.set({ lowDataMode: true }) // engage
     assert.equal(get(tagProbeState).active, false, 'engage aborts the active probe')
 

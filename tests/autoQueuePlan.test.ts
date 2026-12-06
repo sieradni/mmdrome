@@ -587,3 +587,20 @@ test('searchQuery reaches a Japanese title by its romaji reading', () => {
   assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'tsuyu' }), meta), true)
   assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'tuyu kurabe' }), meta), false, 'every token still needs a home')
 })
+
+test('searchQuery reaches the file-tag credits stored on the metadata row', () => {
+  // The queue's search goes through the same searchCore call as the Songs box,
+  // so a credit that exists only in a file's tags (searchText) must be
+  // reachable here too — otherwise the two searches mean different things.
+  const t = track('t1', { title: 'パスファインダー', artist: 'PSYQUI' })
+  const without = metaOf([])
+  const withText = new Map<string, LocalMetadataStore>([
+    ['t1', {
+      trackId: 't1', rating: 0, loved: false, fileType: 'mp3', syncStatus: 'synced' as const,
+      lastModifiedLocally: 1, searchText: 'Composer: ゆかり  Producer: someone else',
+    }],
+  ])
+  assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'someone' }), without), false)
+  assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'someone' }), withText), true)
+  assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'psyqui someone' }), withText), true, 'extras are one more field, not a separate namespace')
+})
