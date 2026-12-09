@@ -16,11 +16,20 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.11.5",
-      "versionDate": "2026-12-06T03:21:52.575Z",
-      "versionDescription": "Search finds a track by credits that exist only in its file's tags or description, and Settings → Library has a one-time tag refresh that never re-links files.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.11.5/mmdrome.ipa",
+      "version": "1.12.0",
+      "versionDate": "2026-12-09T04:29:57.734Z",
+      "versionDescription": "Offline downloads: keep songs on this device and play them with no network. The new Downloads screen plays a stored song, queues all of them, and pauses or removes any. An Available offline filter narrows Songs, Albums and Artists. On iOS the files survive a relaunch and the queue cleanup cannot delete them. iOS build note: this release's app is compiled by CI; it was not compiled locally because this session had no Xcode.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.0/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.12.0",
+          "buildVersion": "101",
+          "date": "2026-12-09T04:29:57.734Z",
+          "localizedDescription": "Offline downloads: keep songs on this device and play them with no network. The new Downloads screen plays a stored song, queues all of them, and pauses or removes any. An Available offline filter narrows Songs, Albums and Artists. On iOS the files survive a relaunch and the queue cleanup cannot delete them. iOS build note: this release's app is compiled by CI; it was not compiled locally because this session had no Xcode.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.0/mmdrome.ipa",
+          "minOSVersion": "15.0",
+          "size": 5302710
+        },
         {
           "version": "1.11.5",
           "buildVersion": "100",
@@ -917,6 +926,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.12.0",
+      "identifier": "ios-v1.12.0",
+      "appID": "com.mmdrome.player",
+      "caption": "Offline downloads: keep songs on this device and play them with no network. The new Downloads screen plays a stored song, queues all of them",
+      "date": "2026-12-09T04:29:57.734Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.11.5",
       "identifier": "ios-v1.11.5",
       "appID": "com.mmdrome.player",
@@ -949,15 +967,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Shuffle Up next is a plain toggle now: it stays pressable at the end of the queue, so you can arm the next pass.",
       "date": "2026-11-29T08:46:35.722Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.11.1",
-      "identifier": "ios-v1.11.1",
-      "appID": "com.mmdrome.player",
-      "caption": "Playback recovers from audio interruptions and service resets instead of stalling: Play is never swallowed, and the restart banner clears on",
-      "date": "2026-11-17T22:59:56.230Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
