@@ -187,7 +187,7 @@ function compareGroupKey(
  *
  * The filter predicate is `filterCore.matchesFilterRuleSetGroup` — the SAME
  * clauses the Songs list and the auto queue use, with the documented group
- * semantics (rating/text = any track, year = earliest, length = total,
+ * semantics (rating/text/offline = any track, year = earliest, length = total,
  * added = newest). Sorting is the shared two-tier stack (`sortCore`): tied
  * groups keep their incoming (alphabetical) order — a list never reverses on a
  * direction flip.
@@ -197,8 +197,9 @@ export function applyFilterSort<T extends TrackGroupAggregates & { tracks: reado
   f: LibraryFilterState,
   ratingOf: (trackId: string) => number,
   lovedOf: (trackId: string) => boolean = () => false,
+  offlineOf?: (trackId: string) => boolean,
 ): T[] {
-  const ctx = { ratingOf, lovedOf }
+  const ctx = { ratingOf, lovedOf, offlineOf }
   const result = groups.filter((g) => matchesFilterRuleSetGroup(g, f, ctx))
 
   // The arrow wrapper keeps T as the CALLER's group type (passing the

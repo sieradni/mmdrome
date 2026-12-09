@@ -53,6 +53,7 @@
   import { ESTIMATED_ROW_H, OVERSCAN_ROWS, endOffsetPx, startOffsetPx } from '../lib/virtualWindow'
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
   import LazyThumb from '../components/LazyThumb.svelte'
+  import OfflineBadge from '../components/OfflineBadge.svelte'
   import TrackDetailsModal from '../components/TrackDetailsModal.svelte'
   import SeekBar from '../components/SeekBar.svelte'
   import BufferSpinner from '../components/BufferSpinner.svelte'
@@ -991,6 +992,8 @@
             </span>
             </button>
 
+            <OfflineBadge trackId={item.track.trackId} />
+
             <!-- Action Buttons -->
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
             <div class="flex flex-shrink-0 items-center gap-0.5" onclick={(e) => e.stopPropagation()} role="presentation">
@@ -1180,6 +1183,8 @@
               <span class="block truncate text-xs text-muted">{item.track.artist}</span>
             </span>
             </button>
+
+            <OfflineBadge trackId={item.track.trackId} />
 
             <!-- Action Buttons -->
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->

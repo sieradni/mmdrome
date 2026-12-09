@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie'
 import type { FileMetadata } from './metadataReader'
 import type { ScrobbleKind } from './lastfmCore'
+import type { OfflineRow } from './offline/types'
 import { isSecretSettingKey } from './secretKeys'
 import { isDuplicateEnqueueError } from './scrobbleEnqueuePolicy'
 import { dbgDanger } from './debugLog'
@@ -167,6 +168,7 @@ const db = new Dexie('mmdrome') as Dexie & {
   webdavFileTags: EntityTable<FileTagCacheEntry, 'id'>
   pendingScrobbles: EntityTable<PendingScrobbleRow, 'seq'>
   lyricsCache: EntityTable<LyricsCacheRow, 'trackId'>
+  offlineDownloads: EntityTable<OfflineRow, 'trackId'>
 }
 
 db.version(1).stores({
@@ -236,6 +238,21 @@ db.version(7).stores({
   webdavFileTags: 'id, baseKey',
   pendingScrobbles: '++seq, &[kind+artist+track+timestamp]',
   lyricsCache: 'trackId',
+})
+
+// Offline downloads (2026-12-07): user-owned audio saved on this device.
+// Rows are CONTENT, keyed by trackId — never by queue occurrence. `state` is
+// indexed so the manager can find its serial queue head without a full scan.
+db.version(8).stores({
+  localMetadata: 'trackId, syncStatus, rating, loved',
+  userSettings: 'key',
+  playQueue: 'id',
+  webdavFileIndex: 'id',
+  songLibraryCache: 'id',
+  webdavFileTags: 'id, baseKey',
+  pendingScrobbles: '++seq, &[kind+artist+track+timestamp]',
+  lyricsCache: 'trackId',
+  offlineDownloads: 'trackId, state, albumId, addedAt',
 })
 
 export { db }
@@ -484,4 +501,29 @@ export async function putPendingScrobble(row: PendingScrobbleRow): Promise<void>
 
 export async function countPendingScrobbles(): Promise<number> {
   return db.pendingScrobbles.count()
+}
+
+// ── Offline downloads (2026-12-07) ───────────────────────────────────────
+
+export async function getOfflineDownloads(): Promise<OfflineRow[]> {
+  return db.offlineDownloads.toArray()
+}
+
+export async function putOfflineDownload(row: OfflineRow): Promise<void> {
+  await db.offlineDownloads.put(row)
+}
+
+export async function bulkPutOfflineDownloads(rows: OfflineRow[]): Promise<void> {
+  if (rows.length === 0) return
+  for (let i = 0; i < rows.length; i += BULK_CHUNK) {
+    await db.offlineDownloads.bulkPut(rows.slice(i, i + BULK_CHUNK))
+  }
+}
+
+export async function deleteOfflineDownload(trackId: string): Promise<void> {
+  await db.offlineDownloads.delete(trackId)
+}
+
+export async function clearOfflineDownloads(): Promise<void> {
+  await db.offlineDownloads.clear()
 }

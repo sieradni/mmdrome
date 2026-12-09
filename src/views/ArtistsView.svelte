@@ -7,6 +7,7 @@
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
   import { libraryFilters, applyFilterSort, makeGroupAggregates, clearAllLibraryFilters } from '../lib/libraryFilters'
   import { filterRuleSetActive } from '../lib/filterCore'
+  import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
 
@@ -88,7 +89,7 @@
     return result
   })
 
-  let visibleGroups = $derived(applyFilterSort(artistGroups, $libraryFilters, getRating, getLoved))
+  let visibleGroups = $derived(applyFilterSort(artistGroups, $libraryFilters, getRating, getLoved, (id) => $offlineAvailableIds.has(id)))
 
   // Virtual grid window (2026-09-28; identical to AlbumsView — see the
   // gridWindow.ts docs): a CELL exists iff its index is inside `gridWin`,
@@ -400,7 +401,7 @@
                 {group.artist}
               {/if}
             </p>
-            <p class="truncate text-xs text-muted">{group.tracks.length} tracks</p>
+            <p class="truncate text-xs text-muted">{group.tracks.length} {group.tracks.length === 1 ? 'track' : 'tracks'}</p>
           </button>
         {/each}
       </div>

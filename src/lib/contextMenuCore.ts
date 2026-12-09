@@ -34,6 +34,7 @@ export type ContextMenuIcon =
   | 'refresh'
   | 'convertUp'
   | 'shuffle'
+  | 'download'
 
 export const CONTEXT_MENU_ICONS: Record<ContextMenuIcon, string> = {
   play: 'M8 5v14l11-7z',
@@ -63,6 +64,8 @@ export const CONTEXT_MENU_ICONS: Record<ContextMenuIcon, string> = {
   shuffle:
     'M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z',
   convertUp: 'M12 3L7.41 7.59 8.83 9 11 6.83V15h2V6.83L15.17 9l1.41-1.41L12 3zM5 19h14v2H5z',
+  /** Offline download (2026-12-07) — the conventional arrow-into-tray glyph. */
+  download: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z',
 }
 
 /** A non-interactive heading (the target's title/artist). Never focusable. */
@@ -147,6 +150,9 @@ export interface TrackMenuContext {
   /** Offer the multi-select entry point (every row surface has one; a transient
    *  push-confirm row deliberately does not). */
   showSelect?: boolean
+  /** Offline-download state for this track (2026-12-07). Absent/`none` offers
+   *  Download; the other states offer their honest verb. */
+  offlineState?: 'none' | 'queued' | 'downloading' | 'ready' | 'failed' | 'stale'
 }
 
 /**
@@ -191,6 +197,21 @@ export function buildTrackMenu(ctx: TrackMenuContext): ContextMenuEntry[] {
       { type: 'action', id: 'playNext', label: 'Play next', icon: 'playNext' },
       { type: 'action', id: 'addToQueue', label: 'Add to queue', icon: 'queue' },
     )
+  }
+
+  // Offline downloads (2026-12-07): one verb per state — never a
+  // double-download and never a destructive surprise (Removal is explicit and
+  // marked dangerous). Sits after the queue verbs: it is a secondary action,
+  // not the thing a row's press is for.
+  const offline = ctx.offlineState ?? 'none'
+  if (offline === 'ready' || offline === 'stale') {
+    entries.push({ type: 'action', id: 'removeDownload', label: 'Remove download', icon: 'remove', danger: true })
+  } else if (offline === 'queued' || offline === 'downloading') {
+    entries.push({ type: 'action', id: 'cancelDownload', label: 'Cancel download', icon: 'remove' })
+  } else if (offline === 'failed') {
+    entries.push({ type: 'action', id: 'download', label: 'Retry download', icon: 'download' })
+  } else {
+    entries.push({ type: 'action', id: 'download', label: 'Download', icon: 'download' })
   }
 
   entries.push(
@@ -239,6 +260,11 @@ export function buildGroupMenu(ctx: GroupMenuContext): ContextMenuEntry[] {
     { type: 'action', id: 'play', label: `Play ${noun}`, icon: ctx.kind === 'album' ? 'album' : 'artist' },
     { type: 'action', id: 'playNext', label: 'Play next', icon: 'playNext' },
     { type: 'action', id: 'addToQueue', label: 'Add to queue', icon: 'queue' },
+    // Group download (2026-12-07): the same verb as a row, applied to the
+    // group's tracks by the host.
+    ...(ctx.trackCount > 0
+      ? ([{ type: 'action', id: 'download', label: `Download ${noun}`, icon: 'download' }] satisfies ContextMenuEntry[])
+      : []),
   ]
 }
 
@@ -301,6 +327,7 @@ export function buildSelectionMenu(ctx: SelectionMenuContext): ContextMenuEntry[
       icon: 'queue',
       ariaLabel: 'Replace the user queue with the selected songs',
     },
+    { type: 'action', id: 'selectionDownload', label: 'Download', icon: 'download' },
     { type: 'separator', id: 'menu-sep-feedback' },
     { type: 'action', id: 'selectionLove', label: 'Loved', icon: 'heart' },
     {

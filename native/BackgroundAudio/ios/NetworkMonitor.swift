@@ -20,11 +20,15 @@ final class NetworkMonitor {
     private let lock = NSLock()
     private var _isExpensive = false
     private var _isConstrained = false
+    /// CONFIRMED reachability (2026-12-07): NWPath.satisfied. Only `false` is
+    /// authoritative — the offline playback/skip policy must never act on a
+    /// guess in the other direction.
+    private var _isOnline = true
     private var _started = false
 
     /// Wired by the plugin at load(): emits on EVERY path update (including
     /// the initial one) so the JS side stays current without polling.
-    var onNetworkChanged: ((_ isExpensive: Bool, _ isConstrained: Bool) -> Void)?
+    var onNetworkChanged: ((_ isExpensive: Bool, _ isConstrained: Bool, _ isOnline: Bool) -> Void)?
 
     private init() {}
 
@@ -41,13 +45,15 @@ final class NetworkMonitor {
             self.lock.lock()
             self._isExpensive = path.isExpensive
             self._isConstrained = path.isConstrained
+            self._isOnline = path.status == .satisfied
             self.lock.unlock()
             // The handler runs on the monitor's queue; the plugin's JS bridge
             // notification must marshal to main like every other callback.
             let expensive = path.isExpensive
             let constrained = path.isConstrained
+            let online = path.status == .satisfied
             DispatchQueue.main.async { [weak self] in
-                self?.onNetworkChanged?(expensive, constrained)
+                self?.onNetworkChanged?(expensive, constrained, online)
             }
         }
         monitor.start(queue: queue)
@@ -63,5 +69,11 @@ final class NetworkMonitor {
         lock.lock()
         defer { lock.unlock() }
         return _isConstrained
+    }
+
+    var isOnline: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isOnline
     }
 }

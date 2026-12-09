@@ -11,6 +11,7 @@ import { thumbFlowGestureActive } from '../lib/thumbFlow'
   import { coverStatsRecord } from '../lib/coverStats'
   import { createCoverLoadTiming } from '../lib/coverLoadTiming'
   import type { Track } from '../stores/appState'
+  import { resolveOfflineArtUrl } from '../lib/offlineManager'
 
   let { track, wrapperClass = '', cssPx, surface = 'row', windowed = false }: { track: Track; wrapperClass?: string; cssPx: number; surface?: ThumbSurface; windowed?: boolean } = $props()
 
@@ -47,6 +48,19 @@ import { thumbFlowGestureActive } from '../lib/thumbFlow'
    *  statically under the pending main; the swap is instant. */
   let mainLoaded = $state(false)
   let container: HTMLDivElement
+
+  /** Offline cover (2026-12-07): a downloaded track always has its 256 px
+   *  thumb in storage, so the exhausted-ladder fallback shows the REAL cover
+   *  instead of the app icon when there is no network. */
+  let offlineCover = $state<string | null>(null)
+  $effect(() => {
+    const id = track?.trackId ?? ''
+    offlineCover = null
+    if (!id) return
+    void resolveOfflineArtUrl(id)
+      .then((url) => { if (track?.trackId === id) offlineCover = url })
+      .catch(() => {})
+  })
 
   // Far-window unlatch (2026-09-17j, the "scrollbar-style jump broke covers"
   // field report): once a row is FAR outside the viewport (~3 viewport
@@ -373,6 +387,10 @@ import { thumbFlowGestureActive } from '../lib/thumbFlow'
           if (loadMs !== null) noteMainCover(attemptIndex, loadMs, 'ok')
         }}
       />
+    {:else if offlineCover}
+      <!-- Offline cover: the ladder exhausted (no network) but this track is
+           downloaded, so its stored 256 px thumb keeps the row readable. -->
+      <img src={offlineCover} alt="" class="h-full w-full object-cover" decoding="async" />
     {:else}
       <!-- No cover URL, the ladder exhausted, or no cover config: the app icon.
            A transient failure recovers on the next track/config change (the

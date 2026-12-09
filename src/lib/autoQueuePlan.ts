@@ -153,10 +153,14 @@ export function matchesAutoQueueFilters(
   track: Track,
   filters: AutoQueueFilters,
   meta: Map<string, LocalMetadataStore>,
+  /** Track ids with a READY download on this device (the caller's snapshot).
+   *  Omitted → an "Available offline" clause matches nothing (fail closed). */
+  availableOffline?: ReadonlySet<string>,
 ): boolean {
   const ctx = {
     ratingOf: (id: string) => meta.get(id)?.rating ?? 0,
     lovedOf: (id: string) => meta.get(id)?.loved ?? false,
+    offlineOf: (id: string) => availableOffline?.has(id) === true,
   }
   if (!matchesFilterRuleSet(track, filters, ctx)) return false
 
@@ -309,14 +313,14 @@ export function resolveHandOrder(
 export function planAutoQueueFill(
   state: AutoQueuePlanState,
   needed: number,
-  opts: { keepAuto: boolean; handOrder?: HandOrder | null },
+  opts: { keepAuto: boolean; handOrder?: HandOrder | null; availableOffline?: ReadonlySet<string> },
 ): AutoQueueFillPlan {
   const { library: lib, userQueue, autoQueue, recentTrackIds, activeId, sort, filters, meta } = state
   // The ONE derivation of "is this a random fill" (2026-11-01).
   const shuffle = isRandomSort(sort)
   const inUser = new Set(userQueue)
   const recent = new Set(recentTrackIds)
-  const matches = (t: Track) => matchesAutoQueueFilters(t, filters, meta)
+  const matches = (t: Track) => matchesAutoQueueFilters(t, filters, meta, opts.availableOffline)
 
   // Only a RANDOM replenish keeps its already-sampled prefix: the order below
   // it is a permutation, so re-deriving it would reshuffle the audible head on

@@ -32,6 +32,7 @@ import {
   playbackState,
 } from '../stores/appState'
 import type { Track, QueueState } from '../stores/appState'
+import { offlineAvailableIds } from '../stores/offlineDownloads'
 
 /**
  * The honest result of a bulk import (D12 / G4). `accepted` is exactly the
@@ -639,7 +640,11 @@ class QueueManager {
     // remember to clear it.
     if (this._handOrder && !resolveHandOrder(this._handOrder, state)) this._handOrder = null
     const target = this._targetLength()
-    const plan = planAutoQueueFill(state, target, { keepAuto: true, handOrder: this._handOrder })
+    const plan = planAutoQueueFill(state, target, {
+      keepAuto: true,
+      handOrder: this._handOrder,
+      availableOffline: get(offlineAvailableIds),
+    })
     const autoIds = this._materializeAuto(plan, target)
     this._publishFillNotices(plan, autoIds)
     // A fill that changes nothing (full section, no drop, no repeat) skips the
@@ -705,7 +710,7 @@ class QueueManager {
         meta: get(metadataCache),
       }
       const target = this._targetLength()
-      const plan = planAutoQueueFill(state, target, { keepAuto: false })
+      const plan = planAutoQueueFill(state, target, { keepAuto: false, availableOffline: get(offlineAvailableIds) })
       const autoIds = this._materializeAuto(plan, target)
       this._publishFillNotices(plan, autoIds)
       const updated: QueueState = { ...base, autoQueue: autoIds }
@@ -748,7 +753,7 @@ class QueueManager {
     // shuffle bit), so no hand order can survive; the next replenish retires it.
     const state = this._planState()
     const target = this._targetLength()
-    const plan = planAutoQueueFill(state, target, { keepAuto: false })
+    const plan = planAutoQueueFill(state, target, { keepAuto: false, availableOffline: get(offlineAvailableIds) })
     const autoIds = this._materializeAuto(plan, target)
     this._publishFillNotices(plan, autoIds)
 

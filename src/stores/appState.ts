@@ -116,6 +116,10 @@ export interface MetadataScanState {
 
 export interface SettingsMap {
   preloadTracks?: number
+  /** Offline download cap in bytes (2026-12-07). Default 2 GB when absent. */
+  offlineByteLimit?: number
+  /** Download only on Wi-Fi (default TRUE when absent — opt OUT, not in). */
+  offlineWifiOnly?: boolean
   crossfadeDuration?: number
   webdavUrl?: string
   webdavUser?: string
@@ -771,7 +775,7 @@ export async function initStores(): Promise<void> {
 }
 
 async function loadSettings(): Promise<void> {
-  const keys: (keyof SettingsMap)[] = ['preloadTracks', 'crossfadeDuration', 'webdavUrl', 'webdavUser', 'webdavToken', 'navidromeUrl', 'navidromeUser', 'navidromePassword', 'replayGainMode', 'scrobbling', 'ratingSource', 'syncToNavidrome', 'writeTagsInNavidromeMode', 'lastfmScrobbling', 'listenbrainzScrobbling', 'listenbrainzToken', 'scrobbleLoveFromLoved', 'scrobbleLoveFromRating', 'scrobbleLoveRatingThreshold', 'lastfmApiKey', 'lastfmApiSecret', 'lowDataMode', 'lowDataOnCellular', 'transcodeMode', 'transcodeFormat', 'transcodeBitrate', 'transcodeProbe', 'iosAudioMixing', 'seekEpochs']
+  const keys: (keyof SettingsMap)[] = ['preloadTracks', 'offlineByteLimit', 'offlineWifiOnly', 'crossfadeDuration', 'webdavUrl', 'webdavUser', 'webdavToken', 'navidromeUrl', 'navidromeUser', 'navidromePassword', 'replayGainMode', 'scrobbling', 'ratingSource', 'syncToNavidrome', 'writeTagsInNavidromeMode', 'lastfmScrobbling', 'listenbrainzScrobbling', 'listenbrainzToken', 'scrobbleLoveFromLoved', 'scrobbleLoveFromRating', 'scrobbleLoveRatingThreshold', 'lastfmApiKey', 'lastfmApiSecret', 'lowDataMode', 'lowDataOnCellular', 'transcodeMode', 'transcodeFormat', 'transcodeBitrate', 'transcodeProbe', 'iosAudioMixing', 'seekEpochs']
   const entries = await Promise.all(keys.map(async (key) => {
     const value = await getSetting(key)
     return [key, value] as [typeof key, unknown]

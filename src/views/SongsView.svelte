@@ -23,6 +23,7 @@
   import FilterSortBar from '../components/FilterSortBar.svelte'
   import JumpToCurrentButton from '../components/JumpToCurrentButton.svelte'
   import ScrollTopButton from '../components/ScrollTopButton.svelte'
+  import { offlineAvailableIds } from '../stores/offlineDownloads'
 
   let { searchQuery = '' }: { searchQuery?: string } = $props()
 
@@ -69,6 +70,7 @@
     list = list.filter((t) => matchesFilterRuleSet(t, f, {
       ratingOf: getRating,
       lovedOf: getLoved,
+      offlineOf: (id) => $offlineAvailableIds.has(id),
     }))
     // The shared two-tier comparator (sortCore) — the ONE sort implementation
     // this list and the auto-queue rank map both use. Random is a SEEDED order
@@ -229,7 +231,7 @@
             <button type="button" onclick={clearAllLibraryFilters} class="btn-secondary btn-md mt-3">Clear filters</button>
           {/if}
         {:else}
-          <p class="text-sm text-muted">{processed.length} tracks</p>
+          <p class="text-sm text-muted">{processed.length} {processed.length === 1 ? 'track' : 'tracks'}</p>
         {/if}
       </div>
     </div>

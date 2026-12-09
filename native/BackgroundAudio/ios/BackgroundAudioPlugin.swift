@@ -44,6 +44,11 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "resetRetryBranch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restartAudioEngine", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getNetworkState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setPinnedTrackIds", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloadTracks", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelDownload", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "removeDownload", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getOfflineState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSpectrum", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "secureGet", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "secureSet", returnType: CAPPluginReturnPromise),
@@ -51,10 +56,11 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private let engine = NativeAudioEngine()
+    private lazy var offlineDownloads = OfflineDownloadManager(engine: engine)
     private let session = SessionController()
     private let nowPlaying = NowPlayingController()
     private var nowPlayingTimer: Timer?
-    private var lastNetworkState: (Bool, Bool)?
+    private var lastNetworkState: (Bool, Bool, Bool)?
     private let nativeSessionId = UUID().uuidString
     private var commandId = 0
     private var controlTranscript: [[String: Any]] = []
@@ -183,10 +189,10 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         // OS-Low-Data-Mode state to JS. Starts once; the initial path update
         // fires the first event, so JS also gets the boot snapshot via the
         // event channel (plus the on-demand getNetworkState below).
-        NetworkMonitor.shared.onNetworkChanged = { [weak self] isExpensive, isConstrained in
+        NetworkMonitor.shared.onNetworkChanged = { [weak self] isExpensive, isConstrained, isOnline in
             guard let self = self else { return }
-            if let (lastExpensive, lastConstrained) = self.lastNetworkState,
-               lastExpensive == isExpensive, lastConstrained == isConstrained {
+            if let (lastExpensive, lastConstrained, lastOnline) = self.lastNetworkState,
+               lastExpensive == isExpensive, lastConstrained == isConstrained, lastOnline == isOnline {
                 return // no-op re-evaluation — do not flood the event ring
             }
             // The prefetch re-arm follows the PATH bit only. `isConstrained`
@@ -199,8 +205,8 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             // otherwise stamp the engine at launch and make any cut in the
             // first 5 s read `churnSuspected`. Captured before the overwrite.
             let isFirstSnapshot = self.lastNetworkState == nil
-            self.lastNetworkState = (isExpensive, isConstrained)
-            self.engineEvent(.info, "network", "changed isExpensive=\(isExpensive) isConstrained=\(isConstrained)")
+            self.lastNetworkState = (isExpensive, isConstrained, isOnline)
+            self.engineEvent(.info, "network", "changed isExpensive=\(isExpensive) isConstrained=\(isConstrained) isOnline=\(isOnline)")
             // Stamp the engine's failure-correlation clock the instant the
             // transition is seen (NOT at the debounced re-arm below, which is
             // 2.5 s late). See TransferCutCorrelation (2026-10-02e).
@@ -209,12 +215,23 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             self.notifyListeners("networkStateChanged", data: [
                 "isExpensive": isExpensive,
-                "isConstrained": isConstrained
+                "isConstrained": isConstrained,
+                "isOnline": isOnline
             ])
             // Phase 4: debounced native prefetch re-arm (churn burst → one).
             if pathChanged { self.noteNetworkChangeForRearm() }
         }
         NetworkMonitor.shared.startIfNeeded()
+
+        // Offline downloads (2026-12-07): the manager owns the serial queue;
+        // the plugin only forwards its verdicts to JS.
+        offlineDownloads.onEvent = { [weak self] trackId, state, bytes, total, error in
+            var data: [String: Any] = ["trackId": trackId, "state": state]
+            if let bytes { data["bytes"] = bytes }
+            if let total { data["total"] = total }
+            if let error { data["error"] = error }
+            self?.notifyListeners("offlineDownloadProgress", data: data)
+        }
 
         // Controller diagnostics route into the engine's structured event log
         // (2026-09-19): interruptions, route changes, artwork-guard drops —
@@ -725,8 +742,66 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         NetworkMonitor.shared.startIfNeeded()
         call.resolve([
             "isExpensive": NetworkMonitor.shared.isExpensive,
-            "isConstrained": NetworkMonitor.shared.isConstrained
+            "isConstrained": NetworkMonitor.shared.isConstrained,
+            "isOnline": NetworkMonitor.shared.isOnline
         ])
+    }
+
+    // MARK: - Offline downloads (2026-12-07)
+
+    @objc func setPinnedTrackIds(_ call: CAPPluginCall) {
+        let ids = (call.getArray("trackIds", []) as? [String]) ?? []
+        performOnMain { [weak self] in
+            self?.engine.setPinnedTrackIds(ids)
+            call.resolve()
+        }
+    }
+
+    @objc func downloadTracks(_ call: CAPPluginCall) {
+        let raw = call.getArray("tracks", [])
+        var items: [(trackId: String, url: URL, size: Int)] = []
+        // Rows the bridge cannot turn into an HTTP(S) transfer still get a
+        // verdict: JS is waiting on `offlineDownloadProgress` for every id it
+        // sent, and a silent drop would hang that promise forever.
+        var rejected: [(trackId: String, message: String)] = []
+        for object in raw {
+            guard let row = object as? JSObject,
+                  let trackId = row["trackId"] as? String else { continue }
+            guard let urlStr = row["url"] as? String,
+                  let url = URL(string: urlStr),
+                  url.scheme == "http" || url.scheme == "https" else {
+                rejected.append((trackId: trackId, message: "Download needs an http(s) URL"))
+                continue
+            }
+            items.append((trackId: trackId, url: url, size: row["size"] as? Int ?? 0))
+        }
+        performOnMain { [weak self] in
+            for row in rejected { self?.offlineDownloads.fail(row.trackId, message: row.message) }
+            self?.offlineDownloads.enqueue(items)
+            call.resolve()
+        }
+    }
+
+    @objc func cancelDownload(_ call: CAPPluginCall) {
+        let trackId = call.getString("trackId", "") ?? ""
+        performOnMain { [weak self] in
+            if !trackId.isEmpty { self?.offlineDownloads.cancel(trackId) }
+            call.resolve()
+        }
+    }
+
+    @objc func removeDownload(_ call: CAPPluginCall) {
+        let trackId = call.getString("trackId", "") ?? ""
+        performOnMain { [weak self] in
+            if !trackId.isEmpty { self?.offlineDownloads.remove(trackId) }
+            call.resolve()
+        }
+    }
+
+    @objc func getOfflineState(_ call: CAPPluginCall) {
+        performOnMain { [weak self] in
+            call.resolve(["tracks": self?.engine.offlineState() ?? []])
+        }
     }
 
     /// REMOVED — the JS-pushed visible window raced every snapshot (the push

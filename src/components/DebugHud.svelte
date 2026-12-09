@@ -6,6 +6,7 @@
   import { effectiveLowData, networkStatusStore, networkStabilitySnapshot } from '../lib/networkMode'
   import { transcodeParams } from '../lib/transcodePolicy'
   import { getCachedConfig } from '../lib/navidromeApi'
+  import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { getCachedLfmSession } from '../lib/lastfmAuth'
   import { BackgroundAudio, nativeEngine } from '../lib/nativePlugin'
   import {
@@ -358,7 +359,7 @@
         queueContext: {
           filters: queueFilters,
           sort: get(autoQueueSort),
-          eligibleCount: lib.filter(t => matchesAutoQueueFilters(t, queueFilters, queueMeta)).length,
+          eligibleCount: lib.filter(t => matchesAutoQueueFilters(t, queueFilters, queueMeta, get(offlineAvailableIds))).length,
           // IDs only: enough to attribute mutations/repeats, no URLs or credentials.
           userQueue: q.userQueue,
           autoQueue: q.autoQueue,

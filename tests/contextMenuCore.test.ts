@@ -48,6 +48,7 @@ test('library track menu: play semantics, queue insertion, feedback, details', (
     'play',
     'playNext',
     'addToQueue',
+    'download',
     'menu-sep-feedback',
     'love',
     'rating',
@@ -154,6 +155,33 @@ test('an auto queue row can convert its whole suggestion prefix into the user qu
   assert.equal(ids(userRow).includes('convertUpTo'), false)
 })
 
+test('offline download commands follow the row state and never double-download', () => {
+  const fresh = buildTrackMenu(baseTrack)
+  const download = fresh.find((entry) => entry.type === 'action' && entry.id === 'download')
+  assert.equal(download?.type === 'action' && download.label, 'Download')
+
+  const ready = buildTrackMenu({ ...baseTrack, offlineState: 'ready' })
+  const remove = ready.find((entry) => entry.type === 'action' && entry.id === 'removeDownload')
+  assert.equal(remove?.type === 'action' && remove.label, 'Remove download')
+  assert.equal(remove?.type === 'action' && remove.danger, true)
+  // A downloaded row never offers a second download.
+  assert.equal(ids(ready).includes('download'), false)
+
+  const active = buildTrackMenu({ ...baseTrack, offlineState: 'downloading' })
+  assert.equal(ids(active).includes('cancelDownload'), true)
+  assert.equal(ids(active).includes('download'), false)
+
+  const queued = buildTrackMenu({ ...baseTrack, offlineState: 'queued' })
+  assert.equal(ids(queued).includes('cancelDownload'), true)
+
+  const failed = buildTrackMenu({ ...baseTrack, offlineState: 'failed' })
+  const retry = failed.find((entry) => entry.type === 'action' && entry.id === 'download')
+  assert.equal(retry?.type === 'action' && retry.label, 'Retry download')
+
+  const stale = buildTrackMenu({ ...baseTrack, offlineState: 'stale' })
+  assert.equal(ids(stale).includes('removeDownload'), true)
+})
+
 test('the batch menu offers the same verbs for both surfaces, surface-appropriate', () => {
   const library = buildSelectionMenu({ surface: 'library', count: 3, canRemove: false, allInUserQueue: false })
   assert.deepEqual(ids(library), [
@@ -161,6 +189,7 @@ test('the batch menu offers the same verbs for both surfaces, surface-appropriat
     'selectionPlayNext',
     'selectionAddToQueue',
     'selectionSetUserQueue',
+    'selectionDownload',
     'menu-sep-feedback',
     'selectionLove',
     'selectionRating',
@@ -210,7 +239,7 @@ test('the batch rating submenu writes a distinct command prefix and claims no ch
 
 test('album and artist menus reuse the same command vocabulary for whole groups', () => {
   const album = buildGroupMenu({ kind: 'album', name: 'Nightdrive', trackCount: 2 })
-  assert.deepEqual(ids(album), ['menu-context', 'play', 'playNext', 'addToQueue'])
+  assert.deepEqual(ids(album), ['menu-context', 'play', 'playNext', 'addToQueue', 'download'])
   assert.equal(actions(album)[0].label, 'Play album')
   const heading = album[0]
   assert.equal(heading.type === 'label' && heading.detail, '2 tracks')

@@ -22,8 +22,11 @@
   import { findEntryIndex } from '../lib/queueOccurrence'
   // Shared row + selection commands — the same functions the row buttons and
   // the selection bar use.
+  import { offlineRows } from '../stores/offlineDownloads'
+  import { enqueueOfflineTracks, removeOfflineDownload } from '../lib/offlineManager'
   import {
     applySelectionAddToQueue,
+    applySelectionDownload,
     applySelectionLove,
     applySelectionPlayNext,
     applySelectionRating,
@@ -131,6 +134,7 @@
         queueRow: target.kind === 'queue' ? target.section : undefined,
         canShowDetails: Boolean(target.onDetails),
         showSelect: true,
+        offlineState: $offlineRows[track.trackId]?.state ?? 'none',
       }),
     }
   })
@@ -154,6 +158,8 @@
         queueManager.playNextMany(ids)
       } else if (id === 'addToQueue') {
         queueManager.addManyToUserQueue(ids)
+      } else if (id === 'download') {
+        void enqueueOfflineTracks(target.tracks)
       }
       return
     }
@@ -180,6 +186,19 @@
     }
     if (id === 'selectionAddToQueue') {
       applySelectionAddToQueue()
+      return
+    }
+    if (id === 'selectionDownload') {
+      applySelectionDownload()
+      clearSelection()
+      return
+    }
+    if (id === 'download') {
+      void enqueueOfflineTracks([track])
+      return
+    }
+    if (id === 'removeDownload' || id === 'cancelDownload') {
+      void removeOfflineDownload(track.trackId)
       return
     }
     if (id === 'selectionSetUserQueue') {

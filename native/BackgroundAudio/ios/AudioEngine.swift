@@ -30,6 +30,8 @@ public struct NativeTrack {
     /// derived by JS from the SAME transcode decision that built `url`. Nil
     /// (absent or malformed) = the engine takes the Phase-1 wait path.
     public let seekCapability: SeekCapability?
+    /// This row's audio is stored on the device (offline download, 2026-12-07).
+    public let offlineAvailable: Bool
 
     public init?(from dict: [String: Any], index: Int) {
         guard
@@ -61,6 +63,7 @@ public struct NativeTrack {
         } else {
             self.seekCapability = nil
         }
+        self.offlineAvailable = dict["offlineAvailable"] as? Bool ?? false
     }
 
     /// Replay gain factor (linear) for the given mode, defaulting to 1.0 when unknown.
@@ -183,7 +186,10 @@ public final class NativeAudioEngine: NSObject {
 
     // MARK: - State
 
-    private let loader = TrackFileLoader()
+    /// Internal (not private): the offline-download facade in
+    /// `OfflineDownloads.swift` is the only other reader, and it must not
+    /// duplicate byte ownership.
+    let loader = TrackFileLoader()
     /// Structured diagnostics (2026-09-19): every print()/diagnostic the
     /// engine emits rides THIS instead of stdout, so the Debug HUD Copy dump
     /// carries the danger verdicts (premature drops, evictions, aborts,
@@ -3270,7 +3276,10 @@ public final class NativeAudioEngine: NSObject {
         guard let file = try? AVAudioFile(forReading: localURL) else {
             // Corrupt or partial download. Evict it so the JS retry loop
             // re-fetches instead of replaying a poisoned file forever.
-            // Variant-scoped: the good variants of this track survive.
+            // Variant-scoped: the good variants of this track survive. A
+            // DURABLE offline file is removed only when it is the exact file
+            // that failed to open (never a download the user still has valid).
+            loader.removeOfflineCopy(servedFrom: localURL, trackId: track.trackId)
             loader.evict(track.trackId, variant: TrackVariant(url: track.url))
             reportScheduleError("Unsupported audio file: \(track.title)")
             return false
@@ -3289,6 +3298,7 @@ public final class NativeAudioEngine: NSObject {
             // advance moves on if the server keeps poisoning the row.
             if totalFrames <= 0 {
                 eventAdd(.danger, "engine", "zero-frame file for \(track.trackId) — evicting for re-fetch")
+                loader.removeOfflineCopy(servedFrom: localURL, trackId: track.trackId)
                 loader.evict(track.trackId, variant: TrackVariant(url: track.url))
                 reportScheduleError("Track file unreadable: \(track.title)")
                 return false

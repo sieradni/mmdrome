@@ -2,6 +2,7 @@
   import { selection, clearSelection, selectAllInSurface } from '../stores/selectionStore'
   import {
     applySelectionAddToQueue,
+    applySelectionDownload,
     applySelectionLove,
     applySelectionPlayNext,
     applySelectionRemove,
@@ -115,6 +116,18 @@
           <path d="M12 3L7.41 7.59 8.83 9 11 6.83V15h2V6.83L15.17 9l1.41-1.41L12 3zM5 19h14v2H5z" />
         </svg>
         <span class="w-full truncate text-center text-[10px] font-medium leading-none">Set queue</span>
+      </button>
+
+      <button
+        type="button"
+        onclick={applySelectionDownload}
+        class={buttonClass}
+        aria-label="Download the selection for offline listening"
+      >
+        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" />
+        </svg>
+        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Download</span>
       </button>
 
       <button type="button" onclick={applySelectionLove} class={buttonClass} aria-label="Toggle loved for the selection">

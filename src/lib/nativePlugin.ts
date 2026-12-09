@@ -24,6 +24,9 @@ export interface NativeTrackSnapshot {
   coverUrl?: string
   replayGain?: number
   albumReplayGain?: number
+  /** This row's audio is stored on the device (offline download, 2026-12-07).
+   *  The engine can consult it when it advances with no network. */
+  offlineAvailable?: boolean
   /** Phase 0 (2026-10-07): the seek-capability declaration for this row,
    *  derived from the SAME transcode decision that built `url`. JS declares,
    *  native executes; absent = the engine takes the Phase-1 path. */
@@ -127,7 +130,18 @@ interface BackgroundAudioPlugin {
    *  mirrors the engine's audio-active flag so the JS sampler can decay the
    *  overlay instead of showing a frozen picture. */
   getSpectrum(): Promise<{ bands: number[]; playing: boolean }>
-  getNetworkState(): Promise<{ isExpensive: boolean; isConstrained: boolean }>
+  getNetworkState(): Promise<{ isExpensive: boolean; isConstrained: boolean; isOnline?: boolean }>
+  /** Offline downloads (2026-12-07): the JS-owned pin set mirrors into the
+   *  native loader so its queue cleanup can never evict a user download.
+   *  Registered in pluginMethods (the §3.4 gate). */
+  setPinnedTrackIds(options: { trackIds: string[] }): Promise<void>
+  /** Download one or more RAW tracks into the durable offline directory. The
+   *  verdict arrives on `offlineDownloadProgress`; the call itself resolves
+   *  when the batch is accepted. Registered in pluginMethods. */
+  downloadTracks(options: { tracks: Array<{ trackId: string; url: string; size?: number }> }): Promise<void>
+  cancelDownload(options: { trackId: string }): Promise<void>
+  removeDownload(options: { trackId: string }): Promise<void>
+  getOfflineState(): Promise<{ tracks: Array<{ trackId: string; bytes?: number }> }>
   /** Keychain-backed credential storage (native only). `value` is a
    *  JSON-encoded string; secureGet resolves `''` when the key is absent. */
   secureGet(options: { key: string }): Promise<{ value: string }>
@@ -141,12 +155,16 @@ interface BackgroundAudioPlugin {
     eventName: 'playbackStateChanged',
     listenerFunc: (data: { playing: boolean; desiredPlaying?: boolean }) => void
   ): Promise<PluginListenerHandle>
+  addListener(
+    eventName: 'offlineDownloadProgress',
+    listenerFunc: (data: { trackId: string; state: 'progress' | 'done' | 'failed' | 'gone'; bytes?: number; total?: number; error?: string }) => void
+  ): Promise<PluginListenerHandle>
   addListener(eventName: 'ended', listenerFunc: () => void): Promise<PluginListenerHandle>
   addListener(eventName: 'error', listenerFunc: (data: { message: string; recovery?: 'stop' }) => void): Promise<PluginListenerHandle>
   addListener(eventName: 'sleepTimerFired', listenerFunc: () => void): Promise<PluginListenerHandle>
   addListener(
     eventName: 'networkStateChanged',
-    listenerFunc: (data: { isExpensive: boolean; isConstrained: boolean }) => void
+    listenerFunc: (data: { isExpensive: boolean; isConstrained: boolean; isOnline?: boolean }) => void
   ): Promise<PluginListenerHandle>
   addListener(
     eventName: 'preloadProgress',

@@ -33,6 +33,9 @@
   import EQView from './views/EQView.svelte'
   import VolumeView from './views/VolumeView.svelte'
   import DetailView from './views/DetailView.svelte'
+  import DownloadsView from './views/DownloadsView.svelte'
+  import { offlineNotice, offlineStats } from './stores/offlineDownloads'
+  import { initOfflineDownloads } from './lib/offlineManager'
   import LazyThumb from './components/LazyThumb.svelte'
   import LyricsView from './components/LyricsView.svelte'
   import { lyricsState } from './lib/lyricsService'
@@ -86,7 +89,7 @@
     const timer = setTimeout(() => { searchQueryDebounced = q }, 120)
     return () => clearTimeout(timer)
   })
-  let view = $state<'songs' | 'albums' | 'artists' | 'settings'>('songs')
+  let view = $state<'songs' | 'albums' | 'artists' | 'settings' | 'downloads'>('songs')
   let initError = $state('')
   /** The failure is the LOCAL STORAGE layer — the banner then explains it and
    *  offers the Reload recovery (2026-10-13). */
@@ -225,6 +228,13 @@
         console.warn('[metadata] restore tag probe failed:', err)
       })
     }
+
+    // Offline downloads (2026-12-07): mirror the table, verify stored bytes,
+    // reconcile against the freshly loaded library, sync native pins. Never
+    // blocks boot — a storage failure degrades to "no downloads".
+    void initOfflineDownloads().catch((err) => {
+      console.warn('[offline] init failed:', err)
+    })
 
     getTagLib()
     await playbackManager.init()
@@ -592,6 +602,7 @@
       pushActive: $pushState.active,
       pushDone: $pushState.done,
       pushTotal: $pushState.total,
+      offlineCount: $offlineStats.count,
     })
   )
 
@@ -634,7 +645,7 @@
 
 <div class="flex h-dvh flex-col bg-background text-primary safe-area-top safe-area-x" data-app-ready={appReady || undefined}>
   <!-- ─── Sticky Header ─── -->
-  {#if view !== 'settings'}
+  {#if view !== 'settings' && view !== 'downloads'}
     <header class="sticky top-0 z-30 flex flex-col bg-background">
       <div class="flex items-center gap-2 px-4 py-1.5">
         <div class="relative flex-1">
@@ -647,6 +658,16 @@
             class="h-11 rounded-full bg-white/5 py-2 pl-11 pr-11 text-sm text-primary outline-none ring-1 ring-white/10 transition-colors focus:ring-2 focus:ring-accent-ring-strong"
           />
         </div>
+        <button
+          type="button"
+          use:tooltip
+          onclick={() => { view = 'downloads'; closeAll() }}
+          class="rounded-full p-2 text-muted transition-colors hover:text-primary"
+          aria-label="Downloads"
+          data-testid="open-downloads"
+        >
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" /></svg>
+        </button>
         <button
           type="button"
           use:tooltip
@@ -682,6 +703,13 @@
     </div>
   {/if}
 
+  {#if $offlineNotice && view !== 'downloads'}
+    <div class="mx-4 mb-1 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200 ring-1 ring-amber-500/25" role="status">
+      <span class="flex-1">{$offlineNotice}</span>
+      <button type="button" onclick={() => offlineNotice.set(null)} aria-label="Dismiss" class="text-amber-200/70 hover:text-amber-100">✕</button>
+    </div>
+  {/if}
+
   <!-- ─── Main View Container ─── -->
   <main class="flex min-h-0 flex-1 flex-col overflow-hidden">  {#if view === 'songs'}
     <SongsView searchQuery={searchQueryDebounced} />
@@ -689,8 +717,10 @@
       <AlbumsView searchQuery={searchQueryDebounced} />
     {:else if view === 'artists'}
       <ArtistsView searchQuery={searchQueryDebounced} />
+    {:else if view === 'downloads'}
+      <DownloadsView onclose={() => { view = 'songs'; }} />
     {:else if view === 'settings'}
-      <SettingsView oneqopen={() => openEq('settings')} />
+      <SettingsView oneqopen={() => openEq('settings')} ondownloads={() => { view = 'downloads' }} />
     {/if}
   </main>
 

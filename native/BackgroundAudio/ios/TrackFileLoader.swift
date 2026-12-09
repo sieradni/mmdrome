@@ -41,6 +41,24 @@ import BackgroundAudioCore
 /// Downloads remote stream URLs into the caches directory so they can be scheduled
 /// on AVAudioPlayerNode via AVAudioFile (which requires local file URLs).
 final class TrackFileLoader {
+    /// Offline downloads (2026-12-07).
+    ///
+    /// Pinned ids mirror the JS-owned download set into `UserDefaults` so the
+    /// queue cleanup can never evict a user download — including a relaunch
+    /// that happens before the webview boots and pushes the set again.
+    /// `offlineFiles` maps trackId → a filename in Application Support, where
+    /// the OS does not purge under disk pressure (Caches does).
+    private static let pinnedDefaultsKey = "mmdrome.offline.pinned.v1"
+    private var pinnedTrackIds: Set<String> = []
+    private var offlineFiles: [String: String] = [:]
+
+    init() {
+        if let stored = UserDefaults.standard.stringArray(forKey: Self.pinnedDefaultsKey) {
+            pinnedTrackIds = Set(stored)
+        }
+        loadOfflineManifest()
+    }
+
     /// All loader bookkeeping lives here; this class only binds a real
     /// URLSessionDownloadTask to it. Main-thread-only — see `prefetch`.
     private var state = LoaderState<URLSessionDownloadTask>()
@@ -1520,6 +1538,19 @@ final class TrackFileLoader {
     /// whose quality covers the request. A cached LOWER variant never
     /// satisfies a higher request — that path re-downloads (upgrade).
     private func servingURL(forTrackId trackId: String, requested: TrackVariant) -> URL? {
+        // A durable offline file always wins (preserve-unless-upgrade): it is
+        // raw, so it satisfies raw AND transcoded requests, and it is the one
+        // copy the queue cleanup cannot touch. The minimum-size gate here is
+        // deliberately cheap; `prefetch` owns the full server-length check
+        // (it has the track's announced size). A file that fails even this
+        // gate is poison, so it is removed explicitly — never silently kept
+        // and re-served.
+        if let offline = offlineURL(forTrackId: trackId) {
+            let size = fileBytes(offline) ?? 0
+            if size >= Self.minimumAudioBytes { return offline }
+            event(.danger, "offline: file under \(Self.minimumAudioBytes)B at serve (size \(size)) for \(trackId) — removing corrupt download")
+            removeOffline(trackId)
+        }
         let prefix = trackId + "|"
         var best: (variant: TrackVariant, url: URL)?
         for (key, url) in state.cache {
@@ -1579,6 +1610,24 @@ final class TrackFileLoader {
         // satisfies a later transcode request, and a cached HIGHER transcode
         // satisfies a lower one — no re-download just to downgrade.
         let requested = TrackVariant(url: track.url)
+        // Durable offline bytes are the PREFERRED source, and they get the
+        // SAME truth gates as cached preload bytes before they may be served:
+        // >= the minimum audio size and (raw requests) not short of the
+        // snapshot's announced byte count. A corrupt/truncated durable file is
+        // removed explicitly (user data is never deleted by the queue
+        // cleanup, but bytes that cannot be audio must not be served forever).
+        if let offline = offlineURL(forTrackId: track.trackId) {
+            let size = fileBytes(offline) ?? 0
+            let truncated = DownloadSanity.isTruncatedAgainstServer(
+                storedBytes: size,
+                serverLength: requested == .raw ? Int64(track.size) : 0)
+            if size >= Self.minimumAudioBytes, !truncated {
+                deliver(offline, nil)
+                return
+            }
+            event(.danger, "offline: file rejected at serve (size \(size), truncated \(truncated)) for \(track.trackId) — removing corrupt download")
+            removeOffline(track.trackId)
+        }
         if let url = servingURL(forTrackId: track.trackId, requested: requested) {
             // 2026-09-17 multi-skip hardening: the multi-skip cascade served
             // TRUNCATED cached files as good. A cache entry below the smallest
@@ -2185,10 +2234,15 @@ final class TrackFileLoader {
     }
 
     /// Deletes cached files for tracks that are no longer within `keepRadius` of `currentIndex`.
+    /// Pinned offline downloads are exempt (pure rule: `OfflinePolicy`).
     func cleanup(currentIndex: Int, tracks: [NativeTrack], keepRadius: Int = 3) {
-        let minIndex = currentIndex - keepRadius
-        let maxIndex = currentIndex + keepRadius
-        for track in tracks where track.index < minIndex || track.index > maxIndex {
+        for track in tracks where OfflinePolicy.shouldEvict(
+            trackId: track.trackId,
+            index: track.index,
+            currentIndex: currentIndex,
+            keepRadius: keepRadius,
+            pinned: pinnedTrackIds
+        ) {
             evict(track.trackId)
         }
         // Phantom resume offers (2026-09-24 dump, loaderPendingResume=3):
@@ -2197,6 +2251,157 @@ final class TrackFileLoader {
         // dump-visible scratch count stays truthful and the next attempt
         // plans fresh honestly.
         prunePhantomResumeState()
+    }
+
+    // MARK: - Offline downloads (2026-12-07)
+
+    /// Mirror of the JS-owned download set. Persisted so cleanup is safe even
+    /// before the app's stores restore.
+    func setPinnedTrackIds(_ ids: [String]) {
+        pinnedTrackIds = Set(OfflinePolicy.normalizedPins(ids))
+        UserDefaults.standard.set(Array(pinnedTrackIds), forKey: Self.pinnedDefaultsKey)
+    }
+
+    private static func offlineDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("mmdrome-offline", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = dir
+        try? mutable.setResourceValues(values)
+        return dir
+    }
+
+    private func manifestURL() -> URL {
+        Self.offlineDirectory().appendingPathComponent("manifest.json")
+    }
+
+    private func loadOfflineManifest() {
+        guard let data = try? Data(contentsOf: manifestURL()) else { return }
+        guard let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return }
+        offlineFiles = decoded
+    }
+
+    private func saveOfflineManifest() {
+        guard let data = try? JSONEncoder().encode(offlineFiles) else { return }
+        try? data.write(to: manifestURL(), options: .atomic)
+    }
+
+    private func fileBytes(_ url: URL) -> Int? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? Int else { return nil }
+        return size
+    }
+
+    /// The durable file for a track, or nil when it is absent (a purged entry
+    /// is pruned honestly instead of being served as a phantom).
+    func offlineURL(forTrackId trackId: String) -> URL? {
+        guard let name = offlineFiles[trackId] else { return nil }
+        let url = Self.offlineDirectory().appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            offlineFiles.removeValue(forKey: trackId)
+            saveOfflineManifest()
+            return nil
+        }
+        return url
+    }
+
+    /// Move a completed RAW download out of Caches into Application Support.
+    /// Returns its byte count, or nil when no usable file exists.
+    @discardableResult
+    func promoteToOffline(trackId: String) -> Int? {
+        if let existing = offlineURL(forTrackId: trackId) { return fileBytes(existing) }
+        guard let source = servingURL(forTrackId: trackId, requested: .raw) else { return nil }
+        guard source.isFileURL else { return nil }
+        let destination = Self.offlineDirectory()
+            .appendingPathComponent(StableID.fnv1a64(transcodeCacheKey(trackId: trackId, variant: .raw)).description)
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.moveItem(at: source, to: destination)
+        } catch {
+            event(.danger, "offline: could not move \(trackId) into Application Support: \(error.localizedDescription)")
+            return nil
+        }
+        offlineFiles[trackId] = destination.lastPathComponent
+        saveOfflineManifest()
+        let bytes = fileBytes(destination)
+        // The Caches/state entry now points at a moved path — drop it so the
+        // rolling cache never serves or evicts a phantom. This never touches
+        // the durable copy.
+        evict(trackId, variant: .raw)
+        return bytes
+    }
+
+    func removeOffline(_ trackId: String) {
+        guard let name = offlineFiles.removeValue(forKey: trackId) else { return }
+        let url = Self.offlineDirectory().appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: url)
+        saveOfflineManifest()
+    }
+
+    /// Remove the durable copy ONLY when it is the exact file the engine just
+    /// rejected (a failed open / zero-frame schedule). A corrupt preload copy
+    /// in Caches must never delete a valid user download.
+    func removeOfflineCopy(servedFrom url: URL, trackId: String) {
+        guard let offline = offlineURL(forTrackId: trackId), offline == url else { return }
+        event(.danger, "offline: engine rejected the durable file for \(trackId) — removing it for a fresh download")
+        removeOffline(trackId)
+    }
+
+    /// `[{trackId, bytes}]` — the boot reconcile's single read. Entries whose
+    /// file was removed outside the app (a restore, storage repair) are pruned
+    /// from the manifest instead of being reported as present.
+    func offlineState() -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        var missing: [String] = []
+        for (trackId, name) in offlineFiles {
+            let url = Self.offlineDirectory().appendingPathComponent(name)
+            if let bytes = fileBytes(url) {
+                rows.append(["trackId": trackId, "bytes": bytes])
+            } else {
+                missing.append(trackId)
+            }
+        }
+        if !missing.isEmpty {
+            for trackId in missing { offlineFiles.removeValue(forKey: trackId) }
+            saveOfflineManifest()
+        }
+        return rows
+    }
+
+    /// Abort ONLY an in-flight RAW transfer. Used by the download manager's
+    /// cancel: unlike a blanket `evict`, it leaves the durable copy alone and
+    /// does not discard an unrelated seek-epoch artifact when there is no
+    /// transfer to cancel.
+    func cancelDownload(_ trackId: String) {
+        let key = transcodeCacheKey(trackId: trackId, variant: .raw)
+        guard state.isActive(key) || streamWriter?.cacheKey == key else { return }
+        evict(trackId, variant: .raw)
+    }
+
+    /// One RAW download through the SAME guarded path preload uses (resume,
+    /// truncation gate, zero-frame probe). Promotion happens after the loader
+    /// has accepted the bytes — never before.
+    func downloadRaw(trackId: String, url: URL, size: Int, completion: @escaping (URL?, Error?) -> Void) {
+        let dict: [String: Any] = [
+            "trackId": trackId,
+            "title": trackId,
+            "artist": "",
+            "album": "",
+            "url": url.absoluteString,
+            "size": size,
+        ]
+        guard let track = NativeTrack(from: dict, index: 0) else {
+            completion(nil, NSError(
+                domain: "mmdrome.offline",
+                code: -7000,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid download request"]))
+            return
+        }
+        prefetch(track, completion: completion)
     }
 
     private static func destinationURL(for track: NativeTrack, variant: TrackVariant) -> URL {

@@ -36,6 +36,10 @@ export interface ActivityStatusInput {
   pushActive: boolean
   pushDone: number
   pushTotal: number
+  /** Ready offline downloads (2026-12-07): the cached-library fallback names
+   *  how much is actually playable with no network instead of a vague
+   *  "browsing cached library". */
+  offlineCount?: number
 }
 
 export type ActivityStatusKind =
@@ -104,12 +108,15 @@ export function deriveActivityStatus(input: ActivityStatusInput): ActivityStatus
   }
 
   if (input.navCached && input.navError) {
+    const offline = input.offlineCount ?? 0
     return {
       kind: 'cached-offline',
       label:
         input.navFailure === 'auth'
           ? 'Sign-in failed — browsing cached library'
-          : 'Offline — browsing cached library',
+          : offline > 0
+            ? `Offline — ${offline} ${offline === 1 ? 'song' : 'songs'} available`
+            : 'Offline — browsing cached library',
       progressPct: null,
       targetTab: 'sources',
     }

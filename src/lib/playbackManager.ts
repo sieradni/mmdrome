@@ -15,7 +15,10 @@ import { getCoverUrl } from './coverArtCache'
 import { getCachedConfig, buildStreamUrl, buildCoverArtUrl, requestableCoverArtId } from './navidromeApi'
 import { scrobbleManager } from './scrobbleManager'
 import { scrobbleFlushEngine } from './scrobbleFlush'
-import { effectiveLowData } from './networkMode'
+import { confirmedOffline, effectiveLowData } from './networkMode'
+import { offlineAvailableIds, offlineNotice } from '../stores/offlineDownloads'
+import { isAvailableOffline } from './offlineManager'
+import { planOfflineAdvance } from './offline/offlineCore'
 import { transcodeParams, type TranscodeParams } from './transcodePolicy'
 import { sleepTimerManager } from './sleepTimer'
 import { WebTransport } from './playbackCore/webTransport'
@@ -240,6 +243,12 @@ export class PlaybackManager {
     // pauses through this callback instead.
     this._stm.setExpireHandler(() => this.pause())
     this._unsubscribers.push(...this._subscribeShared())
+    // Offline availability rides the native queue snapshot (2026-12-07): the
+    // engine needs the flag on every row, so a download finishing/being
+    // removed must re-sync the tail exactly like a transcode change does.
+    this._unsubscribers.push(offlineAvailableIds.subscribe(() => {
+      if (this.isNative() && this._initialized) this._scheduleNativeQueueSync()
+    }))
     this._initialized = true
   }
 
@@ -782,6 +791,9 @@ export class PlaybackManager {
         album: track?.album ?? '',
         duration: track?.duration ?? 0,
         url: config ? buildStreamUrl(config, id.replace(/^navidrome-/, ''), transcode ?? undefined) : '',
+        // Offline availability (2026-12-07): the engine can name a row that is
+        // playable with no network without asking JS mid-advance.
+        offlineAvailable: isAvailableOffline(id),
       }
       if (track) {
         if (config) row.coverUrl = buildCoverArtUrl(config, requestableCoverArtId(track), 512)
@@ -1106,7 +1118,7 @@ export class PlaybackManager {
 
     const rawUrl = this._resolveUrl(track.trackId)
     if (!rawUrl) return
-    const url = await resolveSrc(rawUrl)
+    const url = await resolveSrc(rawUrl, track.trackId)
 
     await this._am.ensureWebAudioReady()
 
@@ -1260,7 +1272,18 @@ export class PlaybackManager {
     // active-row removal the row AT activeIndex IS the next row (the playing
     // track left the queue), so `activeIndex + 1` would arm one PAST the
     // highlighted successor — a stale arm that skips it on the fade.
-    const nextIdx = advanceTargetIndex(q, combined, get(currentTrack)?.trackId, get(pendingAdvanceTrackId))
+    let nextIdx = advanceTargetIndex(q, combined, get(currentTrack)?.trackId, get(pendingAdvanceTrackId))
+    // Offline arm policy (2026-12-07): confirmed offline, the crossfade must
+    // arm an AVAILABLE row — arming an undownloaded one starts a fade into a
+    // stream that can only fail. While online this is untouched (a missing
+    // file is still the retry chain's business).
+    if (nextIdx >= 0 && get(confirmedOffline)) {
+      const plan = planOfflineAdvance(combined, nextIdx, get(offlineAvailableIds), true)
+      if (plan.skipped > 0) {
+        offlineNotice.set(`Skipped ${plan.skipped} song${plan.skipped === 1 ? '' : 's'} that ${plan.skipped === 1 ? 'is' : 'are'} not downloaded.`)
+      }
+      nextIdx = plan.index
+    }
     if (nextIdx >= 0 && nextIdx < combined.length) {
       // The target ID is captured from THIS snapshot — the re-validation below
       // must compare ids, never indices (a removal can slide a different row
@@ -1269,7 +1292,7 @@ export class PlaybackManager {
       const nextTrack = this._qm.findTrack(targetId)
       const rawUrl = this._resolveUrl(targetId)
       if (rawUrl) {
-        const url = await resolveSrc(rawUrl)
+        const url = await resolveSrc(rawUrl, targetId)
         // Last-write-wins guard: the queue may have moved while the URL
         // resolved (a removal/reorder landed mid-flight). Re-validate the
         // TARGET ID against the live queue — a stale arm must never land late
@@ -1403,7 +1426,27 @@ export class PlaybackManager {
           return
         }
         case 'advance': {
-          const nextTrack = this._qm.advanceQueue()
+          let nextTrack = this._qm.advanceQueue()
+          // Offline skip (2026-12-07): ONLY a confirmed-offline signal may
+          // skip rows, and skipping uses the SAME advanceQueue the user's Next
+          // uses (promotion/cooling/fill semantics unchanged). Online, a
+          // failing row keeps its retry chain. Bounded by the queue so a queue
+          // of undownloaded rows ends in `stop`, never a spin.
+          if (nextTrack && get(confirmedOffline)) {
+            const available = get(offlineAvailableIds)
+            let skipped = 0
+            while (nextTrack && !available.has(nextTrack.trackId) && skipped < 100) {
+              skipped += 1
+              nextTrack = this._qm.advanceQueue()
+            }
+            if (skipped > 0) {
+              offlineNotice.set(
+                nextTrack
+                  ? `Skipped ${skipped} song${skipped === 1 ? '' : 's'} that ${skipped === 1 ? 'is' : 'are'} not downloaded.`
+                  : `Skipped ${skipped} song${skipped === 1 ? '' : 's'} not downloaded — nothing left to play offline.`,
+              )
+            }
+          }
           if (nextTrack) {
             await this._loadAndPlay(nextTrack)
           } else {
@@ -1509,7 +1552,7 @@ export class PlaybackManager {
     // (a stalled range request fires no 'error'), so a raw-URL load over a
     // dropped connection would hang in 'waiting' forever — exactly the
     // "preloaded song doesn't play when I lose connection" report.
-    const url = await resolveSrc(this._resolveUrl(track.trackId))
+    const url = await resolveSrc(this._resolveUrl(track.trackId), track.trackId)
     if (!url) {
       this._bgTransport!.abortBgLoad()
       return
@@ -1838,7 +1881,21 @@ export class PlaybackManager {
     const combined = this._qm.getCombinedQueue()
     const q = get(queue)
     const playingId = get(currentTrack)?.trackId
-    const nextIndex = advanceTargetIndex(q, combined, playingId, get(pendingAdvanceTrackId))
+    let nextIndex = advanceTargetIndex(q, combined, playingId, get(pendingAdvanceTrackId))
+    // The user's Next follows the same confirmed-offline skip as the natural
+    // chain (2026-12-07): pressing Next must not strand playback on a row whose
+    // bytes are not on this device. Online, the retry chain still owns misses.
+    if (nextIndex >= 0 && get(confirmedOffline)) {
+      const plan = planOfflineAdvance(combined, nextIndex, get(offlineAvailableIds), true)
+      if (plan.skipped > 0) {
+        offlineNotice.set(
+          plan.index >= 0
+            ? `Skipped ${plan.skipped} song${plan.skipped === 1 ? '' : 's'} that ${plan.skipped === 1 ? 'is' : 'are'} not downloaded.`
+            : `Skipped ${plan.skipped} song${plan.skipped === 1 ? '' : 's'} not downloaded — nothing left to play offline.`,
+        )
+      }
+      nextIndex = plan.index
+    }
     if (nextIndex >= 0 && nextIndex < combined.length) {
       const currentId = q.activeIndex >= 0 && q.activeIndex < combined.length ? combined[q.activeIndex] : undefined
       // Never pre-mark the next row (it's about to play) — after an active-row

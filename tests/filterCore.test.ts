@@ -23,6 +23,7 @@ import {
   filterTextMatches,
   formatDuration,
   matchesFilterRuleSet,
+  matchesFilterRuleSetGroup,
   parseFilterText,
   rangeDomain,
   rangeValueMatches,
@@ -361,6 +362,27 @@ test('text clauses and suggestions reach kana values by their romaji reading', (
   // …but a quoted token stays exact on every lane.
   assert.equal(textValueMatches('"tuyo"', 'ツユ'), false)
   assert.equal(textValueMatches('"tuyu"', 'ツユ'), true)
+})
+
+test('the available-offline field is a boolean clause that fails closed', () => {
+  assert.ok(ADDABLE_FILTER_FIELDS.includes('offline' as never), 'offline is offered by the picker')
+  const rules = {
+    ...emptyFilterRuleSet(),
+    clauses: [{ id: 'clause-offline-1', kind: 'boolean' as const, field: 'offline' as const, value: true }],
+  }
+  const t = track('t1')
+  const base = { ratingOf: () => 0, lovedOf: () => false }
+  assert.equal(matchesFilterRuleSet(t, rules, { ...base, offlineOf: (id) => id === 't1' }), true)
+  assert.equal(matchesFilterRuleSet(t, rules, { ...base, offlineOf: () => false }), false)
+  assert.equal(matchesFilterRuleSet(t, rules, base), false, 'a context without download knowledge matches nothing')
+  const inverted = { ...rules, clauses: [{ ...rules.clauses[0], value: false }] }
+  assert.equal(matchesFilterRuleSet(t, inverted, { ...base, offlineOf: () => false }), true)
+  // Album/artist projection is ANY-track, like rating and text.
+  const group = { avgRating: 0, lovedCount: 0, year: null, length: 100, latestAdded: 0, tracks: [track('a'), track('b')] }
+  assert.equal(matchesFilterRuleSetGroup(group, rules, { ...base, offlineOf: (id) => id === 'b' }), true)
+  assert.equal(matchesFilterRuleSetGroup(group, rules, { ...base, offlineOf: () => false }), false)
+  // The trust boundary keeps the field (saved views and presets survive).
+  assert.deepEqual(decodeFilterRuleSet(rules).clauses, rules.clauses)
 })
 
 test('a text clause matches a kana track field through the romaji lane', () => {

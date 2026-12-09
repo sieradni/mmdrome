@@ -33,6 +33,10 @@ export interface NetworkStatus {
   isCellular: boolean
   /** The OS-level Low Data Mode flag (native iOS only). */
   osLowData: boolean
+  /** CONFIRMED reachability (2026-12-07): native NWPath satisfied, web
+   *  `navigator.onLine`. Only a `false` here is authoritative — the offline
+   *  skip policy must never act on a guess in the other direction. */
+  isOnline: boolean
   /** 'native' = NWPathMonitor, 'web-hint' = Network Information API. */
   source: 'native' | 'web-hint'
 }
@@ -41,6 +45,7 @@ const networkStatus = writable<NetworkStatus>({
   known: false,
   isCellular: false,
   osLowData: false,
+  isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   source: 'web-hint',
 })
 
@@ -53,6 +58,29 @@ export function __setNetworkStatus(s: Partial<NetworkStatus>): void {
 
 /** Read-only view for consumers that need the raw status (Debug HUD). */
 export const networkStatusStore = { subscribe: networkStatus.subscribe }
+
+/** CONFIRMED offline — the ONLY signal the offline-skip policy may act on.
+ *  One `true` (online) is a guess on web; one `false` (offline) is the signal. */
+export const confirmedOffline = derived(networkStatus, ($net) => !$net.isOnline)
+
+/** One getter for imperative code (the download pump). */
+export function isConfirmedOffline(): boolean {
+  let value = false
+  const unsub = confirmedOffline.subscribe((v) => { value = v })
+  unsub()
+  return value
+}
+
+/** Cellular/metered RIGHT NOW — the Wi-Fi-only download gate. Native uses the
+ *  authoritative expensive bit; web falls back to the Network Information API
+ *  hint, which Safari does not expose (downloads then proceed — the user's
+ *  explicit Wi-Fi-only choice is only enforceable where the platform says). */
+export function isCellularNow(): boolean {
+  let value = false
+  const unsub = networkStatus.subscribe((s) => { value = s.known && s.isCellular })
+  unsub()
+  return value
+}
 
 /**
  * The single gate every low-data consumer reads. Effective mode is the manual
@@ -91,7 +119,7 @@ function applyWebHint(): void {
 function wireNative(): void {
   if (!Capacitor.isNativePlatform()) return
   // Live updates while the app runs (Wi-Fi ↔ cellular transitions).
-  void BackgroundAudio.addListener('networkStateChanged', (data: { isExpensive: boolean; isConstrained: boolean }) => {
+  void BackgroundAudio.addListener('networkStateChanged', (data: { isExpensive: boolean; isConstrained: boolean; isOnline?: boolean }) => {
     // The dump must show LDM flapping — a low-data transition silently
     // changes the transcode/preload economy mid-session. The RAW value is
     // recorded; the FILTERED value below decides the store write.
@@ -124,6 +152,7 @@ function wireNative(): void {
       known: true as const,
       isCellular: verdict.effective,
       osLowData: !!data.isConstrained,
+      isOnline: typeof data.isOnline === 'boolean' ? data.isOnline : true,
       source: 'native' as const,
     }
     const last = lastWrittenNetwork
@@ -131,10 +160,11 @@ function wireNative(): void {
       verdict.changed ||
       last === null ||
       last.osLowData !== next.osLowData ||
-      last.isCellular !== next.isCellular
+      last.isCellular !== next.isCellular ||
+      last.isOnline !== next.isOnline
     ) {
       lastWrittenNetwork = next
-      networkStatus.set(next)
+      networkStatus.update((cur) => ({ ...cur, ...next }))
     }
     if (stabilityState.suppressed > suppressedReported) {
       suppressedReported = stabilityState.suppressed
@@ -147,7 +177,7 @@ function wireNative(): void {
 let stabilityState: NetworkStabilityState = freshNetworkStability()
 /** Last tuple actually written to the store (the emit gate covers BOTH bits,
  *  not just the filtered cellular one — see the listener comment). */
-let lastWrittenNetwork: { isCellular: boolean; osLowData: boolean } | null = null
+let lastWrittenNetwork: { isCellular: boolean; osLowData: boolean; isOnline: boolean } | null = null
 /** How many suppressed blips the dump has already reported (dedupe). */
 let suppressedReported = 0
 
@@ -187,10 +217,12 @@ export async function initNetworkMode(): Promise<void> {
   if (Capacitor.isNativePlatform()) {
     try {
       const state = await BackgroundAudio.getNetworkState()
+      const online = (state as { isOnline?: boolean }).isOnline
       networkStatus.set({
         known: true,
         isCellular: !!state.isExpensive,
         osLowData: !!state.isConstrained,
+        isOnline: typeof online === 'boolean' ? online : true,
         source: 'native',
       })
       // Seed the classifier with the boot snapshot so the first post-boot
@@ -203,10 +235,19 @@ export async function initNetworkMode(): Promise<void> {
       lastWrittenNetwork = {
         isCellular: !!state.isExpensive,
         osLowData: !!state.isConstrained,
+        isOnline: typeof online === 'boolean' ? online : true,
       }
       suppressedReported = 0
     } catch { /* older plugin build without the method — boot proceeds ungated */ }
     return
   }
   applyWebHint()
+  // Web reachability (2026-12-07): `onLine === false` is the reliable half and
+  // the only one the offline-skip policy consumes. Listen for transitions so a
+  // download pump that paused offline resumes when the network returns.
+  try {
+    const sync = () => networkStatus.update((s) => ({ ...s, isOnline: navigator.onLine !== false }))
+    window.addEventListener('online', sync)
+    window.addEventListener('offline', sync)
+  } catch { /* no window (tests/SSR) */ }
 }

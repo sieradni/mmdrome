@@ -46,11 +46,18 @@ import {
   import { tick } from 'svelte'
   import type { SettingsMap } from '../stores/appState'
   import type { WebdavFileEntry } from '../lib/db'
+  import { offlineStats, offlineStorage } from '../stores/offlineDownloads'
+  import { formatBytes } from '../lib/offline/offlineCore'
+  import { refreshOfflineStorage } from '../lib/offlineManager'
 
   /** `oneqopen` opens the app's ONE Equalizer view (App owns that overlay
    *  state): the EQ lives behind a playing track's Options sheet, and Settings
    *  is the surface that exists with nothing loaded. */
-  let { oneqopen }: { oneqopen: () => void } = $props()
+  let { oneqopen, ondownloads }: { oneqopen: () => void; ondownloads: () => void } = $props()
+
+  onMount(() => {
+    void refreshOfflineStorage()
+  })
 
   type SettingsTab = 'sources' | 'scrobbling' | 'playback' | 'library' | 'appearance' | 'about'
 
@@ -1769,6 +1776,59 @@ import {
               {/if}
             </p>
           </div>
+        </section>
+
+        <!-- Offline downloads (2026-12-07) -->
+        <section class="px-4 py-4">
+          <h3 class="mb-1 text-base font-medium text-primary">Offline downloads</h3>
+          <p class="mb-3 text-sm text-muted">
+            Songs you keep on this device play with no connection. Downloads store the original files — streaming quality settings do not apply to them.
+          </p>
+          <p class="text-sm text-muted" data-testid="offline-storage-summary">
+            <span class="font-medium text-primary">{formatBytes($offlineStats.usedBytes)}</span>
+            of {formatBytes($offlineStats.limitBytes)} used · {$offlineStats.count}
+            {$offlineStats.count === 1 ? 'song' : 'songs'}
+          </p>
+          <p class="mb-2 mt-3 text-sm text-muted">Storage limit</p>
+          <div class="flex flex-wrap gap-2">
+            {#each [1, 2, 5, 10] as gb}
+              <button
+                type="button"
+                onclick={() => updateSetting('offlineByteLimit', gb * 1024 * 1024 * 1024)}
+                class="btn-sm border border-white/15 hover:bg-white/5"
+                class:chip-on={Math.round($offlineStats.limitBytes / (1024 * 1024 * 1024)) === gb}
+                class:text-muted={Math.round($offlineStats.limitBytes / (1024 * 1024 * 1024)) !== gb}
+              >{gb} GB</button>
+            {/each}
+          </div>
+          <label class="mt-3 flex cursor-pointer items-center gap-3">
+            <ToggleSwitch
+              checked={$settings.offlineWifiOnly !== false}
+              onchange={(v: boolean) => updateSetting('offlineWifiOnly', v)}
+              testid="offline-wifi-only-settings"
+            />
+            <div>
+              <p class="text-base text-primary">Download on Wi-Fi only</p>
+              <p class="text-sm text-muted">Downloads wait for Wi-Fi instead of using cellular data.</p>
+            </div>
+          </label>
+          <p class="mt-2 text-xs text-muted">
+            {#if Capacitor.isNativePlatform()}
+              Downloads are saved on this device until you remove them.
+            {:else}
+              Downloads are stored by your browser. Browsers may clear them if storage runs low — keep this app installed for the best offline reliability.
+            {/if}
+          </p>
+          {#if $offlineStorage.quotaBytes}
+            <p class="mt-2 text-xs text-muted">
+              Device storage free: {formatBytes(Math.max(0, $offlineStorage.quotaBytes - ($offlineStorage.usageBytes ?? 0)))}
+            </p>
+          {/if}
+          <button
+            type="button"
+            onclick={ondownloads}
+            class="mt-3 rounded-full px-3.5 py-1.5 text-sm font-medium text-accent ring-1 ring-accent-ring transition-colors hover:bg-accent-soft"
+          >Manage downloads</button>
         </section>
 
         <!-- Preload -->

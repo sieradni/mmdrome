@@ -7,6 +7,7 @@
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
   import { libraryFilters, applyFilterSort, makeGroupAggregates, clearAllLibraryFilters } from '../lib/libraryFilters'
   import { filterRuleSetActive } from '../lib/filterCore'
+  import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, trackMatchesQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
 
@@ -95,7 +96,7 @@
     return result
   })
 
-  let visibleGroups = $derived(applyFilterSort(albumGroups, $libraryFilters, getRating, getLoved))
+  let visibleGroups = $derived(applyFilterSort(albumGroups, $libraryFilters, getRating, getLoved, (id) => $offlineAvailableIds.has(id)))
 
   // Virtual grid window (2026-09-28; the SongsView model applied to the grid):
   // a CELL exists iff its index is inside `gridWin` — no growth sentinel, no
@@ -421,7 +422,7 @@
               {:else}
                 {group.artist}
               {/if}
-              · {group.tracks.length} tracks
+              · {group.tracks.length} {group.tracks.length === 1 ? 'track' : 'tracks'}
             </p>
           </button>
         {/each}

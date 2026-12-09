@@ -13,6 +13,7 @@ import { findEntryIndex } from './queueOccurrence'
 import { queueManager } from './queueManager'
 import { playbackManager } from './playbackManager'
 import { commitFeedback } from './feedbackService'
+import { enqueueOfflineTrackIds } from './offlineManager'
 
 /**
  * Shared queue/playback commands for row-scoped actions (2026-11-04).
@@ -210,6 +211,17 @@ function applySelectionFeedback(rating: number | undefined, mode: 'set' | 'toggl
     const nextLoved = mode === 'toggle' ? !allLoved : (meta?.loved ?? false)
     commitFeedback(track, rating ?? meta?.rating ?? 0, nextLoved)
   }
+}
+
+/**
+ * Offline batch download (2026-12-07): the same verb the row menu and the
+ * album/artist headers use, so a selection can be saved with no network.
+ * Downloads are content — ids are deduped inside the planner.
+ */
+export function applySelectionDownload(): void {
+  const ids = selectedTrackIds()
+  if (ids.length === 0) return
+  void enqueueOfflineTrackIds(ids)
 }
 
 /** "Convert up to here" on one auto row: the suggestion prefix becomes user rows. */

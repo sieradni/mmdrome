@@ -10,6 +10,9 @@
   import { contextMenuTrigger } from '../lib/contextMenuTrigger'
   import { openContextMenu } from '../lib/contextMenuStore'
   import { selection, selectionClick, toggleSelection } from '../stores/selectionStore'
+  import OfflineBadge from './OfflineBadge.svelte'
+  import { confirmedOffline } from '../lib/networkMode'
+  import { offlineAvailableIds } from '../stores/offlineDownloads'
 
   let { track, showAlbum = true, showDuration = false, showAlbumArtist = false, dataTrackId, ondetails, onplay, highlightTokens = [], playing = false, windowed = false }: {
     track: Track
@@ -87,6 +90,9 @@
    */
   let rowSelected = $derived($selection.surface === 'library' && $selection.keys.includes(track.trackId))
   let selectionMode = $derived($selection.mode && $selection.surface === 'library')
+  // Offline with no copy on this device: dim, but stay tappable (a press can
+  // still stream the moment the connection returns).
+  let needsNetwork = $derived($confirmedOffline && !$offlineAvailableIds.has(track.trackId))
 
   // Click AND keydown reach the same press path: both carry the modifier
   // flags, so one signature keeps Shift-range / Ctrl-toggle identical on a
@@ -150,8 +156,10 @@
 <div
   class={"relative flex items-center gap-2 rounded-lg py-2 pl-1.5 pr-1 transition-colors " +
     (rowSelected ? 'bg-accent-soft ring-1 ring-accent-ring ' : '') +
-    (playing ? 'ui-now-playing-row' : 'hover:bg-white/5')}
+    (playing ? 'ui-now-playing-row' : 'hover:bg-white/5') +
+    (needsNetwork ? ' opacity-45' : '')}
   tabindex="-1"
+  title={needsNetwork ? 'Not downloaded — needs a connection' : undefined}
   use:contextMenuTrigger={{ onOpen: handleContextMenu }}
   data-track-id={dataTrackId ?? track.trackId}
   data-selected={rowSelected || undefined}
@@ -198,6 +206,8 @@
       </p>
     </div>
   </button>
+
+  <OfflineBadge trackId={track.trackId} class="-ml-0.5" />
 
   <div class="-ml-1 flex flex-shrink-0 items-center gap-0.5" aria-hidden="true">
     <!-- Ratings render ONLY when there is something to show (2026-09-23 scroll

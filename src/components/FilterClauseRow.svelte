@@ -217,7 +217,7 @@
       onclick={() => onchange({ ...boolView, value: !boolView.value })}
       class="mt-2 flex w-full items-center justify-between rounded-lg bg-surface-hover px-3 py-2 text-sm text-primary ring-1 ring-white/10"
     >
-      <span>{boolView.value ? 'Only loved tracks' : 'Exclude loved tracks'}</span>
+      <span>{boolView.value ? (spec.onLabel ?? 'Only matching tracks') : (spec.offLabel ?? 'Exclude matching tracks')}</span>
       <span class={'relative h-5 w-9 rounded-full transition-colors ' + (boolView.value ? 'bg-accent' : 'bg-white/20')}>
         <span class={'absolute top-0.5 h-4 w-4 rounded-full bg-[#0d0d0d] transition-[left] ' + (boolView.value ? 'left-4' : 'left-0.5')}></span>
       </span>

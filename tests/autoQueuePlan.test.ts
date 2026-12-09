@@ -83,6 +83,16 @@ test('lovedOnly requires the cached loved flag', () => {
   assert.equal(matchesAutoQueueFilters(track('t1'), filters({ lovedOnly: true }), meta), false, 'unloved/unrated fails')
 })
 
+test('an available-offline clause admits stored ids and fails closed without a snapshot', () => {
+  const meta = metaOf([])
+  const onlyOffline = filters({ clauses: [{ id: 'c-offline', kind: 'boolean', field: 'offline', value: true }] })
+  assert.equal(matchesAutoQueueFilters(track('t1'), onlyOffline, meta, new Set(['t1'])), true)
+  assert.equal(matchesAutoQueueFilters(track('t2'), onlyOffline, meta, new Set(['t1'])), false)
+  assert.equal(matchesAutoQueueFilters(track('t1'), onlyOffline, meta), false, 'no snapshot → nothing matches')
+  const exclude = filters({ clauses: [{ id: 'c-offline', kind: 'boolean', field: 'offline', value: false }] })
+  assert.equal(matchesAutoQueueFilters(track('t2'), exclude, meta, new Set(['t1'])), true)
+})
+
 test('year bounds: out-of-range fails; a track without a year is excluded by EITHER bound', () => {
   const meta = metaOf([])
   const both = filters({ clauses: [rangeClause('year', 1990, 2010)] })

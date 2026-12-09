@@ -3,6 +3,7 @@ import { settings, currentTrack, queue } from '../stores/appState'
 import { emitPreloadEvent, resetLoadStatusForTests } from '../stores/loadStatus'
 import { advanceTargetIndex } from './queueMutation'
 import { dbgDanger } from './debugLog'
+import { resolveOfflineAudioUrl } from './offlineManager'
 // NOTE: the preloader deliberately does NOT read effectiveLowData — the LDM
 // plan's Principle (docs/plans/2026-09-06, §2) keeps auto-preload ON under
 // low data mode: it is bounded to the next few tracks, serialized one-fetch-
@@ -89,14 +90,20 @@ export function teardown(): void {
 }
 
 /**
- * Cache-first src resolution. A cache HIT returns a blob URL — that track
- * plays fully offline. A MISS returns the ORIGINAL URL: the element still
- * streams (a miss must never hard-fail a load), but over a dead connection
- * it fires the transport's error/retry chain instead of playing silently.
- * The cache key is the exact URL the resolver produces, so this only hits
- * when the preloader warmed THAT url (transcode params included).
+ * Cache-first src resolution. Order (2026-12-07):
+ *   1. USER DOWNLOADS — keyed by trackId, so they survive password rotation and
+ *      transcode-settings changes (and are never touched by this preloader's
+ *      FIFO trim or its per-track cleanup).
+ *   2. the rolling preload cache — keyed by the EXACT resolved URL (transcode
+ *      params included), so it only hits when the preloader warmed THAT url.
+ *   3. the raw URL — a miss must never hard-fail a load; the element streams
+ *      and the transport's retry chain owns a dead connection.
  */
-export async function resolveSrc(url: string): Promise<string> {
+export async function resolveSrc(url: string, trackId?: string): Promise<string> {
+  if (trackId) {
+    const offline = await resolveOfflineAudioUrl(trackId).catch(() => null)
+    if (offline) return offline
+  }
   try {
     const cache = await caches.open(CACHE_NAME)
     const match = await cache.match(url)

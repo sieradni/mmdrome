@@ -38,7 +38,7 @@ import type { Track } from '../stores/appState'
 // ── Fields ────────────────────────────────────────────────────────────
 
 export type RangeFilterField = 'rating' | 'year' | 'length' | 'added'
-export type BooleanFilterField = 'loved'
+export type BooleanFilterField = 'loved' | 'offline'
 export type TextFilterField = 'title' | 'artist' | 'album' | 'albumArtist' | 'composer' | 'genre'
 export type FilterFieldKey = RangeFilterField | BooleanFilterField | TextFilterField
 export type FilterFieldKind = 'range' | 'boolean' | 'text'
@@ -51,6 +51,9 @@ export interface FilterFieldSpec {
   hint: string
   /** Placeholder used by the text clause editor. */
   example?: string
+  /** Switch copy when the boolean clause is ON / OFF. */
+  onLabel?: string
+  offLabel?: string
 }
 
 /**
@@ -71,7 +74,22 @@ export const FILTER_FIELD_SPECS: Record<FilterFieldKey, FilterFieldSpec> = {
   length: { key: 'length', label: 'Length', kind: 'range', hint: 'Range' },
   added: { key: 'added', label: 'Date added', kind: 'range', hint: 'Date range' },
   rating: { key: 'rating', label: 'Rating', kind: 'range', hint: 'Range' },
-  loved: { key: 'loved', label: 'Loved', kind: 'boolean', hint: 'On / off' },
+  loved: {
+    key: 'loved',
+    label: 'Loved',
+    kind: 'boolean',
+    hint: 'On / off',
+    onLabel: 'Only loved tracks',
+    offLabel: 'Exclude loved tracks',
+  },
+  offline: {
+    key: 'offline',
+    label: 'Available offline',
+    kind: 'boolean',
+    hint: 'On / off',
+    onLabel: 'Only downloaded tracks',
+    offLabel: 'Exclude downloaded tracks',
+  },
 }
 
 /** Fields offered by the Add-filter picker (rating and loved are permanent). */
@@ -85,6 +103,7 @@ export const ADDABLE_FILTER_FIELDS: readonly FilterFieldKey[] = [
   'year',
   'length',
   'added',
+  'offline',
 ]
 
 export const MAX_FILTER_CLAUSES = 12
@@ -363,6 +382,10 @@ export function textValueMatches(query: string, value: string): boolean {
 export interface TrackFilterContext {
   ratingOf: (trackId: string) => number
   lovedOf: (trackId: string) => boolean
+  /** Downloads on THIS device. Absent = the caller has no download knowledge,
+   *  and an "Available offline" clause then matches NOTHING (fail closed — a
+   *  storage filter must never silently widen to the whole library). */
+  offlineOf?: (trackId: string) => boolean
 }
 
 /** Raw text value of a text field — context-free by construction. */
@@ -420,6 +443,9 @@ function trackFieldValue(track: Track, field: FilterFieldKey, ctx: TrackFilterCo
       return ctx.ratingOf(track.trackId)
     case 'loved':
       return ctx.lovedOf(track.trackId)
+    case 'offline':
+      // Boolean clauses read the context directly; no scalar projection exists.
+      return null
     case 'year':
       return track.year ?? null
     case 'length':
@@ -445,6 +471,11 @@ export function rangeValueMatches(value: number | null | undefined, min: number 
   return true
 }
 
+function booleanFieldMatches(track: Track, field: BooleanFilterField, ctx: TrackFilterContext): boolean {
+  if (field === 'loved') return ctx.lovedOf(track.trackId)
+  return ctx.offlineOf?.(track.trackId) === true
+}
+
 function clauseMatchesTrack(
   track: Track,
   clause: FilterClause,
@@ -456,7 +487,7 @@ function clauseMatchesTrack(
     return rangeValueMatches(typeof v === 'number' ? v : v === null ? null : Number(v), clause.min, clause.max)
   }
   if (clause.kind === 'boolean') {
-    return ctx.lovedOf(track.trackId) === clause.value
+    return booleanFieldMatches(track, clause.field, ctx) === clause.value
   }
   return formMatchesFilterTokens(textFormOf(track, clause.field), tokens ?? [])
 }
@@ -511,7 +542,9 @@ export function filterClauseMatchesGroup(
     return group.tracks.some((t) => clauseMatchesTrack(t, clause, ctx, tokens))
   }
   if (clause.kind === 'boolean') {
-    return clause.value ? group.lovedCount > 0 : group.lovedCount === 0
+    // Any-track, like rating/text: one downloaded member keeps the album/artist.
+    const any = group.tracks.some((t) => booleanFieldMatches(t, clause.field, ctx))
+    return clause.value ? any : !any
   }
   switch (clause.field) {
     case 'rating':
