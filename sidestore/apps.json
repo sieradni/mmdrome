@@ -27,7 +27,8 @@
           "date": "2026-12-11T22:30:45.052Z",
           "localizedDescription": "Offline playback now behaves the same with or without a connection: the queue only offers songs that can actually play, and pressing a song you do not have says so instead of stopping your music.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.1/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5303344
         },
         {
           "version": "1.12.0",
