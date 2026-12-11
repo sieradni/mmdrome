@@ -397,3 +397,40 @@ test('with the connection dead, advancing skips a missing download and plays the
   expect(srcs.filter((s) => s.includes('id=s2')), 'the unavailable row is never loaded').toEqual([])
   expect(srcs[srcs.length - 1], 'playback landed on downloaded bytes').toMatch(/^blob:/)
 })
+
+test('with the connection dead, pressing a song that is not downloaded keeps the current track playing', async ({ page }) => {
+  test.setTimeout(120_000)
+  await instrumentMediaSrc(page)
+  await bootApp(page)
+  await mockServer(page)
+  await connectAndLoad(page)
+  await setPreloadOff(page)
+  await page.getByRole('button', { name: 'Songs', exact: true }).click()
+
+  await downloadSong(page, 'Song Three')
+  await expect
+    .poll(() => cacheUrls(page, 'mmdrome-offline-v1', '/__offline/navidrome-s3'), { timeout: 30_000, intervals: [500, 1_000] })
+    .toHaveLength(1)
+
+  // Song One streams from the server; then the connection dies under it.
+  await (await songRow(page, 'Song One')).click()
+  await expect.poll(() => playingMediaTime(page), { timeout: 15_000 }).toBeGreaterThan(0)
+  await page.context().setOffline(true)
+  await expect.poll(() => page.evaluate(() => navigator.onLine), { timeout: 10_000 }).toBe(false)
+
+  const before = (await mediaSrcs(page)).length
+  await (await songRow(page, 'Song Two')).click()
+
+  // The press is refused WITH AN EXPLANATION, the playing song is untouched,
+  // and the undownloaded row is never requested.
+  await expect(page.getByText(/is not downloaded/).first()).toBeVisible({ timeout: 10_000 })
+  const mini = page.getByTestId('mini-player')
+  await expect(mini.getByText('Song One', { exact: true })).toBeVisible()
+  expect((await mediaSrcs(page)).length, 'no new src was set by the refused press').toBe(before)
+  expect((await mediaSrcs(page)).some((s) => s.includes('id=s2')), 'the undownloaded stream is never requested').toBe(false)
+  const stillPlaying = await page.evaluate(() => {
+    const els = (window as unknown as { __mediaEls?: HTMLMediaElement[] }).__mediaEls ?? []
+    return els.some((el) => !el.paused && el.currentTime > 0)
+  })
+  expect(stillPlaying, 'the current song keeps playing').toBe(true)
+})

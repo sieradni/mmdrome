@@ -21,6 +21,11 @@ export const DEFAULT_OFFLINE_BYTES = 2 * 1024 * 1024 * 1024
 /** Fallback per-track estimate when the server did not announce a size. */
 export const FALLBACK_TRACK_BYTES = 5 * 1024 * 1024
 
+/** How many times a failed download re-queues by ITSELF on a connection
+ *  return. Past this the row stays `failed` with its explicit Retry, so a
+ *  genuinely broken file can never loop. */
+export const OFFLINE_AUTO_RETRY_MAX_ATTEMPTS = 3
+
 export type CapacityVerdict = 'ok' | 'warn' | 'refuse'
 
 /** Bytes already committed: ready + stale files (a stale file still occupies
@@ -30,6 +35,22 @@ export function offlineUsedBytes(rows: OfflineRow[]): number {
   let total = 0
   for (const row of rows) {
     if (row.state === 'ready' || row.state === 'stale') total += row.bytes ?? 0
+  }
+  return total
+}
+
+/** Bytes a selection RESERVES: stored bytes for `ready`/`stale`, plus the
+ *  estimate for `queued`/`downloading` rows whose bytes do not exist yet.
+ *  The enqueue pre-check must count both — with `offlineUsedBytes` alone two
+ *  selections that each fit under the cap could queue past it. */
+export function offlineReservedBytes(rows: OfflineRow[]): number {
+  let total = 0
+  for (const row of rows) {
+    if (row.state === 'ready' || row.state === 'stale') {
+      total += row.bytes ?? 0
+    } else if (row.state === 'queued' || row.state === 'downloading') {
+      total += row.expectedBytes && row.expectedBytes > 0 ? row.expectedBytes : FALLBACK_TRACK_BYTES
+    }
   }
   return total
 }
@@ -101,6 +122,7 @@ export function planDownloadSelection(
       duration: track.duration,
       variant: 'raw',
       serverBaseKey,
+      expectedBytes: track.size && track.size > 0 ? track.size : undefined,
       attempts: current?.attempts ?? 0,
       addedAt: current?.addedAt ?? now,
     })
@@ -173,6 +195,24 @@ export function planOfflineAdvance(
     skipped += 1
   }
   return { index: -1, skipped }
+}
+
+/**
+ * Failed rows a connection return re-queues by itself. Bounded by the attempt
+ * count, so a broken file still ends in `failed` with its explicit Retry, and
+ * a user who paused is not overruled (the pump still honours `offlinePaused`).
+ */
+export function planResumeFailed(
+  rows: OfflineRow[],
+  maxAttempts = OFFLINE_AUTO_RETRY_MAX_ATTEMPTS,
+): OfflineRow[] {
+  const out: OfflineRow[] = []
+  for (const row of rows) {
+    if (row.state !== 'failed') continue
+    if (row.attempts >= maxAttempts) continue
+    out.push({ ...row, state: 'queued', lastError: undefined })
+  }
+  return out
 }
 
 /** True when the row's file can be played with no network. */

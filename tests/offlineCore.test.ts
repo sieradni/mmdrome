@@ -16,10 +16,13 @@ import {
   formatBytes,
   nextQueued,
   offlineReadyCount,
+  offlineReservedBytes,
   offlineUsedBytes,
   planDownloadSelection,
   planOfflineAdvance,
+  planResumeFailed,
   reconcileOfflineRows,
+  OFFLINE_AUTO_RETRY_MAX_ATTEMPTS,
   FALLBACK_TRACK_BYTES,
   type DownloadPlan,
 } from '../src/lib/offline/offlineCore'
@@ -68,6 +71,55 @@ test('offlineUsedBytes/offlineReadyCount count ready + stale bytes only', () => 
   ]
   assert.equal(offlineUsedBytes(rows), 150)
   assert.equal(offlineReadyCount(rows), 1)
+})
+
+test('offlineReservedBytes counts queued/in-flight estimates, not just stored bytes', () => {
+  const rows = [
+    row('ready', { bytes: 100 }),
+    row('stale', { state: 'stale', bytes: 50 }),
+    row('queued', { state: 'queued', bytes: 0, expectedBytes: 700 }),
+    row('downloading', { state: 'downloading', expectedBytes: 300 }),
+    row('unknown', { state: 'queued' }),
+    row('failed', { state: 'failed', bytes: 999, expectedBytes: 999 }),
+  ]
+  // 100 + 50 stored, 700 + 300 reserved, + the fallback for a row without a size.
+  assert.equal(offlineReservedBytes(rows), 100 + 50 + 700 + 300 + FALLBACK_TRACK_BYTES)
+  // Displayed usage stays what is actually on disk.
+  assert.equal(offlineUsedBytes(rows), 150)
+})
+
+test('two selections that each fit the cap are REFUSED together (the reservation is cumulative)', () => {
+  const limit = 1000
+  const queued = row('a', { state: 'queued', expectedBytes: 600 })
+  const second = row('b', { state: 'queued', expectedBytes: 600 })
+  // Stored bytes alone would say "ok" twice — the reservation is what refuses.
+  assert.equal(capacityDecision(offlineUsedBytes([queued]), 600, limit), 'ok')
+  assert.equal(capacityDecision(offlineReservedBytes([queued]), 600, limit), 'refuse')
+  assert.equal(capacityDecision(offlineReservedBytes([queued]), 300, limit), 'warn')
+  const total = offlineReservedBytes([queued, second])
+  assert.equal(total, 1200)
+  assert.equal(capacityDecision(total, 0, limit), 'refuse')
+})
+
+test('planDownloadSelection records the announced size for the capacity reservation', () => {
+  const plan = planDownloadSelection(new Map(), [track('sized', 4096), track('unsized')], 'base', 1)
+  assert.equal(plan.toAdd.find((r) => r.trackId === 'sized')?.expectedBytes, 4096)
+  assert.equal(plan.toAdd.find((r) => r.trackId === 'unsized')?.expectedBytes, undefined)
+})
+
+test('planResumeFailed re-queues failed rows, bounded by the attempt count', () => {
+  const rows = [
+    row('drop', { state: 'failed', attempts: 1, lastError: 'network' }),
+    row('past-cap', { state: 'failed', attempts: OFFLINE_AUTO_RETRY_MAX_ATTEMPTS, lastError: 'boom' }),
+    row('ready'),
+    row('queued', { state: 'queued' }),
+  ]
+  const resumed = planResumeFailed(rows)
+  assert.deepEqual(resumed.map((r) => r.trackId), ['drop'])
+  assert.equal(resumed[0].state, 'queued')
+  assert.equal(resumed[0].lastError, undefined)
+  assert.equal(resumed[0].attempts, 1, 'attempt history survives, so the retry stays bounded')
+  assert.deepEqual(planResumeFailed([]), [])
 })
 
 test('planDownloadSelection skips duplicates, ready and active rows, retries failed', () => {

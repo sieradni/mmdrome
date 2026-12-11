@@ -33,6 +33,8 @@ import {
 } from '../stores/appState'
 import type { Track, QueueState } from '../stores/appState'
 import { offlineAvailableIds } from '../stores/offlineDownloads'
+import { playableOfflineIds } from './offlineAvailability'
+import { confirmedOffline } from './networkMode'
 
 /**
  * The honest result of a bulk import (D12 / G4). `accepted` is exactly the
@@ -106,6 +108,25 @@ class QueueManager {
     const nextAuto = [...plan.kept, ...fill.map((t) => t.trackId)]
     const repeats = planRepeatPass(nextAuto, target - nextAuto.length)
     return [...nextAuto, ...repeats]
+  }
+
+  /**
+   * The availability half of every fill's options (2026-12-11).
+   *
+   * `availableOffline` is what the "Available offline" FILTER clause sees —
+   * downloads only, online or off (that field means "saved to this device").
+   * `requirePlayableOffline` exists ONLY while the connection is confirmed
+   * down: then the tail may hold nothing that cannot play. Online it is absent,
+   * so the fill is exactly what it was before this rule existed.
+   */
+  private _fillAvailability(): {
+    availableOffline: ReadonlySet<string>
+    requirePlayableOffline?: ReadonlySet<string>
+  } {
+    const availableOffline = get(offlineAvailableIds)
+    return get(confirmedOffline)
+      ? { availableOffline, requirePlayableOffline: get(playableOfflineIds) }
+      : { availableOffline }
   }
 
   /** Publishes the two fill notices for a materialized section. An empty
@@ -643,7 +664,7 @@ class QueueManager {
     const plan = planAutoQueueFill(state, target, {
       keepAuto: true,
       handOrder: this._handOrder,
-      availableOffline: get(offlineAvailableIds),
+      ...this._fillAvailability(),
     })
     const autoIds = this._materializeAuto(plan, target)
     this._publishFillNotices(plan, autoIds)
@@ -710,7 +731,7 @@ class QueueManager {
         meta: get(metadataCache),
       }
       const target = this._targetLength()
-      const plan = planAutoQueueFill(state, target, { keepAuto: false, availableOffline: get(offlineAvailableIds) })
+      const plan = planAutoQueueFill(state, target, { keepAuto: false, ...this._fillAvailability() })
       const autoIds = this._materializeAuto(plan, target)
       this._publishFillNotices(plan, autoIds)
       const updated: QueueState = { ...base, autoQueue: autoIds }
@@ -753,7 +774,7 @@ class QueueManager {
     // shuffle bit), so no hand order can survive; the next replenish retires it.
     const state = this._planState()
     const target = this._targetLength()
-    const plan = planAutoQueueFill(state, target, { keepAuto: false, availableOffline: get(offlineAvailableIds) })
+    const plan = planAutoQueueFill(state, target, { keepAuto: false, ...this._fillAvailability() })
     const autoIds = this._materializeAuto(plan, target)
     this._publishFillNotices(plan, autoIds)
 

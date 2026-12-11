@@ -32,8 +32,9 @@ import {
   DEFAULT_OFFLINE_BYTES,
   estimateSelectionBytes,
   nextQueued,
-  offlineUsedBytes,
+  offlineReservedBytes,
   planDownloadSelection,
+  planResumeFailed,
   reconcileOfflineRows,
 } from './offline/offlineCore'
 import { webDownloadExecutor } from './offline/webDownloadExecutor'
@@ -269,9 +270,27 @@ async function runOne(row: OfflineRow): Promise<void> {
   void refreshOfflineStorage()
   // Honest accounting: a server without a size can slip past the pre-check,
   // so say so instead of silently living over the cap.
-  if (offlineUsedBytes(rowList()) > offlineLimitBytes()) {
+  if (offlineReservedBytes(rowList()) > offlineLimitBytes()) {
     offlineNotice.set('Your downloads are over the storage limit. Remove a download or raise the limit in Settings → Offline.')
   }
+}
+
+/** Re-queue the rows that failed while the connection was gone, then pump.
+ *  Rows past `OFFLINE_AUTO_RETRY_MAX_ATTEMPTS` stay failed with their explicit
+ *  Retry button, so a broken file can never loop. */
+async function resumeFailedDownloads(): Promise<void> {
+  const resumable = planResumeFailed(rowList())
+  if (resumable.length > 0) {
+    setOfflineRows(resumable)
+    try {
+      await bulkPutOfflineDownloads(resumable)
+    } catch {
+      // Live rows are re-queued either way; a failed persist re-downloads on
+      // the next boot rather than losing the transfer.
+    }
+    await syncNativeOfflinePins()
+  }
+  void pumpOfflineDownloads()
 }
 
 /** Pause or resume the serial queue. Pausing aborts the transfer in flight and
@@ -329,7 +348,10 @@ export async function enqueueOfflineTracks(tracks: Track[]): Promise<EnqueueResu
   const incoming = estimateSelectionBytes(
     plan.toAdd.map((row) => ({ ...row, size: trackById(row.trackId)?.size })),
   )
-  const verdict = capacityDecision(offlineUsedBytes(rowList()), incoming, limit)
+  // RESERVED bytes (ready + stale + the estimate for queued/in-flight rows):
+  // counting only stored bytes let two selections that each fit the cap queue
+  // past it, and the over-cap notice came after the bytes were already spent.
+  const verdict = capacityDecision(offlineReservedBytes(rowList()), incoming, limit)
   if (verdict === 'refuse') {
     offlineNotice.set('Your offline storage limit would be exceeded. Raise it in Settings → Offline, or remove a download.')
     return { added: 0, alreadyPresent: plan.alreadyPresent.length, refused: true }
@@ -360,7 +382,7 @@ export async function retryOfflineDownload(trackId: string): Promise<void> {
   // A retry re-checks capacity: sizes can change between attempts, and the
   // row's own bytes are not counted while it is `failed`.
   const incoming = estimateSelectionBytes([{ ...row, size: trackById(trackId)?.size }])
-  if (capacityDecision(offlineUsedBytes(rowList()), incoming, offlineLimitBytes()) === 'refuse') {
+  if (capacityDecision(offlineReservedBytes(rowList()), incoming, offlineLimitBytes()) === 'refuse') {
     offlineNotice.set('Your offline storage limit would be exceeded. Raise it in Settings → Offline, or remove a download.')
     return
   }
@@ -477,7 +499,13 @@ export async function initOfflineDownloads(): Promise<void> {
     networkStatusStore.subscribe(() => {
       const offline = isConfirmedOffline()
       const cellular = isCellularNow()
-      if ((wasOffline && !offline) || (wasCellular && !cellular)) void pumpOfflineDownloads()
+      const backOnline = wasOffline && !offline
+      const wifiBack = wasCellular && !cellular
+      // A connection return resumes the rows that FAILED while it was gone
+      // (a dropped connection used to leave every started download `failed`,
+      // so the user had to tap Retry on each one). Bounded by the attempt
+      // count; a paused queue stays paused (the pump gate below).
+      if (backOnline || wifiBack) void resumeFailedDownloads()
       wasOffline = offline
       wasCellular = cellular
     })

@@ -8,7 +8,7 @@ import { advanceTargetIndex, resolveQueueOccurrence } from './queueMutation'
 import { combinedEntryIds, entryIdAt } from './queueOccurrence'
 import { inscribeRecent, RECENT_LIMIT } from './recentWindow'
 import { isQueueWrap } from './userQueueShuffle'
-import { setup as setupPreloader, teardown as teardownPreloader, resolveSrc, sweepStaleTranscodeEntries } from './preloader'
+import { setup as setupPreloader, teardown as teardownPreloader, resolveSrc, resolveSrcInfo, sweepStaleTranscodeEntries } from './preloader'
 import { forwardNativePreloadProgress } from './nativeLoadStatus'
 import { setupMediaSession } from './mediaSession'
 import { getCoverUrl } from './coverArtCache'
@@ -17,6 +17,7 @@ import { scrobbleManager } from './scrobbleManager'
 import { scrobbleFlushEngine } from './scrobbleFlush'
 import { confirmedOffline, effectiveLowData } from './networkMode'
 import { offlineAvailableIds, offlineNotice } from '../stores/offlineDownloads'
+import { playableOfflineIds } from './offlineAvailability'
 import { isAvailableOffline } from './offlineManager'
 import { planOfflineAdvance } from './offline/offlineCore'
 import { transcodeParams, type TranscodeParams } from './transcodePolicy'
@@ -672,6 +673,32 @@ export class PlaybackManager {
       this._qm.resizeAutoQueue()
     }))
 
+    // A CONNECTION FLIP changes which rows may sit in the auto tail (A20), so
+    // the tail is re-derived NOW — the queue the user can see must never hold a
+    // row that cannot play, even when no advance happens. Coming back online
+    // re-derives it again, so a tail trimmed offline never freezes the library
+    // out. This reuses the fill's ONE rule (`_fillAvailability` →
+    // `requirePlayableOffline`); there is no separate filter here. The audible
+    // row is promoted first (the fresh-context rule) so the rebuild can never
+    // drop the song that is playing, and the anti-repeat window is KEPT — a
+    // network flip is not a rule change the user made. Buffered by the
+    // last-value guard, so the subscribe-time fire does nothing.
+    let lastOffline: boolean | null = null
+    unsubs.push(confirmedOffline.subscribe((offline) => {
+      if (lastOffline === null) {
+        lastOffline = offline
+        return
+      }
+      if (offline === lastOffline) return
+      lastOffline = offline
+      if (!this._initialized) return
+      // Nothing to trim, or no library to re-derive from (a boot without one
+      // must not empty a restored tail).
+      if (get(queue).autoQueue.length === 0 || get(library).length === 0) return
+      this._qm.promoteActiveTrack()
+      this._qm.refreshAutoQueue()
+    }))
+
     // Keep the native engine's queue snapshot in step with ANY queue mutation
     // (user edits add/remove/reorder/clear, plus promotions/replenishments).
     // The transport's scheduleSync coalesces same-task bursts into one refresh.
@@ -1114,11 +1141,16 @@ export class PlaybackManager {
       return
     }
 
+    // The arm is cancelled BEFORE the async resolve (unchanged): a fade that
+    // fires while this load is still resolving would advance the queue under it.
     this._webTransport!.cancelNext()
 
-    const rawUrl = this._resolveUrl(track.trackId)
-    if (!rawUrl) return
-    const url = await resolveSrc(rawUrl, track.trackId)
+    const { url, refused } = await this._loadSource(track)
+    if (refused) {
+      this._rearmCrossfadeTarget()
+      return
+    }
+    if (!url) return
 
     await this._am.ensureWebAudioReady()
 
@@ -1278,10 +1310,8 @@ export class PlaybackManager {
     // stream that can only fail. While online this is untouched (a missing
     // file is still the retry chain's business).
     if (nextIdx >= 0 && get(confirmedOffline)) {
-      const plan = planOfflineAdvance(combined, nextIdx, get(offlineAvailableIds), true)
-      if (plan.skipped > 0) {
-        offlineNotice.set(`Skipped ${plan.skipped} song${plan.skipped === 1 ? '' : 's'} that ${plan.skipped === 1 ? 'is' : 'are'} not downloaded.`)
-      }
+      const plan = planOfflineAdvance(combined, nextIdx, get(playableOfflineIds), true)
+      if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
       nextIdx = plan.index
     }
     if (nextIdx >= 0 && nextIdx < combined.length) {
@@ -1426,27 +1456,7 @@ export class PlaybackManager {
           return
         }
         case 'advance': {
-          let nextTrack = this._qm.advanceQueue()
-          // Offline skip (2026-12-07): ONLY a confirmed-offline signal may
-          // skip rows, and skipping uses the SAME advanceQueue the user's Next
-          // uses (promotion/cooling/fill semantics unchanged). Online, a
-          // failing row keeps its retry chain. Bounded by the queue so a queue
-          // of undownloaded rows ends in `stop`, never a spin.
-          if (nextTrack && get(confirmedOffline)) {
-            const available = get(offlineAvailableIds)
-            let skipped = 0
-            while (nextTrack && !available.has(nextTrack.trackId) && skipped < 100) {
-              skipped += 1
-              nextTrack = this._qm.advanceQueue()
-            }
-            if (skipped > 0) {
-              offlineNotice.set(
-                nextTrack
-                  ? `Skipped ${skipped} song${skipped === 1 ? '' : 's'} that ${skipped === 1 ? 'is' : 'are'} not downloaded.`
-                  : `Skipped ${skipped} song${skipped === 1 ? '' : 's'} not downloaded — nothing left to play offline.`,
-              )
-            }
-          }
+          const nextTrack = this._advancePastUnavailable()
           if (nextTrack) {
             await this._loadAndPlay(nextTrack)
           } else {
@@ -1506,7 +1516,9 @@ export class PlaybackManager {
       case 'restart':
         return get(currentTrack)
       case 'advance':
-        return this._qm.advanceQueue()
+        // The fg natural-end rule, applied to the bg machine too: offline, a
+        // bg advance must not strand on a row whose bytes are not here.
+        return this._advancePastUnavailable()
       case 'wrap': {
         // Same repeat-all boundary as the fg chain — the shuffle decides the
         // new pass's first row before it is resolved (2026-11-14).
@@ -1521,6 +1533,37 @@ export class PlaybackManager {
         // and recorded it; an in-flight bg load records it before settling.
         return this._pendingBgTrack
     }
+  }
+
+  /** `advanceQueue()` plus the confirmed-offline skip — ONE rule for every
+   *  advance path (fg natural end, the user's Next, the bg machine).
+   *
+   *  ONLY a confirmed-offline signal may skip rows, and skipping uses the SAME
+   *  advanceQueue the user's Next uses (promotion/cooling/fill semantics
+   *  unchanged). Online, a failing row keeps its retry chain. Bounded by the
+   *  queue so a queue of undownloaded rows ends in `stop`, never a spin. */
+  private _advancePastUnavailable(): Track | null {
+    let next = this._qm.advanceQueue()
+    if (!next || !get(confirmedOffline)) return next
+    // Download OR completed preload — the same rule a manual press resolves
+    // through, so the skip never walks past a song the user would have heard.
+    const available = get(playableOfflineIds)
+    let skipped = 0
+    while (next && !available.has(next.trackId) && skipped < 100) {
+      skipped += 1
+      next = this._qm.advanceQueue()
+    }
+    if (skipped > 0) offlineNotice.set(this._skippedNotice(skipped, next !== null))
+    return next
+  }
+
+  /** The one honest line for a skip (grammar included), shared by every site. */
+  private _skippedNotice(skipped: number, hasNext: boolean): string {
+    const song = skipped === 1 ? 'song' : 'songs'
+    const verb = skipped === 1 ? 'is' : 'are'
+    return hasNext
+      ? `Skipped ${skipped} ${song} that ${verb} not downloaded.`
+      : `Skipped ${skipped} ${song} not downloaded — nothing left to play offline.`
   }
 
   private async _handleBgLoad(target: 'fg' | 'bg', decision: LoadDecision): Promise<void> {
@@ -1715,8 +1758,34 @@ export class PlaybackManager {
       await this.playTrackAt(q.activeIndex)
       return
     }
+    // BEFORE the queue write: a refused press must not move the anchor onto a
+    // row it is not going to play. Gated on the offline signal so an online
+    // press does no extra cache read (the load resolves once, as before).
+    if (get(confirmedOffline) && !this.isNative() && (await this._loadSource(track)).refused) return
     this._qm.selectTrack(trackId)
     await this._loadTrack(track)
+  }
+
+  /**
+   * The resolved source for one web load, plus whether it must be REFUSED.
+   *
+   * `refused` means: the connection is confirmed down and the only source is
+   * the network stream, so loading it would replace the song that IS playing
+   * with one that can only fail. The caller keeps the current playback, and the
+   * user gets one explanation. Resuming the audible row is never refused, and
+   * while online nothing is refusable — a missing file is the retry chain's
+   * business. Native resolves its own durable files and never asks.
+   */
+  private async _loadSource(track: Track): Promise<{ url: string; refused: boolean }> {
+    const rawUrl = this._resolveUrl(track.trackId)
+    if (!rawUrl) return { url: '', refused: false }
+    const resolved = await resolveSrcInfo(rawUrl, track.trackId)
+    const refused =
+      get(confirmedOffline) &&
+      resolved.source === 'network' &&
+      get(currentTrack)?.trackId !== track.trackId
+    if (refused) offlineNotice.set(`${track.title} is not downloaded — connect to play it.`)
+    return { url: resolved.url, refused }
   }
 
   async playTrackAt(index: number): Promise<void> {
@@ -1732,6 +1801,12 @@ export class PlaybackManager {
     // hand-dragged auto tail ends with it and the next fill re-derives from the
     // live filter+sort — the same rule as a library press, through the last
     // anchor-moving path that used to keep a stale hand order (2026-10-24e).
+    // A positional pick is a press like any other: offline, refuse a row with no
+    // local bytes BEFORE anything is written (no anchor move, no hand-order end).
+    if (prevIdx !== index && get(confirmedOffline) && !this.isNative()) {
+      const picked = this._qm.findTrack(combined[index])
+      if (picked && (await this._loadSource(picked)).refused) return
+    }
     // A same-index replay is a resume of the current row: nothing to re-derive.
     if (prevIdx !== index) this._qm.endHandOrder()
     if (prevIdx >= 0 && prevIdx !== index) {
@@ -1886,14 +1961,8 @@ export class PlaybackManager {
     // chain (2026-12-07): pressing Next must not strand playback on a row whose
     // bytes are not on this device. Online, the retry chain still owns misses.
     if (nextIndex >= 0 && get(confirmedOffline)) {
-      const plan = planOfflineAdvance(combined, nextIndex, get(offlineAvailableIds), true)
-      if (plan.skipped > 0) {
-        offlineNotice.set(
-          plan.index >= 0
-            ? `Skipped ${plan.skipped} song${plan.skipped === 1 ? '' : 's'} that ${plan.skipped === 1 ? 'is' : 'are'} not downloaded.`
-            : `Skipped ${plan.skipped} song${plan.skipped === 1 ? '' : 's'} not downloaded — nothing left to play offline.`,
-        )
-      }
+      const plan = planOfflineAdvance(combined, nextIndex, get(playableOfflineIds), true)
+      if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
       nextIndex = plan.index
     }
     if (nextIndex >= 0 && nextIndex < combined.length) {
@@ -1943,7 +2012,25 @@ export class PlaybackManager {
 
     const combined = this._qm.getCombinedQueue()
     const currentId = q.activeIndex >= 0 ? combined[q.activeIndex] : undefined
-    const prevIndex = q.activeIndex - 1
+    let prevIndex = q.activeIndex - 1
+    // Offline, Previous walks back to the nearest DOWNLOADED row (the same
+    // rule Next uses forward, so a press never lands on a stream that cannot
+    // load). Nothing available → a no-op like the first row.
+    if (prevIndex >= 0 && get(confirmedOffline)) {
+      const available = get(playableOfflineIds)
+      let skipped = 0
+      while (prevIndex >= 0 && !available.has(combined[prevIndex]) && skipped < 100) {
+        skipped += 1
+        prevIndex -= 1
+      }
+      if (skipped > 0) {
+        offlineNotice.set(
+          prevIndex >= 0
+            ? this._skippedNotice(skipped, true)
+            : `Skipped ${skipped} song${skipped === 1 ? ' is' : 's are'} not downloaded — nothing before this one plays offline.`,
+        )
+      }
+    }
     if (prevIndex >= 0) {
       this._qm.advanceTo(prevIndex, currentId ?? undefined)
       const track = this._qm.findTrack(combined[prevIndex])

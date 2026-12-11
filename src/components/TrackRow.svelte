@@ -12,7 +12,7 @@
   import { selection, selectionClick, toggleSelection } from '../stores/selectionStore'
   import OfflineBadge from './OfflineBadge.svelte'
   import { confirmedOffline } from '../lib/networkMode'
-  import { offlineAvailableIds } from '../stores/offlineDownloads'
+  import { playableOfflineIds } from '../lib/offlineAvailability'
 
   let { track, showAlbum = true, showDuration = false, showAlbumArtist = false, dataTrackId, ondetails, onplay, highlightTokens = [], playing = false, windowed = false }: {
     track: Track
@@ -90,9 +90,10 @@
    */
   let rowSelected = $derived($selection.surface === 'library' && $selection.keys.includes(track.trackId))
   let selectionMode = $derived($selection.mode && $selection.surface === 'library')
-  // Offline with no copy on this device: dim, but stay tappable (a press can
-  // still stream the moment the connection returns).
-  let needsNetwork = $derived($confirmedOffline && !$offlineAvailableIds.has(track.trackId))
+  // Offline with no copy on this device (no download AND no completed
+  // preload — the app's ONE "playable offline" rule): dim, but stay tappable
+  // (a press can still stream the moment the connection returns).
+  let needsNetwork = $derived($confirmedOffline && !$playableOfflineIds.has(track.trackId))
 
   // Click AND keydown reach the same press path: both carry the modifier
   // flags, so one signature keeps Shift-range / Ctrl-toggle identical on a

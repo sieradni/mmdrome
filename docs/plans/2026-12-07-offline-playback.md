@@ -99,6 +99,54 @@ distinct from downloads.
   the device acceptance pass for durable storage, pin survival across relaunch,
   and background transfer remains required.
 
+## Connection-flip additions (2026-12-11c)
+
+- The auto tail is re-derived the MOMENT connectivity flips, with no advance
+  needed: the manager's `confirmedOffline` subscription promotes the audible row
+  and calls `refreshAutoQueue()`. The predicate is the same
+  `requirePlayableOffline` the fill already had, so no second guard exists.
+- The result is symmetric: dropping offline trims the visible tail to tracks
+  that can play, and reconnecting re-derives it from the whole library, so a
+  trimmed tail cannot freeze the library out.
+- `tests/queueManagerFill.test.ts` pins the flip-both-ways case through the real
+  reaction layer: online fill, offline trim with no advance (visible tail +
+  next pick), then online eligibility restored.
+
+## Offline parity additions (2026-12-11b)
+
+- "Playable offline" is ONE rule again: a READY download OR a COMPLETED preload
+  (`src/lib/offlineAvailability.ts`). The advance skip (foreground natural end,
+  Next, Previous, the background machine), the auto-queue fill and the row's
+  "needs a connection" dim all read it, so they cannot disagree.
+- With the connection down, the auto queue only appends rows that can play
+  (`planAutoQueueFill({ requirePlayableOffline })` — folded into its single
+  admission predicate, so the kept prefix, a hand-ordered tail and the repeat
+  pass obey it too). It does not depend on the "Available offline" filter, and
+  the DOWNLOAD set keeps its own meaning for badges and that filter. Online the
+  option is absent, so the fill is unchanged.
+- Pinned by `tests/queueManagerFill.test.ts` (offline tail holds only playable
+  rows; online ignores device state), `tests/playbackManagerAdvance.test.ts`
+  (offline advance lands on a preloaded and on a downloaded row; online takes
+  the next row), and `tests/playbackManagerBg.test.ts` (the background advance
+  obeys the same rule).
+
+## Audit additions (2026-12-11)
+
+- A press on a song with no local bytes while CONFIRMED offline is refused with
+  a notice and leaves the current playback untouched (`resolveSrcInfo` +
+  `playbackManager._loadSource`, one resolver shared by the press paths and
+  the load itself); the
+  queue is not written for a press that cannot play.
+- `prev()` walks back to the nearest downloaded row, and the bg machine's
+  advance uses the same skip as the foreground chain.
+- The capacity pre-check reserves `expectedBytes` for queued/in-flight rows
+  (`offlineReservedBytes`).
+- A connection return re-queues failed rows, bounded by
+  `OFFLINE_AUTO_RETRY_MAX_ATTEMPTS`.
+- The web executor keeps at most four audio blob URLs (LRU revoke).
+- The Downloads view no longer prints the browser quota on native (it says
+  nothing about the durable directory).
+
 ## Post-review additions (2026-12-09)
 
 - Downloads is a playing surface: a ready row plays through the normal library

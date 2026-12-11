@@ -35,6 +35,9 @@ import { sleepTimerManager } from '../src/lib/sleepTimer'
 import { get } from 'svelte/store'
 import { setCachedConfig, buildStreamUrl } from '../src/lib/navidromeApi'
 import { __resetForTests as resetPreloader } from '../src/lib/preloader'
+import { offlineNotice } from '../src/stores/offlineDownloads'
+import { preloadEntries } from '../src/stores/loadStatus'
+import { __setNetworkStatus } from '../src/lib/networkMode'
 import type { WebTransport } from '../src/lib/playbackCore/webTransport'
 import type { WebBgTransport, BgFacts, LoadDecision } from '../src/lib/playbackCore/webBgTransport'
 
@@ -144,6 +147,9 @@ class FakeQueueManager {
   tracks: Track[] = []
   combined: string[] = []
   nextTrack: Track | null = null
+  /** When non-empty, each advanceQueue() consumes one entry (the offline skip
+   *  walks rows, so a single static `nextTrack` cannot express it). */
+  advanceScript: Array<Track | null> = []
   calls: string[] = []
   getCombinedQueue(): string[] {
     return this.combined
@@ -153,6 +159,7 @@ class FakeQueueManager {
   }
   advanceQueue(): Track | null {
     this.calls.push('advanceQueue')
+    if (this.advanceScript.length > 0) return this.advanceScript.shift() ?? null
     return this.nextTrack
   }
   promoteActiveTrack(): void {
@@ -663,4 +670,60 @@ test('a PRELOADED next track advances offline: the fg advance also serves the bl
   assert.ok(!elSrc.includes('stream.view'), 'the dead-connection-prone stream URL is bypassed entirely')
   ;(globalThis as unknown as { caches?: unknown }).caches = undefined
   resetPreloader()
+})
+
+// ── Confirmed-offline bg advance (2026-12-11) ───────────────────────────────
+// The bg machine's advance obeys the SAME skip as the foreground chain, and the
+// same "playable offline" rule (download OR completed preload). A backgrounded
+// app must not land on a row whose bytes are not here.
+
+test('confirmed offline: the bg advance lands on a PRELOADED row instead of skipping it', async () => {
+  const h = makeHarness()
+  resetStores()
+  seed(h, ['navidrome-t1', 'navidrome-t3', 'navidrome-t2'], [t1, t3, t2], 0)
+  setCurrentTrack(t1)
+  setPlaybackState('playing')
+  preloadEntries.set({ 'navidrome-t2': { state: 'cached', progress: 1 } })
+  __setNetworkStatus({ isOnline: false })
+  try {
+    // t3 has no bytes on this device; t2 finished preloading.
+    h.qm.advanceScript = [t3, t2]
+
+    await h.m._handleBgLoad('bg', 'advance')
+
+    assert.equal(get(currentTrack)?.trackId, 'navidrome-t2', 'the bg advance skipped onto the preloaded row')
+    assert.equal(get(playbackState), 'playing')
+    assert.ok(h.bg.calls.some((c) => c.startsWith('startBgLoad')), 'the bg element took the row')
+    assert.ok(!h.bg.calls.includes('abortBgLoad'), 'it did not idle in bg-paused')
+    // ONE unplayable row consumed, then the preloaded row: the skip really ran
+    // (the harness queue manager does not move the store anchor, so the notice
+    // text is not a reliable witness here — the advance count is).
+    assert.equal(h.qm.calls.filter((c) => c === 'advanceQueue').length, 2)
+  } finally {
+    preloadEntries.set({})
+    offlineNotice.set(null)
+    __setNetworkStatus({ isOnline: true })
+  }
+})
+
+test('online: the bg advance takes the next row regardless of local bytes (unchanged)', async () => {
+  const h = makeHarness()
+  resetStores()
+  seed(h, ['navidrome-t1', 'navidrome-t3'], [t1, t3], 0)
+  setCurrentTrack(t1)
+  setPlaybackState('playing')
+  preloadEntries.set({})
+  __setNetworkStatus({ isOnline: true })
+  try {
+    h.qm.advanceScript = [t3]
+
+    await h.m._handleBgLoad('bg', 'advance')
+
+    assert.equal(get(currentTrack)?.trackId, 'navidrome-t3')
+    assert.equal(get(offlineNotice), null, 'no skip notice online')
+    assert.ok(h.bg.calls.some((c) => c.startsWith('startBgLoad')))
+  } finally {
+    preloadEntries.set({})
+    offlineNotice.set(null)
+  }
 })

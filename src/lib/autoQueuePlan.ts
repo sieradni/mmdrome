@@ -313,14 +313,29 @@ export function resolveHandOrder(
 export function planAutoQueueFill(
   state: AutoQueuePlanState,
   needed: number,
-  opts: { keepAuto: boolean; handOrder?: HandOrder | null; availableOffline?: ReadonlySet<string> },
+  opts: {
+    keepAuto: boolean
+    handOrder?: HandOrder | null
+    availableOffline?: ReadonlySet<string>
+    /** CONFIRMED-OFFLINE admission (2026-12-11): only ids in this set may
+     *  join the tail (download OR completed preload, the shared
+     *  `playableOfflineIds`). Omitted = today's behaviour, byte for byte —
+     *  the caller passes it only while the connection is known to be down. */
+    requirePlayableOffline?: ReadonlySet<string>
+  },
 ): AutoQueueFillPlan {
   const { library: lib, userQueue, autoQueue, recentTrackIds, activeId, sort, filters, meta } = state
   // The ONE derivation of "is this a random fill" (2026-11-01).
   const shuffle = isRandomSort(sort)
   const inUser = new Set(userQueue)
   const recent = new Set(recentTrackIds)
-  const matches = (t: Track) => matchesAutoQueueFilters(t, filters, meta, opts.availableOffline)
+  // ONE admission predicate feeds EVERY branch below (kept prefix, hand tail,
+  // all three tiers, the repeat pass through the section it returns), so an
+  // offline fill cannot leak an unplayable row through a side door.
+  const requirePlayable = opts.requirePlayableOffline
+  const matches = (t: Track) =>
+    (requirePlayable === undefined || requirePlayable.has(t.trackId)) &&
+    matchesAutoQueueFilters(t, filters, meta, opts.availableOffline)
 
   // Only a RANDOM replenish keeps its already-sampled prefix: the order below
   // it is a permutation, so re-deriving it would reshuffle the audible head on

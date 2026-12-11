@@ -39,6 +39,9 @@ import { queueManager } from '../src/lib/queueManager'
 import { sleepTimerManager } from '../src/lib/sleepTimer'
 import { get } from 'svelte/store'
 import { setCachedConfig } from '../src/lib/navidromeApi'
+import { offlineNotice, offlineRows } from '../src/stores/offlineDownloads'
+import { preloadEntries } from '../src/stores/loadStatus'
+import { __setNetworkStatus } from '../src/lib/networkMode'
 import type { WebTransport } from '../src/lib/playbackCore/webTransport'
 import type { WebBgTransport } from '../src/lib/playbackCore/webBgTransport'
 
@@ -887,4 +890,133 @@ test('picking a queue row ends a hand-ordered auto tail', async () => {
   } finally {
     autoQueueSort.set(sortOf(null, true))
   }
+})
+
+// ── Confirmed-offline advance (2026-12-11) ──────────────────────────────────
+// "Playable offline" is download OR completed preload (the shared
+// `playableOfflineIds`), the SAME rule a manual press resolves through. The
+// skip must never walk past a row the user could have heard, and it must be
+// unchanged while the connection is up.
+
+/** Minimal Cache Storage stub: the offline bucket answers only its synthetic
+ *  `/__offline/<trackId>` keys, the preload bucket answers everything when
+ *  `preload` is on (its keys are credential-bearing stream URLs). */
+function stubCaches(opts: { offline?: string[]; preload?: boolean }): () => void {
+  const offlineKeys = new Set((opts.offline ?? []).map((id) => `http://localhost/__offline/${encodeURIComponent(id)}`))
+  const open = async (name: string) => ({
+    async match(url: string) {
+      const hit = name === 'mmdrome-offline-v1'
+        ? offlineKeys.has(url)
+        : name === 'mmdrome-preload-cache' && opts.preload === true
+      if (!hit) return undefined
+      return { bodyUsed: false, async blob() { return new Blob(['audio-bytes']) } }
+    },
+  })
+  const holder = globalThis as unknown as { caches?: unknown }
+  const previous = holder.caches
+  holder.caches = { open }
+  return () => {
+    if (previous === undefined) delete holder.caches
+    else holder.caches = previous
+  }
+}
+
+const t3: Track = { trackId: 'navidrome-t3', title: 'T3', artist: 'A', album: 'AL', duration: 300, fileType: 'mp3' }
+const t4: Track = { trackId: 'navidrome-t4', title: 'T4', artist: 'A', album: 'AL', duration: 300, fileType: 'mp3' }
+
+function downloadedRow(trackId: string) {
+  return {
+    trackId, state: 'ready' as const, title: trackId, artist: 'A', album: 'AL', duration: 300,
+    variant: 'raw' as const, serverBaseKey: 'base', bytes: 4096, attempts: 0, addedAt: 1,
+  }
+}
+
+test('confirmed offline: the natural end PLAYS a preloaded row instead of skipping it', async () => {
+  const restore = stubCaches({ preload: true })
+  try {
+    const h = makeHarness()
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({})
+    preloadEntries.set({ 'navidrome-t2': { state: 'cached', progress: 1 } })
+    library.set([t0, t1, t3, t2])
+    queue.set({
+      userQueue: ['navidrome-t1', 'navidrome-t3', 'navidrome-t2'],
+      autoQueue: [], recentTrackIds: [], activeIndex: 0,
+    })
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m._onTrackEnded()
+    await flush()
+
+    const q = get(queue)
+    assert.equal(get(currentTrack)?.trackId, 'navidrome-t2', 'the completed preload was not skipped')
+    assert.equal(get(playbackState), 'playing')
+    assert.equal([...q.userQueue, ...q.autoQueue][q.activeIndex], 'navidrome-t2')
+    assert.match(String(h.am.activeElement.src), /^blob:/, 'it played the preloaded bytes, not a stream')
+    assert.match(get(offlineNotice) ?? '', /Skipped 1 song/)
+  } finally {
+    restore()
+    preloadEntries.set({})
+    offlineRows.set({})
+    offlineNotice.set(null)
+    __setNetworkStatus({ isOnline: true })
+  }
+})
+
+test('confirmed offline: the natural end lands on a DOWNLOADED row (durable bytes)', async () => {
+  const restore = stubCaches({ offline: ['navidrome-t4'] })
+  try {
+    const h = makeHarness()
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    preloadEntries.set({})
+    offlineRows.set({ 'navidrome-t4': downloadedRow('navidrome-t4') })
+    library.set([t0, t1, t3, t4])
+    queue.set({
+      userQueue: ['navidrome-t1', 'navidrome-t3', 'navidrome-t4'],
+      autoQueue: [], recentTrackIds: [], activeIndex: 0,
+    })
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m._onTrackEnded()
+    await flush()
+
+    const q = get(queue)
+    assert.equal(get(currentTrack)?.trackId, 'navidrome-t4', 'the download was not skipped')
+    assert.equal([...q.userQueue, ...q.autoQueue][q.activeIndex], 'navidrome-t4')
+    assert.match(String(h.am.activeElement.src), /^blob:/, 'it played the stored bytes')
+  } finally {
+    restore()
+    preloadEntries.set({})
+    offlineRows.set({})
+    offlineNotice.set(null)
+    __setNetworkStatus({ isOnline: true })
+  }
+})
+
+test('online: the natural end takes the very next row even with no local bytes (unchanged)', async () => {
+  const h = makeHarness()
+  resetStores()
+  __setNetworkStatus({ isOnline: true })
+  preloadEntries.set({})
+  offlineRows.set({})
+  library.set([t0, t1, t3, t2])
+  queue.set({
+    userQueue: ['navidrome-t1', 'navidrome-t3', 'navidrome-t2'],
+    autoQueue: [], recentTrackIds: [], activeIndex: 0,
+  })
+  setCurrentTrack(t1)
+  setPlaybackState('playing')
+
+  await h.m._onTrackEnded()
+  await flush()
+
+  const q = get(queue)
+  assert.equal(get(currentTrack)?.trackId, 'navidrome-t3', 'no offline skip while online')
+  assert.equal([...q.userQueue, ...q.autoQueue][q.activeIndex], 'navidrome-t3')
+  assert.equal(get(offlineNotice), null, 'no skip notice online')
+  assert.doesNotMatch(String(h.am.activeElement.src), /^blob:/, 'it streamed, exactly as before')
 })

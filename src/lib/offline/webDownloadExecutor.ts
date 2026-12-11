@@ -23,7 +23,29 @@ const INACTIVITY_TIMEOUT_MS = 20_000
 
 const controllers = new Map<string, AbortController>()
 const blobUrls = new Map<string, string>()
+/** Mint order of the audio blob URLs held above (oldest first). */
+const blobOrder: string[] = []
 const artUrls = new Map<string, string>()
+
+/** How many minted AUDIO blob URLs stay alive at once. Each one pins a whole
+ *  file: without a cap the map grew by one file for every download the user
+ *  ever played — a leak of the downloads' total size on a phone. A crossfade
+ *  needs at most three live at a time (two elements plus the armed target), so
+ *  four is headroom. Revoking drops the map entry too, so the next resolve
+ *  simply mints a fresh URL from the stored bytes. */
+const MAX_AUDIO_BLOB_URLS = 4
+
+function rememberBlobUrl(trackId: string, url: string): void {
+  blobUrls.set(trackId, url)
+  blobOrder.push(trackId)
+  while (blobOrder.length > MAX_AUDIO_BLOB_URLS) {
+    const oldest = blobOrder.shift()!
+    const old = blobUrls.get(oldest)
+    if (!old) continue
+    URL.revokeObjectURL(old)
+    blobUrls.delete(oldest)
+  }
+}
 
 function originBase(): string {
   try {
@@ -70,7 +92,7 @@ async function audioUrl(trackId: string): Promise<string | null> {
   try {
     const blob = await match.blob()
     const url = URL.createObjectURL(blob)
-    blobUrls.set(trackId, url)
+    rememberBlobUrl(trackId, url)
     return url
   } catch {
     return null
@@ -189,6 +211,8 @@ export const webDownloadExecutor: DownloadExecutor = {
       URL.revokeObjectURL(url)
       blobUrls.delete(trackId)
     }
+    const slot = blobOrder.indexOf(trackId)
+    if (slot >= 0) blobOrder.splice(slot, 1)
     const art = artUrls.get(trackId)
     if (art) {
       URL.revokeObjectURL(art)

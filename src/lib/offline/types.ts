@@ -32,6 +32,9 @@ export interface OfflineRow {
   serverBaseKey: string
   /** Stored bytes (unknown until the transfer completes). */
   bytes?: number
+  /** Server-announced size, carried from the selection so the capacity check
+   *  can reserve room for a QUEUED/DOWNLOADING row before its bytes exist. */
+  expectedBytes?: number
   attempts: number
   lastError?: string
   addedAt: number

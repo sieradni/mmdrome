@@ -227,7 +227,10 @@
           <span class="font-semibold" data-testid="downloads-used">{formatBytes(usedBytes)}</span>
           <span class="text-muted"> of {formatBytes(limitBytes)} used</span>
         </p>
-        {#if $offlineStorage.quotaBytes}
+        <!-- Web only: `navigator.storage.estimate()` describes the browser's
+             quota, which says nothing about the native durable directory on
+             iOS — showing it there would be a made-up "Device free". -->
+        {#if !isNative && $offlineStorage.quotaBytes}
           <p class="text-xs text-muted">
             Device free: {formatBytes(Math.max(0, $offlineStorage.quotaBytes - ($offlineStorage.usageBytes ?? 0)))}
           </p>

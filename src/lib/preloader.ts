@@ -99,10 +99,14 @@ export function teardown(): void {
  *   3. the raw URL — a miss must never hard-fail a load; the element streams
  *      and the transport's retry chain owns a dead connection.
  */
-export async function resolveSrc(url: string, trackId?: string): Promise<string> {
+/** Which layer answered a resolve (the offline load policy needs it: only a
+ *  `network` answer must be refused when the connection is confirmed dead). */
+export type ResolvedAudioSource = 'download' | 'preload' | 'network'
+
+export async function resolveSrcInfo(url: string, trackId?: string): Promise<{ url: string; source: ResolvedAudioSource }> {
   if (trackId) {
     const offline = await resolveOfflineAudioUrl(trackId).catch(() => null)
-    if (offline) return offline
+    if (offline) return { url: offline, source: 'download' }
   }
   try {
     const cache = await caches.open(CACHE_NAME)
@@ -113,10 +117,15 @@ export async function resolveSrc(url: string, trackId?: string): Promise<string>
       const blob = await match.blob()
       const blobUrl = URL.createObjectURL(blob)
       blobUrls.set(url, blobUrl)
-      return blobUrl
+      return { url: blobUrl, source: 'preload' }
     }
   } catch {}
-  return url
+  return { url, source: 'network' }
+}
+
+/** The URL only — every caller that just needs bytes keeps this shape. */
+export async function resolveSrc(url: string, trackId?: string): Promise<string> {
+  return (await resolveSrcInfo(url, trackId)).url
 }
 
 export async function cleanup(url: string, trackId?: string): Promise<void> {

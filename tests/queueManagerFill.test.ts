@@ -14,6 +14,7 @@ import { queueManager } from '../src/lib/queueManager'
 import { PlaybackManager } from '../src/lib/playbackManager'
 import { engine } from '../src/lib/engineFacade'
 import { libraryFilters } from '../src/lib/libraryFilters'
+import { advanceTargetIndex } from '../src/lib/queueMutation'
 import {
   queue,
   library,
@@ -29,6 +30,9 @@ import {
 } from '../src/stores/appState'
 import type { Track, AutoQueueFilterFields, QueueState } from '../src/stores/appState'
 import type { LocalMetadataStore } from '../src/lib/db'
+import { offlineRows, setOfflineRow } from '../src/stores/offlineDownloads'
+import { preloadEntries } from '../src/stores/loadStatus'
+import { __setNetworkStatus } from '../src/lib/networkMode'
 
 const track = (id: string, over: Partial<Track> = {}): Track => ({
   trackId: id,
@@ -767,5 +771,109 @@ test('a plain tier change (rating to added) is a RULE CHANGE and resets the wind
   } finally {
     for (const u of unsubs) u()
     m.destroy()
+  }
+})
+
+// ── Confirmed-offline fill (2026-12-11) ─────────────────────────────────────
+// With the connection down, the tail may only hold rows that can actually play:
+// a durable download OR a COMPLETED preload (the same rule a manual press
+// resolves through). No "Available offline" filter is involved.
+
+test('confirmed offline: the refilled auto queue holds ONLY playable tracks (a completed preload counts)', () => {
+  reset()
+  offlineRows.set({})
+  preloadEntries.set({})
+  __setNetworkStatus({ isOnline: false })
+  try {
+    library.set(['t1', 't2', 't3', 't4'].map((id) => track(id)))
+    setQueue({ userQueue: ['t1'], activeIndex: 0 })
+    // Only t2 has bytes on this device: a completed preload, no download.
+    preloadEntries.set({ t2: { state: 'cached', progress: 1 } })
+
+    queueManager.replenishAutoQueue()
+
+    const auto = get(queue).autoQueue
+    assert.equal(auto.length, AUTO_QUEUE_LENGTH_DEFAULT, 'the tail still fills to its target')
+    assert.deepEqual([...new Set(auto)], ['t2'], 'every appended row is the playable one')
+    assert.ok(!auto.includes('t3') && !auto.includes('t4'), 'unplayable library rows never join the tail')
+
+    // A durable download is playable too, and a fetching/evicted preload is not.
+    setOfflineRow({
+      trackId: 't4', state: 'ready', title: 'T4', artist: 'A', album: 'AL', duration: 100,
+      variant: 'raw', serverBaseKey: 'base', bytes: 1000, attempts: 0, addedAt: 1,
+    })
+    preloadEntries.set({ t2: { state: 'cached', progress: 1 }, t3: { state: 'fetching', progress: 0.5 } })
+    queueManager.replenishAutoQueue()
+    assert.deepEqual([...new Set(get(queue).autoQueue)].sort(), ['t2', 't4'], 'download + preload, never the partial')
+
+    // Back online: the rule is absent, so the fill is exactly what it was before.
+    __setNetworkStatus({ isOnline: true })
+    queueManager.rebuildAutoQueue()
+    const online = get(queue).autoQueue
+    assert.ok(online.includes('t3'), 'online the fill is not gated by what is on this device')
+  } finally {
+    offlineRows.set({})
+    preloadEntries.set({})
+    __setNetworkStatus({ isOnline: true })
+  }
+})
+
+// ── Connection flip with NO advance (2026-12-11c) ───────────────────────────
+// The tail is re-derived the MOMENT connectivity changes, so the queue a user
+// can see (and the next automatic pick) never holds a row that cannot play —
+// and reconnecting makes the whole library eligible again instead of freezing
+// the trimmed tail. The trim is the same `requirePlayableOffline` rule, driven
+// by the manager's existing connection subscription (no second guard).
+
+test('a connection flip trims the visible tail at once, and reconnecting frees the library again', () => {
+  reset()
+  offlineRows.set({})
+  preloadEntries.set({})
+  __setNetworkStatus({ isOnline: true })
+  library.set(['a', 'b', 'c', 'd', 'e'].map((id) => track(id)))
+  setQueue({ userQueue: ['a'], activeIndex: 0 })
+
+  const m = new PlaybackManager({
+    engine: new FakeEngine() as unknown as typeof engine,
+    queueManager,
+  })
+  const priv = m as unknown as { _subscribeShared(): Array<() => void>; _initialized: boolean }
+  priv._initialized = true
+  const unsubs = priv._subscribeShared()
+  try {
+    // Online: the tail is the ordinary library continuation.
+    queueManager.replenishAutoQueue()
+    let auto = get(queue).autoQueue
+    assert.ok(auto.includes('b') && auto.includes('d'), 'online the whole library fills the tail')
+
+    // The connection drops mid-session. NO advance happens. On this device only
+    // 'a' (a download, and the audible row) and 'c' (a completed preload) exist.
+    setOfflineRow({
+      trackId: 'a', state: 'ready', title: 'A', artist: 'Artist A', album: 'Album X',
+      duration: 100, variant: 'raw', serverBaseKey: 'base', bytes: 4096, attempts: 0, addedAt: 1,
+    })
+    preloadEntries.set({ c: { state: 'cached', progress: 1 } })
+    __setNetworkStatus({ isOnline: false })
+
+    auto = get(queue).autoQueue
+    assert.deepEqual([...new Set(auto)], ['c'], 'the visible tail holds ONLY the playable row')
+    assert.ok(!auto.includes('b') && !auto.includes('d'), 'unplayable rows are gone immediately')
+
+    // The next automatic pick (the row after the anchor) is playable too.
+    const q = get(queue)
+    const combined = [...q.userQueue, ...q.autoQueue]
+    const nextIdx = advanceTargetIndex(q, combined, 'a')
+    assert.equal(combined[nextIdx], 'c', 'the next automatic pick needs no skip')
+
+    // Back online: the trimmed rows are eligible again — the tail is not frozen.
+    __setNetworkStatus({ isOnline: true })
+    auto = get(queue).autoQueue
+    const online = new Set(auto)
+    assert.ok(online.has('b') && online.has('d'), 'reconnecting makes the full library eligible again')
+  } finally {
+    for (const fn of unsubs) fn()
+    offlineRows.set({})
+    preloadEntries.set({})
+    __setNetworkStatus({ isOnline: true })
   }
 })
