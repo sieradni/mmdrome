@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.12.3",
-      "versionDate": "2026-12-12T06:16:39.896Z",
-      "versionDescription": "A song that was preloaded before the app closed now still plays after a relaunch with no connection, and a stale cached file is dropped instead of being claimed.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.3/mmdrome.ipa",
+      "version": "1.12.4",
+      "versionDate": "2026-12-12T08:02:36.178Z",
+      "versionDescription": "Offline playback no longer walks dead rows, and a rating made offline is never lost: it is saved on the device and synced when the server is reachable.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.4/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.12.4",
+          "buildVersion": "105",
+          "date": "2026-12-12T08:02:36.178Z",
+          "localizedDescription": "Offline playback no longer walks dead rows, and a rating made offline is never lost: it is saved on the device and synced when the server is reachable.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.4/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.12.3",
           "buildVersion": "104",
@@ -953,6 +961,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.12.4",
+      "identifier": "ios-v1.12.4",
+      "appID": "com.mmdrome.player",
+      "caption": "Offline playback no longer walks dead rows, and a rating made offline is never lost: it is saved on the device and synced when the server is",
+      "date": "2026-12-12T08:02:36.178Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.12.3",
       "identifier": "ios-v1.12.3",
       "appID": "com.mmdrome.player",
@@ -985,15 +1002,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Offline downloads: keep songs on this device and play them with no network. The new Downloads screen plays a stored song, queues all of them",
       "date": "2026-12-09T04:29:57.734Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.11.5",
-      "identifier": "ios-v1.11.5",
-      "appID": "com.mmdrome.player",
-      "caption": "Search finds a track by credits that exist only in its file's tags or description, and Settings → Library has a one-time tag refresh that ne",
-      "date": "2026-12-06T03:21:52.575Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
