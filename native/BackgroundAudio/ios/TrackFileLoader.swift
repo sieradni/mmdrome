@@ -272,7 +272,7 @@ final class TrackFileLoader {
     /// readable source.
     var inFlightProgress: [(key: String, trackId: String, received: Int64, expected: Int64?)] {
         state.inFlight.map { key, task in
-            (key, trackId(of: key), task.countOfBytesReceived, task.countOfBytesExpectedToReceive > 0 ? task.countOfBytesExpectedToReceive : nil)
+            (key, PreloadIndex.trackId(of: key), task.countOfBytesReceived, task.countOfBytesExpectedToReceive > 0 ? task.countOfBytesExpectedToReceive : nil)
         }
     }
     /// Variant served per composite cache key (transcodeCacheKey) — the
