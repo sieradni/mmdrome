@@ -27,7 +27,8 @@
           "date": "2026-12-12T06:16:39.896Z",
           "localizedDescription": "A song that was preloaded before the app closed now still plays after a relaunch with no connection, and a stale cached file is dropped instead of being claimed.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.3/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5312091
         },
         {
           "version": "1.12.2",
