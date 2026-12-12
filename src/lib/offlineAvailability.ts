@@ -24,7 +24,7 @@
  * saved, so it must never look like a download.
  */
 
-import { derived, writable } from 'svelte/store'
+import { derived, get, writable } from 'svelte/store'
 import { offlineAvailableIds } from '../stores/offlineDownloads'
 import { preloadEntries } from '../stores/loadStatus'
 
@@ -44,6 +44,29 @@ export function forgetProbedOfflineId(trackId: string): void {
     next.delete(trackId)
     return next
   })
+}
+
+/**
+ * A load attempt FAILED with no network: the claim "this device can play it"
+ * was wrong for this id (2026-12-12 field dump — the boot probe named 168
+ * tracks, and every one the engine then engaged opened a NETWORK writer and
+ * died with `notConnected`).
+ *
+ * ONLY the probe is withdrawn, because only the probe is a guess: it names any
+ * readable cache file, while the engine can serve a cached file only when its
+ * VARIANT covers the request (a cached opus transcode never satisfies a raw
+ * request — that path upgrades over the network, which offline is impossible).
+ * A `ready` download or a live `cached` preload is evidence the engine itself
+ * owns; its failure is a file problem for the download row / preloader to
+ * report, not a probe bug, and forgetting it would hide a real copy forever.
+ *
+ * Callers pair this with the advance skip, so one dead row costs ONE attempt
+ * instead of a retry ladder plus a place in the next skip.
+ */
+export function disproveLocalPlayability(trackId: string): void {
+  if (get(offlineAvailableIds).has(trackId)) return
+  if (get(preloadEntries)[trackId]?.state === 'cached') return
+  forgetProbedOfflineId(trackId)
 }
 
 /**

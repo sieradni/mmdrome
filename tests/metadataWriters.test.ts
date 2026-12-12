@@ -79,8 +79,12 @@ test('commitFeedback (navidrome) preserves matchSource + ignored on a rating edi
   settings.set({ ratingSource: 'navidrome' })
   putWrites.length = 0
   commitFeedback(track, 80, true)
-  assert.equal(putWrites.length, 1)
-  const meta = putWrites[0]
+  // TWO writes are correct with no server config cached: the local metadata row
+  // AND the queued server intent (the durable rating queue). Count the metadata
+  // row by its shape — the queued intent carries `queuedAt`, not `syncStatus`.
+  const metas = putWrites.filter((m) => 'syncStatus' in m)
+  assert.equal(metas.length, 1)
+  const meta = metas[0]
   assert.equal(meta.syncStatus, 'synced')
   assert.equal(meta.matchSource, 'manual')
   assert.equal(meta.ignored, true)

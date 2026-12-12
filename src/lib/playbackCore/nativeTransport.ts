@@ -66,7 +66,7 @@
  * assignable to `NativeEngineClient` (pinned by tests/nativePluginShape.test.ts).
  */
 
-import { RetryPolicy, type RetryPolicyConfig } from './retryPolicy'
+import { RetryPolicy, type RetryDecision, type RetryPolicyConfig } from './retryPolicy'
 import { trailBridge, type StreamEpochTrailEvent } from './nativeBridgeTrail'
 import type { TransportEndedEvent } from './types'
 
@@ -208,10 +208,29 @@ export class NativeTransport {
   onEngineUnavailable: (() => void) | null = null
   /** The engine became healthy again: clear the affordance. */
   onEngineRecovered: (() => void) | null = null
+  /** The retry CIRCUIT opened: three distinct rows failed to load with no
+   *  confirmed playback. The transport stops advancing (a shared outage must
+   *  not walk the queue), so the manager owns the ONE line that explains the
+   *  silent pause (2026-12-12 review). */
+  onGiveUpCircuit: (() => void) | null = null
 
-  constructor(client: NativeEngineClient, timers: NativeTransportTimers = defaultTimers) {
+  /**
+   * CONFIRMED-offline gate (2026-12-12). A stream failure on a device with no
+   * network cannot be fixed by waiting: the retry ladder's 1 s + 2 s backoff
+   * exists for a transient blip on a live link, and offline it only delays the
+   * skip that should happen now. Injected (not imported) so the transport stays
+   * free of the network store and its suites stay Node-only.
+   */
+  private readonly _isOffline: () => boolean
+
+  constructor(
+    client: NativeEngineClient,
+    timers: NativeTransportTimers = defaultTimers,
+    opts: { isOffline?: () => boolean } = {},
+  ) {
     this._client = client
     this._timers = timers
+    this._isOffline = opts.isOffline ?? (() => false)
   }
 
   /** True while a queue snapshot is live in the engine (the `_hasNativeEngaged` analog). */
@@ -582,7 +601,14 @@ export class NativeTransport {
     if (last === null || !this._desiredPlaying) return
     this.onPlaybackState?.('paused')
     if (this._retryTrackId !== last) this._resetRetry()
-    const decision = this._retry.onError()
+    // ONE ATTEMPT PER ROW WHILE OFFLINE (2026-12-12 field dump: 20 identical
+    // "writer failed … the Internet connection appears to be offline" lines in
+    // ~30 s). Waiting cannot make a dead link answer, so an offline failure is
+    // terminal for THIS row and the manager's advance skip takes over at once.
+    // The give-up branch below is reused unchanged (trail, failed-row circuit).
+    const offlineNow = this._isOffline()
+    if (offlineNow) trailBridge('event', 'retrySkip offline')
+    const decision: RetryDecision = offlineNow ? { kind: 'give-up' } : this._retry.onError()
     if (decision.kind === 'give-up') {
       // Trail: a give-up rides the same fromError advance chain as a natural
       // end — the HUD dump must be able to tell them apart.
@@ -596,6 +622,9 @@ export class NativeTransport {
         // A shared outage must not consume the rest of the listening queue.
         trailBridge('event', 'retryCircuitOpen')
         this.onPlaybackState?.('paused')
+        // Say WHY it stopped: the manager's notice is the only feedback a
+        // paused player has (three dead rows used to end in silence).
+        this.onGiveUpCircuit?.()
         return
       }
       this.onTrackEnded?.({ kind: 'natural', fromError: true })

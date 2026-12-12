@@ -18,7 +18,12 @@ import { get } from 'svelte/store'
 import { queue, library } from '../src/stores/appState'
 import { offlineNotice, offlineRows } from '../src/stores/offlineDownloads'
 import { emitPreloadEvent, preloadEntries } from '../src/stores/loadStatus'
-import { probedOfflineIds, playableOfflineIds, setProbedOfflineIds } from '../src/lib/offlineAvailability'
+import {
+  disproveLocalPlayability,
+  probedOfflineIds,
+  playableOfflineIds,
+  setProbedOfflineIds,
+} from '../src/lib/offlineAvailability'
 import { applyOfflineQueueFloorAtBoot, primeOfflineAvailability } from '../src/lib/offlineManager'
 import { __setNetworkStatus } from '../src/lib/networkMode'
 
@@ -244,6 +249,31 @@ test('an evicted preload drops its boot claim (the predicate follows the bytes)'
     emitPreloadEvent({ type: 'done', trackId: 'navidrome-s3' })
     emitPreloadEvent({ type: 'start', trackId: 'navidrome-s3' })
     assert.equal(get(playableOfflineIds).has('navidrome-s3'), true, 'a fetching row is not a gone row')
+  } finally {
+    restore()
+  }
+})
+
+test('disproveLocalPlayability withdraws the PROBE claim only — real evidence keeps its claim', async () => {
+  const restore = stubCaches({
+    'mmdrome-offline-v1': [],
+    'mmdrome-preload-cache': [],
+  })
+  try {
+    // The preloader's own completion is EVIDENCE the engine holds the bytes,
+    // not a guess: a probe and a cached preload can name the same id.
+    setProbedOfflineIds(['navidrome-guess', 'navidrome-live'])
+    emitPreloadEvent({ type: 'done', trackId: 'navidrome-live' })
+
+    disproveLocalPlayability('navidrome-guess')
+    disproveLocalPlayability('navidrome-live')
+
+    assert.equal(get(playableOfflineIds).has('navidrome-guess'), false, 'the guess is gone')
+    assert.equal(
+      get(playableOfflineIds).has('navidrome-live'),
+      true,
+      'a cached preload is the engine\'s own evidence — never withdrawn by a probe rule',
+    )
   } finally {
     restore()
   }

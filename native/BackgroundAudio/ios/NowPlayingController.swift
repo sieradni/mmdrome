@@ -203,11 +203,19 @@ final class NowPlayingController {
                     self.artworkInFlight.remove(trackId)
                     let attempt = (self.artworkFailureAttempt[trackId] ?? 0) + 1
                     self.artworkFailureAttempt[trackId] = attempt
-                    let backoff = min(
-                        Self.artworkBackoffCapSeconds,
-                        Self.artworkBackoffBaseSeconds * pow(2.0, Double(attempt - 1)))
+                    // NO NETWORK: every attempt can only fail the same way, and
+                    // the 250 ms tick re-enters here — so the window is the
+                    // CAP (one honest log per minute) instead of 2/4/8 s of
+                    // pure spam. A real connection return retries at the next
+                    // tick after the window, nothing else changes.
+                    let online = NetworkMonitor.shared.isOnline
+                    let backoff = online
+                        ? min(
+                            Self.artworkBackoffCapSeconds,
+                            Self.artworkBackoffBaseSeconds * pow(2.0, Double(attempt - 1)))
+                        : Self.artworkBackoffCapSeconds
                     self.artworkFailureRetryAt[trackId] = Date().addingTimeInterval(backoff)
-                    self.event(.info, "artwork fetch failed (no decodable image) \(trackId) attempt \(attempt) — retry in \(Int(backoff)) s")
+                    self.event(.info, "artwork fetch failed (no decodable image) \(trackId) attempt \(attempt) — \(online ? "retry in \(Int(backoff)) s" : "offline, next try in \(Int(backoff)) s") ")
                 }
                 return
             }

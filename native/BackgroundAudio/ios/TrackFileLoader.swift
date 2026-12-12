@@ -1554,6 +1554,15 @@ final class TrackFileLoader {
     /// exact variant when cached, else the best cached variant of this track
     /// whose quality covers the request. A cached LOWER variant never
     /// satisfies a higher request — that path re-downloads (upgrade).
+    ///
+    /// WITH NO NETWORK there is no upgrade to be had, so a cached LOWER variant
+    /// IS served (2026-12-12 field dump). Policy reason: a downgrade is not a
+    /// regression when the alternative is silence, and it is the user's own
+    /// copy. Truth reason: the boot availability probe (`cachedTrackIds`) names
+    /// every readable cached file, so without this a low-data session's opus
+    /// cache plus an "original" request made the probe claim 168 playable
+    /// tracks that the engine could only answer by opening a NETWORK writer —
+    /// which failed for every row and walked the queue into silence.
     private func servingURL(forTrackId trackId: String, requested: TrackVariant) -> URL? {
         // A durable offline file always wins (preserve-unless-upgrade): it is
         // raw, so it satisfies raw AND transcoded requests, and it is the one
@@ -1569,10 +1578,16 @@ final class TrackFileLoader {
             removeOffline(trackId)
         }
         let prefix = trackId + "|"
+        // Offline the quality rule is moot (see the doc comment above).
+        let isOffline = !NetworkMonitor.shared.isOnline
         var best: (variant: TrackVariant, url: URL)?
         for (key, url) in state.cache {
-            guard key.hasPrefix(prefix), let variant = variantOf[key] else { continue }
-            guard shouldServeCached(cached: variant, requested: requested) else { continue }
+            guard key.hasPrefix(prefix) else { continue }
+            // The key carries the variant; the map is the fast path. A restored
+            // row whose variant was not rehydrated must still serve — skipping
+            // it here made `cachedTrackIds` claim a file this loop refused.
+            guard let variant = variantOf[key] ?? variantFromCacheKey(key) else { continue }
+            guard isOffline || shouldServeCached(cached: variant, requested: requested) else { continue }
             if let current = best {
                 if variant.rank > current.variant.rank {
                     best = (variant, url)

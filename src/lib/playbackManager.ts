@@ -17,7 +17,8 @@ import { scrobbleManager } from './scrobbleManager'
 import { scrobbleFlushEngine } from './scrobbleFlush'
 import { confirmedOffline, effectiveLowData } from './networkMode'
 import { offlineAvailableIds, offlineNotice } from '../stores/offlineDownloads'
-import { playableOfflineIds } from './offlineAvailability'
+import { disproveLocalPlayability, playableOfflineIds } from './offlineAvailability'
+import { preloadEntries } from '../stores/loadStatus'
 import { isAvailableOffline } from './offlineManager'
 import { planOfflineAdvance } from './offline/offlineCore'
 import { transcodeParams, type TranscodeParams } from './transcodePolicy'
@@ -67,6 +68,12 @@ export class PlaybackManager {
   private _initialized = false
   private _handlingEnd = false
   private _handlingNativeEnd = false
+  /** Rows a confirmed-offline load attempt already proved this device cannot
+   *  serve (2026-12-12). The probe's claim is withdrawn from the shared store
+   *  too, but a `ready` download or live `cached` preload keeps its claim
+   *  there — so every skip/refusal here also honours this session list, or a
+   *  failing download would be re-engaged by the very next skip. */
+  private _disprovenOffline = new Set<string>()
   /** Re-entry bound for the undecodable-track rescue below: ONE fromError
    *  advance per chain. Without it a loop-one restart (or a wrap back onto
    *  the same track) would re-enter the rescue forever instead of stopping. */
@@ -351,7 +358,12 @@ export class PlaybackManager {
   }
 
   private async _initNative(): Promise<void> {
-    const transport = this._nativeTransport ?? new NativeTransport(nativeEngine)
+    const transport =
+      this._nativeTransport ??
+      // The transport owns the retry TIMER, so it is also the one place that
+      // can tell "this link is down" from "this attempt was unlucky" — per-row
+      // backoff offline is pure dead air (2026-12-12).
+      new NativeTransport(nativeEngine, undefined, { isOffline: () => get(confirmedOffline) })
     this._nativeTransport = transport
     transport.onTrackChanged = (trackId, entryId) => { this._onNativeTrackChanged(trackId, entryId) }
     transport.onTrackEnded = (event) => {
@@ -369,6 +381,12 @@ export class PlaybackManager {
     }
     transport.onEngineRecovered = () => {
       engineUnavailable.set(false)
+    }
+    // Three dead rows in a row: the transport stops (a shared outage must not
+    // walk the queue) and only this line can explain the pause (2026-12-12).
+    transport.onGiveUpCircuit = () => {
+      dbgDanger('playback', 'native retry circuit opened — three rows failed to load')
+      offlineNotice.set('Playback stopped — three songs in a row could not be loaded.')
     }
     // Native preload progress → the SAME store the web preloader writes
     // (parity, via the pure mapper): "progress" maps to start/progress
@@ -1049,6 +1067,10 @@ export class PlaybackManager {
     // event) tells the HUD dump whether the A4 chain itself advanced.
     trailBridge('event', `jsEndHandler fromError=${fromError}`)
     if (fromError) this._bumpErrorCycle()
+    // BEFORE the decision: a row whose stream just died offline must not be
+    // handed back to the skip as "playable" (it was, under the probe's claim —
+    // that is exactly how the 2026-12-12 dump walked six dead rows).
+    if (fromError) this._disproveOfflineClaim(get(currentTrack)?.trackId)
     const decision = decideAdvance({
       fromError,
       parkArmed: false,
@@ -1439,6 +1461,9 @@ export class PlaybackManager {
     // ONE decideAdvance for the whole chain (A4) — the queue facts are computed
     // BEFORE any mutation. park is unreachable here (handled above).
     if (fromError) this._bumpErrorCycle()
+    // Same evidence rule as the native path: a failed stream disproves this
+    // row's local-playability claim before the skip chooses the next row.
+    if (fromError) this._disproveOfflineClaim(get(currentTrack)?.trackId)
     const decision = decideAdvance({
       fromError,
       parkArmed: false,
@@ -1568,13 +1593,14 @@ export class PlaybackManager {
     if (!next || !get(confirmedOffline)) return next
     // Download OR completed preload — the same rule a manual press resolves
     // through, so the skip never walks past a song the user would have heard.
-    const available = get(playableOfflineIds)
     // Bounded by the queue the skip is walking (the old fixed 100 stopped a
     // 213-row queue one download short of a playable row). Read ONCE: the
     // loop's own advances are the only writes a skip may make.
     const bound = Math.max(1, this._qm.getCombinedQueue().length)
     let skipped = 0
-    while (next && !available.has(next.trackId) && skipped < bound) {
+    // ONE predicate (`_rowPlayableOffline`) decides every row: the shared set,
+    // a failed row withdrawn, and durable evidence outranking that withdrawal.
+    while (next && !this._rowPlayableOffline(next.trackId) && skipped < bound) {
       skipped += 1
       next = this._qm.advanceQueue()
     }
@@ -1587,7 +1613,7 @@ export class PlaybackManager {
    *  boundary, so the web cache resolve and the native engage cannot disagree
    *  on what "playable now" means. */
   private _offlineUnavailable(trackId: string): boolean {
-    return get(confirmedOffline) && !get(playableOfflineIds).has(trackId)
+    return get(confirmedOffline) && !this._rowPlayableOffline(trackId)
   }
 
   /** The one explanation for a refused load (press, positional pick). */
@@ -1601,9 +1627,52 @@ export class PlaybackManager {
    *  nothing from `index` on is playable, and the caller must stop. */
   private _playableIndexFrom(index: number): number {
     if (index < 0 || !get(confirmedOffline)) return index
-    const plan = planOfflineAdvance(this._qm.getCombinedQueue(), index, get(playableOfflineIds), true)
+    const plan = planOfflineAdvance(this._qm.getCombinedQueue(), index, this._playableOfflineSet(), true)
     if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
     return plan.index
+  }
+
+  /** The shared playable set MINUS the rows this session already proved dead.
+   *  Returns the store's own Set when nothing is disproven, so the hot online
+   *  path never allocates. */
+  private _playableOfflineSet(): ReadonlySet<string> {
+    const available = get(playableOfflineIds)
+    if (this._disprovenOffline.size === 0) return available
+    const filtered = new Set<string>()
+    for (const id of available) if (this._rowPlayableOffline(id)) filtered.add(id)
+    return filtered
+  }
+
+  /**
+   * True when this row can be loaded RIGHT NOW with no network.
+   *
+   * DURABLE evidence (a `ready` download, a live `cached` preload) OUTRANKS a
+   * session disproof: a row that failed once and was then downloaded again must
+   * play, or the fix for the cascade would permanently refuse a song the device
+   * holds (2026-12-12 review). The disproof still covers the PROBE's claim —
+   * that is the only thing a failed load can disprove.
+   */
+  private _rowPlayableOffline(trackId: string): boolean {
+    if (get(offlineAvailableIds).has(trackId)) return true
+    if (get(preloadEntries)[trackId]?.state === 'cached') return true
+    if (this._disprovenOffline.has(trackId)) return false
+    return get(playableOfflineIds).has(trackId)
+  }
+
+  /** A load attempt FAILED while the connection is confirmed down — the claim
+   *  "this device can play it" was wrong for this row (2026-12-12). Withdraw
+   *  the PROBE's claim (the only one that is a guess) and remember the row for
+   *  the session, so the advance skip cannot land on it again and a press can
+   *  say so instead of engaging a stream that can only fail. */
+  private _disproveOfflineClaim(trackId: string | null | undefined): void {
+    if (!trackId || !get(confirmedOffline) || this._disprovenOffline.has(trackId)) return
+    this._disprovenOffline.add(trackId)
+    disproveLocalPlayability(trackId)
+    dbgAlways('offline', `local copy unplayable: ${trackId} — withdrawn from the offline set`)
+    // The one explanation, in case nothing else plays: a silent stop after a
+    // failed load reads as the app being broken, not as "this song is not here".
+    const track = this._qm.findTrack(trackId)
+    if (track) this._noticeNotDownloaded(track)
   }
 
   /** The one honest line for a skip (grammar included), shared by every site. */
@@ -1869,6 +1938,16 @@ export class PlaybackManager {
       }
       if (picked && get(confirmedOffline) && !this.isNative() && (await this._loadSource(picked)).refused) return
     }
+    // A resume of the AUDIBLE row is normally exempt (A19) — but a row this
+    // session already proved unplayable offline must say so instead of
+    // re-engaging a stream that can only fail again (the 2026-12-12 dump: the
+    // user's own resume walked four more dead rows into silence).
+    if (prevIdx === index && this._offlineUnavailable(combined[index])) {
+      const dead = this._qm.findTrack(combined[index])
+      if (dead) this._noticeNotDownloaded(dead)
+      setPlaybackState('paused')
+      return
+    }
     // A same-index replay is a resume of the current row: nothing to re-derive.
     if (prevIdx !== index) this._qm.endHandOrder()
     if (prevIdx >= 0 && prevIdx !== index) {
@@ -2079,9 +2158,12 @@ export class PlaybackManager {
     // rule Next uses forward, so a press never lands on a stream that cannot
     // load). Nothing available → a no-op like the first row.
     if (prevIndex >= 0 && get(confirmedOffline)) {
-      const available = get(playableOfflineIds)
       let skipped = 0
-      while (prevIndex >= 0 && !available.has(combined[prevIndex]) && skipped < 100) {
+      // Bounded by the LIVE queue length (the forward skip's rule): a fixed
+      // 100 stopped a long restored queue short of the nearest playable row,
+      // which is exactly when the user hears the wrong song.
+      const bound = combined.length
+      while (prevIndex >= 0 && !this._rowPlayableOffline(combined[prevIndex]) && skipped < bound) {
         skipped += 1
         prevIndex -= 1
       }

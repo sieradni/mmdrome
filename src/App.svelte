@@ -36,6 +36,7 @@
   import DownloadsView from './views/DownloadsView.svelte'
   import { offlineNotice, offlineStats } from './stores/offlineDownloads'
   import { applyOfflineQueueFloorAtBoot, initOfflineDownloads, primeOfflineAvailability } from './lib/offlineManager'
+  import { initServerFeedbackFlush } from './lib/serverFeedbackFlush'
   import LazyThumb from './components/LazyThumb.svelte'
   import LyricsView from './components/LyricsView.svelte'
   import { lyricsState } from './lib/lyricsService'
@@ -181,6 +182,11 @@
     })
     // Self-guarded: offline-only, and only when the probe is KNOWN.
     applyOfflineQueueFloorAtBoot()
+
+    // Held rating/loved edits (2026-12-12): drain what a previous session
+    // could not write while offline. Deferred when offline or the credentials
+    // are parked, and re-run on the connection edge; never blocks boot.
+    initServerFeedbackFlush()
 
     // Global catch-alls (2026-09-20): uncaught exceptions/rejections record
     // into the debug ring from now on — a crash-shaped failure is visible in

@@ -152,6 +152,24 @@ export interface PendingScrobbleRow {
   attempts: number
 }
 
+/**
+ * One pending SERVER feedback write (2026-12-12): a rating/loved edit that
+ * belongs on the Navidrome server but could not be delivered yet (no
+ * connection, an unreachable server, or parked credentials).
+ *
+ * Keyed by `trackId` on purpose: one row per track, LAST write wins — a
+ * rating drag that ends on 40 must ship 40, not a pile of intermediate values.
+ */
+export interface PendingServerFeedbackRow {
+  trackId: string
+  rating: number
+  loved: boolean
+  /** The local rating BEFORE this edit: decides whether rating 0 is a CLEAR. */
+  prevRating: number
+  /** Epoch ms — arrival order/diagnostics. */
+  queuedAt: number
+}
+
 /** One lyricsCache row: the normalized doc, or null for a negative row. */
 export interface LyricsCacheRow {
   trackId: string
@@ -169,6 +187,7 @@ const db = new Dexie('mmdrome') as Dexie & {
   pendingScrobbles: EntityTable<PendingScrobbleRow, 'seq'>
   lyricsCache: EntityTable<LyricsCacheRow, 'trackId'>
   offlineDownloads: EntityTable<OfflineRow, 'trackId'>
+  pendingServerFeedback: EntityTable<PendingServerFeedbackRow, 'trackId'>
 }
 
 db.version(1).stores({
@@ -253,6 +272,22 @@ db.version(8).stores({
   pendingScrobbles: '++seq, &[kind+artist+track+timestamp]',
   lyricsCache: 'trackId',
   offlineDownloads: 'trackId, state, albumId, addedAt',
+})
+
+// Pending SERVER feedback (2026-12-12): a rating/loved edit made while the
+// server could not be written. One row per track (PK), `queuedAt` indexed for
+// the oldest-first flush. Additive table — no existing row changes shape.
+db.version(9).stores({
+  localMetadata: 'trackId, syncStatus, rating, loved',
+  userSettings: 'key',
+  playQueue: 'id',
+  webdavFileIndex: 'id',
+  songLibraryCache: 'id',
+  webdavFileTags: 'id, baseKey',
+  pendingScrobbles: '++seq, &[kind+artist+track+timestamp]',
+  lyricsCache: 'trackId',
+  offlineDownloads: 'trackId, state, albumId, addedAt',
+  pendingServerFeedback: 'trackId, queuedAt',
 })
 
 export { db }
@@ -501,6 +536,37 @@ export async function putPendingScrobble(row: PendingScrobbleRow): Promise<void>
 
 export async function countPendingScrobbles(): Promise<number> {
   return db.pendingScrobbles.count()
+}
+
+// ── Pending server feedback (rating/loved, 2026-12-12) ──────────────────
+
+export async function putPendingServerFeedback(row: PendingServerFeedbackRow): Promise<void> {
+  await db.pendingServerFeedback.put(row)
+}
+
+/** Oldest-first: the flush drains in the order the edits happened. */
+export async function getAllPendingServerFeedback(): Promise<PendingServerFeedbackRow[]> {
+  return db.pendingServerFeedback.orderBy('queuedAt').toArray()
+}
+
+export async function deletePendingServerFeedback(trackId: string): Promise<void> {
+  await db.pendingServerFeedback.delete(trackId)
+}
+
+/**
+ * Delete a row only when it is STILL the one that was sent (2026-12-12).
+ *
+ * The flush reads the queue, then awaits one network write per row — and an edit
+ * for the same track can land in between (the user drags the slider again). An
+ * unconditional delete would drop that newer edit and the change would be lost.
+ * The read-check-delete rides one transaction so a concurrent put cannot slip in
+ * between the two statements.
+ */
+export async function deletePendingServerFeedbackIfUnchanged(trackId: string, queuedAt: number): Promise<void> {
+  await db.transaction('rw', db.pendingServerFeedback, async () => {
+    const row = await db.pendingServerFeedback.get(trackId)
+    if (row && row.queuedAt === queuedAt) await db.pendingServerFeedback.delete(trackId)
+  })
 }
 
 // ── Offline downloads (2026-12-07) ───────────────────────────────────────

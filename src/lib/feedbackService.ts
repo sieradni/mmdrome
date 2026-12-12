@@ -8,6 +8,12 @@ import { credentialsHealthy, authBaseKey } from './authHealth'
 import { getCachedLfmSession } from './lastfmAuth'
 import { scrobbleFlushEngine } from './scrobbleFlush'
 import { loveSignalsOf, planLoveChange, resolveLovePolicy, type LoveChangePlan } from './scrobbleLove'
+import {
+  clearQueuedServerFeedback,
+  navSongId,
+  queueServerFeedback,
+  writeNavidromeFeedback,
+} from './serverFeedbackFlush'
 
 /**
  * Single place where rating/loved changes from the UI are committed. Routes to the
@@ -130,35 +136,36 @@ function fanOutHearts(track: Track, change: LoveChangePlan): void {
   }
 }
 
-/** Mirrors the raw user value to the Subsonic server (star + rating, halves folded). */
+/**
+ * Mirrors the raw user value to the Subsonic server (star + rating, halves
+ * folded).
+ *
+ * A write that cannot run NOW is QUEUED, not swallowed (2026-12-12): offline, a
+ * navidrome-mode edit used to be written locally as `synced` and never reach the
+ * server, so the rating silently reverted at the next load. The queue flushes on
+ * the connection edge; a successful write clears any older queued value for the
+ * same track (this edit is newer than whatever is held).
+ */
 async function pushToNavidrome(track: Track, rating: number, loved: boolean, prevRating: number): Promise<void> {
-  const config = getCachedConfig()
-  if (!config) return
-  // Auth-health gate: rejected credentials don't push (the rating/loved
-  // stays pending locally and pushes once a connect succeeds again).
-  if (!credentialsHealthy(authBaseKey(config.baseUrl, config.username))) return
   const songId = navSongId(track.trackId)
   if (!songId) return
-  try {
-    await setNavidromeStarred(config, [songId], loved)
-    // Subsonic uses a 1–5 integer star scale; fold local 0–100 onto it.
-    // Rating 0 removes the rating — pushed only when a prior rating is actually
-    // being cleared, so an unrated track receiving a ♥ keeps its server state.
-    if (rating > 0) {
-      const star = Math.min(5, Math.max(1, Math.round(rating / 20)))
-      await setNavidromeRating(config, songId, star)
-    } else if (prevRating > 0) {
-      await setNavidromeRating(config, songId, 0)
-    }
-  } catch {
-    // Server unreachable — the local state remains authoritative for webdav mode;
-    // for navidrome mode the UI is optimistic and the store is refetched on next scan.
+  const config = getCachedConfig()
+  if (!config) {
+    // No server cached yet (a rating pressed before the first connect, or a
+    // boot that has not restored the config). The edit is still a server
+    // intent — HOLD it; the queue flushes once a connect succeeds.
+    queueServerFeedback({ trackId: track.trackId, rating, loved, prevRating })
+    return
   }
-}
-
-/** Strips the navidrome- prefix; returns null for WebDAV-backed tracks. */
-function navSongId(trackId: string): string | null {
-  return trackId.startsWith('navidrome-') ? trackId.replace(/^navidrome-/, '') : null
+  // Parked credentials: the write cannot succeed, but the edit must not be lost
+  // — hold it until a successful connect proves the credentials work.
+  if (!credentialsHealthy(authBaseKey(config.baseUrl, config.username))) {
+    queueServerFeedback({ trackId: track.trackId, rating, loved, prevRating })
+    return
+  }
+  const outcome = await writeNavidromeFeedback(config, songId, rating, loved, prevRating)
+  if (outcome === 'ok') void clearQueuedServerFeedback(track.trackId)
+  else queueServerFeedback({ trackId: track.trackId, rating, loved, prevRating })
 }
 
 /**

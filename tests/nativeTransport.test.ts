@@ -536,6 +536,56 @@ test('give-up after 3 errors: onTrackEnded natural+fromError and no armed timers
   assert.equal(timers.entries.filter((e) => !e.cancelled).length, 0)
 })
 
+test('CONFIRMED OFFLINE: one engine error gives up at once (no retry timer, no dead air)', async () => {
+  // 2026-12-12 field dump: 20 identical "writer failed … the Internet
+  // connection appears to be offline" lines in ~30 s — the 1 s + 2 s backoff
+  // was spent waiting for a link that was not there. Offline the FIRST failure
+  // is terminal for the row and the manager's advance skip takes over.
+  const plugin = new FakePlugin()
+  const client = new FakeClient(plugin)
+  const timers = new FakeTimers()
+  const transport = new NativeTransport(client, timers, { isOffline: () => true })
+  const ended: TransportEndedEvent[] = []
+  const retried: string[] = []
+  transport.onTrackEnded = (e) => ended.push(e)
+  transport.onRetry = (id) => retried.push(id)
+  await transport.init()
+  await transport.engage(tracks, 0, 'none')
+
+  client.callbacks!.onError('The Internet connection appears to be offline.')
+
+  assert.equal(timers.entries.length, 0, 'no backoff timer is armed while the link is down')
+  assert.deepEqual(ended, [{ kind: 'natural', fromError: true }], 'the advance chain takes over at once')
+  timers.fireAll()
+  assert.deepEqual(retried, [])
+})
+
+test('CONFIRMED OFFLINE: three dead rows open the circuit with ONE event (no silent pause)', async () => {
+  // The offline give-up reaches the circuit in one attempt per row, so the
+  // circuit is now a normal end state for a long undownloaded queue. It must
+  // announce itself: the old branch paused the transport and returned, so the
+  // manager never advanced, never set a notice, and the player just stopped.
+  const plugin = new FakePlugin()
+  const client = new FakeClient(plugin)
+  const timers = new FakeTimers()
+  const transport = new NativeTransport(client, timers, { isOffline: () => true })
+  const ended: TransportEndedEvent[] = []
+  let circuit = 0
+  transport.onTrackEnded = (e) => ended.push(e)
+  transport.onGiveUpCircuit = () => {
+    circuit += 1
+  }
+  await transport.init()
+
+  for (const index of [0, 1, 2]) {
+    await transport.engage(tracks3, index, 'none')
+    client.callbacks!.onError('The Internet connection appears to be offline.')
+  }
+
+  assert.equal(ended.length, 2, 'the first two give-ups hand over to the advance chain')
+  assert.equal(circuit, 1, 'the third announces the circuit instead of pausing silently')
+})
+
 test('a track change during the retry window suppresses the fire (track-keyed validity)', async () => {
   const { transport, client, timers } = setupTimed()
   const retried: string[] = []

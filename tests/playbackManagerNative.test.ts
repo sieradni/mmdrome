@@ -231,6 +231,7 @@ type PrivatePM = {
   _onNativeTrackChanged(trackId: string): void
   _reconcileNativeReload(): Promise<void>
   next(): Promise<void>
+  prev(): Promise<void>
 }
 
 function makeHarness(opts: { engageOk?: boolean; engaged?: boolean } = {}) {
@@ -801,6 +802,126 @@ test('confirmed offline: a press on a BOOT-PROBED cached row plays (no refusal)'
     assert.equal(get(offlineNotice), null, 'no refusal notice')
   } finally {
     probedOfflineIds.set(new Set())
+    offlineCleanup()
+  }
+})
+
+// ── False availability evidence (2026-12-12 field dump) ────────────────────
+// The boot probe claimed 168 tracks and EVERY one the engine engaged opened a
+// NETWORK writer and died with `notConnected` — the probe names any readable
+// cache file, while the engine serves only a variant that covers the request.
+// The skip therefore landed on "playable" rows that could not play, row after
+// row. Rule: a failed offline load disproves that row's claim, and the skip
+// must not hand it back.
+
+test('confirmed offline: a failed PROBED row is withdrawn, and the skip lands on a real download', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({ t3: downloadedRow('t3') })
+    preloadEntries.set({})
+    // Only the audible row carries a PROBE claim — the one the dump showed was
+    // false (bytes on disk, no variant the engine could serve).
+    probedOfflineIds.set(new Set(['t1']))
+    seed(h, ['t1', 't2', 't3'], [t1, t2, t3], 0)
+    h.qm.advanceWalks = true
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m._onNativeTrackEnded(true)
+
+    assert.equal(get(probedOfflineIds)?.has('t1'), false, 'the failed claim is withdrawn')
+    assert.equal(h.nt.lastEngage?.activeIndex, 2, 'the skip lands on the downloaded row')
+    assert.equal(get(currentTrack)?.trackId, 't3')
+  } finally {
+    probedOfflineIds.set(new Set())
+    offlineCleanup()
+  }
+})
+
+test('confirmed offline: a row downloaded AFTER the failure plays again (the disproof is not permanent)', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({})
+    preloadEntries.set({})
+    probedOfflineIds.set(new Set(['t1']))
+    seed(h, ['t1', 't2'], [t1, t2], 0)
+    h.qm.advanceWalks = true
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m._onNativeTrackEnded(true) // the claim failed: t1 is disproven
+    assert.equal(get(probedOfflineIds)?.has('t1'), false)
+
+    // The user downloads it while still offline. DURABLE evidence outranks the
+    // session disproof, or a fixed file could never be played again.
+    offlineRows.set({ t1: downloadedRow('t1') })
+    await h.m.playTrackById('t1')
+
+    assert.equal(get(currentTrack)?.trackId, 't1', 'the downloaded row engages')
+    assert.ok(h.nt.calls.some((c) => c.startsWith('engage')), 'a real engage is issued')
+  } finally {
+    probedOfflineIds.set(new Set())
+    offlineCleanup()
+  }
+})
+
+test('confirmed offline: pressing play on a row this session proved dead is refused, not re-attempted', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({})
+    preloadEntries.set({})
+    probedOfflineIds.set(new Set(['t2']))
+    seed(h, ['t1', 't2'], [t1, t2], 1)
+    h.qm.advanceWalks = true
+    setCurrentTrack(t2)
+    setPlaybackState('playing')
+
+    await h.m._onNativeTrackEnded(true) // the load failed: t2 is now disproven
+    const engagesBefore = h.nt.calls.filter((c) => c.startsWith('engage')).length
+
+    // A same-index press is normally a resume and never refused. Once the row
+    // is proven unplayable offline it must report that instead of engaging a
+    // stream that can only fail again (the dump's own resume walked four rows).
+    await h.m.playTrackAt(1)
+
+    assert.equal(h.nt.calls.filter((c) => c.startsWith('engage')).length, engagesBefore, 'no doomed engage')
+    assert.equal(get(playbackState), 'paused')
+    assert.match(get(offlineNotice) ?? '', /is not downloaded/)
+  } finally {
+    probedOfflineIds.set(new Set())
+    offlineCleanup()
+  }
+})
+
+test('confirmed offline: Previous walks back past 100 rows to the nearest playable one', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({ t0: downloadedRow('t0') })
+    preloadEntries.set({})
+    probedOfflineIds.set(null)
+    const ids = Array.from({ length: 150 }, (_, i) => `t${i}`)
+    const tracks = ids.map((id) => ({ trackId: id, title: id, artist: 'A', album: 'AL', duration: 300, fileType: 'mp3' as const }))
+    seed(h, ids, tracks, 149)
+    currentTime.set(0)
+    setCurrentTrack(tracks[149])
+    setPlaybackState('playing')
+
+    await h.m.prev()
+
+    // The old fixed bound of 100 left the user on an unplayable row in the
+    // middle of a long restored queue — the skip must cover the live queue.
+    assert.match(get(offlineNotice) ?? '', /Skipped 148 songs/)
+    assert.equal(get(queue).activeIndex, 0)
+  } finally {
+    probedOfflineIds.set(null)
     offlineCleanup()
   }
 })
