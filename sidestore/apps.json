@@ -27,7 +27,8 @@
           "date": "2026-12-12T08:02:36.178Z",
           "localizedDescription": "Offline playback no longer walks dead rows, and a rating made offline is never lost: it is saved on the device and synced when the server is reachable.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.4/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5313139
         },
         {
           "version": "1.12.3",
