@@ -8,12 +8,12 @@ import Foundation
 /// kept playing after low-data mode engaged (and vice versa) — the requested
 /// URL was never compared against the cached file's origin.
 ///
-/// Quality policy (product decision): an already-loaded variant is PRESERVED
-/// unless the request is HIGHER quality, which UPGRADES (evict +
-/// re-download). Never re-download just to downgrade — bandwidth first. Raw
-/// outranks every transcode; transcodes rank by bitrate cap; a same-rate
-/// different-format tie serves the cached bytes (equivalent tier, no
-/// re-download).
+/// Quality is a PREFERENCE between cached files, never a gate on serving one
+/// (2026-12-12, `ServeSelection.swift`): a readable file for the track is
+/// served whatever the request names, and when several variants are cached the
+/// highest rank wins — raw outranks every transcode, transcodes rank by
+/// bitrate cap. A quality UPGRADE therefore happens only for a track with no
+/// bytes on this device.
 public enum TrackVariant: Sendable, Hashable {
     case raw
     case transcode(format: String, maxBitRate: Int)
@@ -49,8 +49,8 @@ public enum TrackVariant: Sendable, Hashable {
         }
     }
 
-    /// Quality rank for the preserve-unless-upgrade rule. Raw is unbeatable;
-    /// transcodes compare by bitrate cap.
+    /// Quality rank — which cached copy a track should play when the device
+    /// holds several. Raw is unbeatable; transcodes compare by bitrate cap.
     public var rank: Int {
         switch self {
         case .raw:
@@ -61,12 +61,14 @@ public enum TrackVariant: Sendable, Hashable {
     }
 }
 
-/// Serves the cached variant iff it satisfies the request under the
-/// preserve-unless-upgrade rule (equal or higher quality). False means the
-/// request must re-download (upgrade, or nothing cached).
-public func shouldServeCached(cached: TrackVariant, requested: TrackVariant) -> Bool {
-    cached.rank >= requested.rank
-}
+// The `shouldServeCached` predicate ("equal or higher quality only") is
+// DELETED 2026-12-12. It answered "may I play my copy?" with a QUALITY
+// comparison, so a cached 128 kbps opus file was not servable to an
+// "original" request: the loader returned nil, the engine opened a NETWORK
+// writer for a track whose bytes were on the device, and with no route every
+// such row died -1009. "Do I have bytes?" and "is my copy the best I asked
+// for?" are different questions — the loader now answers only the first, and
+// the highest-quality cached file wins (see `TrackFileLoader.servingFile`).
 
 /// Composite loader-cache key. The on-disk filename hashes this (stable FNV —
 /// same input ⇒ same file across launches, TODO 4.5a). Constructed by the

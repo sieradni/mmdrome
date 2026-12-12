@@ -769,7 +769,7 @@ export class PlaybackManager {
       // params and 'always' URLs are identical either side of the flip.
       // Web lift ALSO sweeps format-bearing preload entries (stale keys);
       // engage never sweeps — raw entries are the offline buffer, and the
-      // native preserve-unless-upgrade cache rule wants them kept.
+      // native cache serves any variant, so a stale one is still playable.
       if ((get(settings).transcodeMode ?? 'off') === 'lowData') {
         if (this.isNative()) {
           this._scheduleNativeQueueSync()

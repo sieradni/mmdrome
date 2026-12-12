@@ -2,10 +2,12 @@ import Foundation
 import XCTest
 @testable import BackgroundAudioCore
 
-/// Pins the loader's variant identity + preserve-unless-upgrade rule. The
-/// trackId-only cache served stale bytes across transcode changes (a raw file
-/// downloaded on Wi-Fi kept playing after low-data mode engaged); these tests
-/// pin the contract the TrackFileLoader adapter implements.
+/// Pins the loader's variant IDENTITY (key, rank, parse). The trackId-only
+/// cache served stale bytes across transcode changes (a raw file downloaded on
+/// Wi-Fi kept playing after low-data mode engaged), so a variant must be
+/// identifiable from the cache key alone. NOTE 2026-12-12: the serve path no
+/// longer asks whether a cached variant is "good enough" — any readable file
+/// serves, and `shouldServeCached` is deleted with its predicates.
 final class TrackVariantTests: XCTestCase {
 
     private func streamURL(format: String? = nil, maxBitRate: Int? = nil) -> URL {
@@ -90,37 +92,10 @@ final class TrackVariantTests: XCTestCase {
                              TrackVariant.transcode(format: "opus", maxBitRate: 64).rank)
     }
 
-    // MARK: - shouldServeCached (preserve-unless-upgrade)
-
-    func testExactVariantServes() {
-        XCTAssertTrue(shouldServeCached(cached: .transcode(format: "mp3", maxBitRate: 64),
-                                        requested: .transcode(format: "mp3", maxBitRate: 64)))
-    }
-
-    func testCachedRawServesTranscodeRequest() {
-        // Preserve: never re-download just to downgrade.
-        XCTAssertTrue(shouldServeCached(cached: .raw,
-                                        requested: .transcode(format: "mp3", maxBitRate: 64)))
-    }
-
-    func testHigherTranscodeServesLowerRequest() {
-        XCTAssertTrue(shouldServeCached(cached: .transcode(format: "opus", maxBitRate: 128),
-                                        requested: .transcode(format: "mp3", maxBitRate: 64)))
-    }
-
-    func testLowerTranscodeNeverServesHigherRequest() {
-        // Upgrade: evict + re-download.
-        XCTAssertFalse(shouldServeCached(cached: .transcode(format: "mp3", maxBitRate: 64),
-                                         requested: .raw))
-        XCTAssertFalse(shouldServeCached(cached: .transcode(format: "mp3", maxBitRate: 64),
-                                         requested: .transcode(format: "opus", maxBitRate: 128)))
-    }
-
-    func testSameRateDifferentFormatTieServesCached() {
-        // Equivalent tier — no re-download for a lateral move.
-        XCTAssertTrue(shouldServeCached(cached: .transcode(format: "mp3", maxBitRate: 64),
-                                        requested: .transcode(format: "opus", maxBitRate: 64)))
-    }
+    // `shouldServeCached` was deleted 2026-12-12 with its predicates: serving
+    // asks "do I have bytes?", never "is my copy the quality the request
+    // names?" (a variant gate on the serve path opened a network writer for
+    // tracks already on the device and killed every one with no route).
 
     // MARK: - transcodeCacheKey
 

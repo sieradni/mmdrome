@@ -78,6 +78,29 @@ public struct TransferFailureInfo: Equatable, Sendable {
         domain == NSURLErrorDomain || domain == Self.cfNetworkDomain
     }
 
+    /// TRUE when this failure PROVES the device cannot reach the server right
+    /// now (2026-12-12 second field dump).
+    ///
+    /// Why the transfer decides and the path monitor does not: `NWPath.status ==
+    /// .satisfied` is a claim about an INTERFACE, not about a route. A Wi-Fi link
+    /// with no upstream reports satisfied, the app believes it is online, and
+    /// every request then dies -1009 (13 in the dump, each one a three-row retry
+    /// circuit). The failure identity is the only evidence available to the app,
+    /// and these four kinds mean "no usable path": notConnected (-1009),
+    /// cannotConnect (-1004), cannotFindHost (-1003), dnsLookupFailed (-1006).
+    ///
+    /// A timeout, a cut mid-body (-1005), a TLS or HTTP rejection, or one of our
+    /// own byte verdicts proves NOTHING about reachability — a slow link or a
+    /// broken file must not be mistaken for "offline".
+    public var provesNoRoute: Bool {
+        switch kind {
+        case .notConnected, .cannotConnect, .cannotFindHost, .dnsLookupFailed:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// One stable, greppable line for a failure log. Localized text is
     /// deliberately absent: it varies by OS language and version, and the
     /// point of the identity is that it does not.

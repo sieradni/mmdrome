@@ -1,4 +1,12 @@
 import Foundation
+#if canImport(FoundationNetworking)
+// PORTABILITY ONLY (2026-12-12e): a non-Apple host keeps URLSession in its own
+// module, while Apple platforms re-export it from Foundation. This changes no
+// behavior on any platform — it lets the real source be TYPE-CHECKED by the
+// Linux adapter verification target (`native/OfflineVerify` recipe in
+// docs/DEVLOG.md), which is the only way this file gets compiled outside Xcode.
+import FoundationNetworking
+#endif
 import AVFoundation
 import Accelerate
 import BackgroundAudioCore
@@ -275,8 +283,10 @@ final class TrackFileLoader {
             (key, PreloadIndex.trackId(of: key), task.countOfBytesReceived, task.countOfBytesExpectedToReceive > 0 ? task.countOfBytesExpectedToReceive : nil)
         }
     }
-    /// Variant served per composite cache key (transcodeCacheKey) — the
-    /// preserve-unless-upgrade serve check needs each file's origin variant.
+    /// Variant served per composite cache key (transcodeCacheKey) — the serve
+    /// lookup ranks the cached files by it, and the prefetch gate needs it to
+    /// tell a raw file from a cached transcode (truncation is judged on RAW
+    /// bytes only).
     private var variantOf: [String: TrackVariant] = [:]
     private let session: URLSession = {
         let config = URLSessionConfiguration.default
@@ -524,6 +534,14 @@ final class TrackFileLoader {
         onFinished: @escaping (StreamProgress?, Error?) -> Void,
         onArrival: @escaping (Int64) -> Void
     ) {
+        // A transfer the device has PROVED it cannot make is refused before it
+        // starts: same error identity a real attempt reports, so the dump and
+        // the JS ladder read it the same, and no socket is opened to wait for a
+        // timeout that cannot end in bytes.
+        if let refusal = offlineRefusal {
+            onFinished(nil, refusal)
+            return
+        }
         let requested = TrackVariant(url: track.url)
         // An EPOCH transfer gets its own key + file (Phase 2, 2026-10-07):
         // the row's cache key, destination and scratch are never touched, so
@@ -892,6 +910,7 @@ final class TrackFileLoader {
                 flushWriterChains(key: writer.cacheKey, url: writer.destination, error: nil)
                 clearWriterState()
                 onFinished?(final, nil)
+                NetworkMonitor.shared.noteTransferSuccess()
                 onDownloadFinished?(writer.track.trackId, true)
                 return
             }
@@ -938,6 +957,10 @@ final class TrackFileLoader {
             }
             clearWriterState()
             event(.danger, "stream: writer failed for \(writer.track.trackId): \(error.localizedDescription) — scratch retained (\(writer.accumulatedBytes)B) \(transferEvidence(error))")
+            // REACHABILITY EVIDENCE (2026-12-12): a `satisfied` NWPath on a
+            // Wi-Fi link with no route is why these rows looked "online". The
+            // transfer's own verdict is the only proof — report it.
+            NetworkMonitor.shared.noteTransferFailure(TransferFailureInfo.classify(error))
             // ^ the trailing [] is the failure IDENTITY + churn-vs-keep-alive
             // attribution (2026-10-02e). This was the field's `cannot parse
             // response` line; it now says which -1017-class failure it was and
@@ -1052,6 +1075,7 @@ final class TrackFileLoader {
                     announcedBytes: writer.announcedBytes)
                 clearWriterState()
                 onFinished?(final, nil)
+                NetworkMonitor.shared.noteTransferSuccess()
                 onDownloadFinished?(writer.track.trackId, true)
             } catch {
                 event(.danger, "stream: promotion failed for \(writer.track.trackId): \(error.localizedDescription)")
@@ -1179,6 +1203,7 @@ final class TrackFileLoader {
                     announcedBytes: announcedForProgress)
                 clearWriterState()
                 onFinished?(final, nil)
+                NetworkMonitor.shared.noteTransferSuccess()
                 onDownloadFinished?(writer.track.trackId, true)
             } catch {
                 flushWriterChains(key: writer.cacheKey, url: nil, error: error)
@@ -1550,58 +1575,70 @@ final class TrackFileLoader {
         maturationStages.mapValues { "\($0)" }
     }
 
-    /// Serve check under the preserve-unless-upgrade rule (TrackVariant): the
-    /// exact variant when cached, else the best cached variant of this track
-    /// whose quality covers the request. A cached LOWER variant never
-    /// satisfies a higher request — that path re-downloads (upgrade).
+    /// The file this loader can serve RIGHT NOW, and the variant it is.
     ///
-    /// WITH NO NETWORK there is no upgrade to be had, so a cached LOWER variant
-    /// IS served (2026-12-12 field dump). Policy reason: a downgrade is not a
-    /// regression when the alternative is silence, and it is the user's own
-    /// copy. Truth reason: the boot availability probe (`cachedTrackIds`) names
-    /// every readable cached file, so without this a low-data session's opus
-    /// cache plus an "original" request made the probe claim 168 playable
-    /// tracks that the engine could only answer by opening a NETWORK writer —
-    /// which failed for every row and walked the queue into silence.
-    private func servingURL(forTrackId trackId: String, requested: TrackVariant) -> URL? {
-        // A durable offline file always wins (preserve-unless-upgrade): it is
-        // raw, so it satisfies raw AND transcoded requests, and it is the one
-        // copy the queue cleanup cannot touch. The minimum-size gate here is
+    /// ONE question, ONE answer: does a readable file for this track exist?
+    /// The request's variant is NOT a gate (2026-12-12 second field dump, build
+    /// 1.12.4). The old check demanded a cached variant that COVERS the
+    /// request, so a low-data session's opus cache was invisible to an
+    /// "original" request: the lookup returned nil, the engine opened a NETWORK
+    /// writer for a track whose bytes were on the device, and with no route
+    /// every such row died -1009 — 13 failures, repeated three-row retry
+    /// circuits, no sound. The boot probe (`cachedTrackIds`) names every
+    /// readable file, so the two MUST answer the same question or the probe's
+    /// claim is a lie.
+    ///
+    /// The highest-quality cached variant still wins, so a better copy is
+    /// preferred when the cache holds one. A quality UPGRADE therefore happens
+    /// only for a track with no bytes on this device. `variant` is nil for a
+    /// durable download (always raw) — the prefetch gate needs it to judge
+    /// truncation against the SOURCE file's byte count.
+    private func servingFile(forTrackId trackId: String) -> (url: URL, variant: TrackVariant?)? {
+        // A durable offline file always wins: it is raw, so it is the best
+        // source for every request, and it is the one copy the queue cleanup
+        // cannot touch. The minimum-size gate here is
         // deliberately cheap; `prefetch` owns the full server-length check
         // (it has the track's announced size). A file that fails even this
         // gate is poison, so it is removed explicitly — never silently kept
         // and re-served.
         if let offline = offlineURL(forTrackId: trackId) {
             let size = fileBytes(offline) ?? 0
-            if size >= Self.minimumAudioBytes { return offline }
+            if size >= Self.minimumAudioBytes { return (offline, nil) }
             event(.danger, "offline: file under \(Self.minimumAudioBytes)B at serve (size \(size)) for \(trackId) — removing corrupt download")
             removeOffline(trackId)
         }
-        let prefix = trackId + "|"
-        // Offline the quality rule is moot (see the doc comment above).
-        let isOffline = !NetworkMonitor.shared.isOnline
-        var best: (variant: TrackVariant, url: URL)?
-        for (key, url) in state.cache {
-            guard key.hasPrefix(prefix) else { continue }
-            // The key carries the variant; the map is the fast path. A restored
-            // row whose variant was not rehydrated must still serve — skipping
-            // it here made `cachedTrackIds` claim a file this loop refused.
-            guard let variant = variantOf[key] ?? variantFromCacheKey(key) else { continue }
-            guard isOffline || shouldServeCached(cached: variant, requested: requested) else { continue }
-            if let current = best {
-                if variant.rank > current.variant.rank {
-                    best = (variant, url)
-                }
-            } else {
-                best = (variant, url)
-            }
+        // The key carries the variant; `variantOf` is the fast path. A restored
+        // row whose variant was not rehydrated still serves (the key is the
+        // only durable record) — skipping it made `cachedTrackIds` claim a file
+        // this lookup refused. The CHOICE is the pure `bestServableFile`: no
+        // request argument, so quality can never turn a cached file into "no
+        // file".
+        let files = state.cache.compactMap { key, _ -> CachedFile? in
+            guard let variant = variantOf[key] ?? variantFromCacheKey(key) else { return nil }
+            return CachedFile(key: key, variant: variant)
         }
-        return best?.url
+        guard let best = bestServableFile(files, forTrackId: trackId),
+              let url = state.cache[best.key] else { return nil }
+        return (url, best.variant)
+    }
+
+    /// The playable file for a track, if any (the play paths' one lookup).
+    private func servingURL(forTrackId trackId: String) -> URL? {
+        servingFile(forTrackId: trackId)?.url
+    }
+
+    /// The error a transfer is refused with when the device PROVED it has no
+    /// route (`NetworkMonitor`'s transfer-evidence latch). It carries the same
+    /// identity a real attempt would report (-1009 / `notConnected`), so every
+    /// consumer — the dump's evidence line, the JS retry ladder, the offline
+    /// policy — reads one vocabulary. Nil when the route is not disproved.
+    private var offlineRefusal: NSError? {
+        NetworkMonitor.shared.isOnline ? nil : NoRouteTransfer.error()
     }
 
     func localURL(for track: NativeTrack) -> URL? {
         if track.url.isFileURL { return track.url }
-        return servingURL(forTrackId: track.trackId, requested: TrackVariant(url: track.url))
+        return servingURL(forTrackId: track.trackId)
     }
 
     /// The byte count recorded when the file was stored (nil = unknown).
@@ -1638,9 +1675,9 @@ final class TrackFileLoader {
             deliver(track.url, nil)
             return
         }
-        // Variant-aware serve (preserve-unless-upgrade): a cached raw file
-        // satisfies a later transcode request, and a cached HIGHER transcode
-        // satisfies a lower one — no re-download just to downgrade.
+        // Serve ANY readable variant: the request's variant is not a gate (a
+        // gate made the loader return nil for a track that had bytes, so the
+        // engine opened a NETWORK writer and died -1009 with no route).
         let requested = TrackVariant(url: track.url)
         // Durable offline bytes are the PREFERRED source, and they get the
         // SAME truth gates as cached preload bytes before they may be served:
@@ -1660,7 +1697,8 @@ final class TrackFileLoader {
             event(.danger, "offline: file rejected at serve (size \(size), truncated \(truncated)) for \(track.trackId) — removing corrupt download")
             removeOffline(track.trackId)
         }
-        if let url = servingURL(forTrackId: track.trackId, requested: requested) {
+        if let hit = servingFile(forTrackId: track.trackId) {
+            let url = hit.url
             // 2026-09-17 multi-skip hardening: the multi-skip cascade served
             // TRUNCATED cached files as good. A cache entry below the smallest
             // plausible audio file is a poisoned partial download — never
@@ -1675,13 +1713,20 @@ final class TrackFileLoader {
             // stat and falls back to the store-time record; both must clear
             // the server-length gate before serving.
             let recorded = state.storedBytes(forFileAt: url) ?? size
+            // The server-length gate compares against the ORIGINAL file's
+            // bytes, so it may only run when the served file IS raw: a cached
+            // transcode is legitimately smaller than its source, and judging it
+            // against the source length would read every opus copy as
+            // truncated and evict a perfectly playable file (2026-12-12).
+            let servedRaw = (hit.variant ?? .raw) == .raw
+            let serverLength: Int64 = (requested == .raw && servedRaw) ? Int64(track.size) : 0
             if size >= TrackFileLoader.minimumAudioBytes,
-               !DownloadSanity.isTruncatedAgainstServer(storedBytes: recorded, serverLength: requested == .raw ? Int64(track.size) : 0) {
+               !DownloadSanity.isTruncatedAgainstServer(storedBytes: recorded, serverLength: serverLength) {
                 deliver(url, nil)
                 return
             }
             self.event(.danger, "cache file rejected at serve (size \(size), recorded \(recorded)) for \(track.trackId) — evicting partial")
-            evict(track.trackId, variant: requested)
+            if let variant = hit.variant { evict(track.trackId, variant: variant) }
         }
         let cacheKey = transcodeCacheKey(trackId: track.trackId, variant: requested)
         if let writer = streamWriter, writer.cacheKey == cacheKey {
@@ -1702,6 +1747,15 @@ final class TrackFileLoader {
             // its key differs, so claiming below downloads in parallel rather
             // than chaining onto the wrong bytes.
             state.chain(cacheKey, deliver)
+            return
+        }
+
+        // A cached file was already served above; reaching here means the bytes
+        // must come from the network. If the device has PROVED it cannot reach
+        // the server, refuse at once — the attempt could only die after a
+        // timeout (2026-12-12b).
+        if let refusal = offlineRefusal {
+            deliver(nil, refusal)
             return
         }
 
@@ -2089,6 +2143,7 @@ final class TrackFileLoader {
                     self.event(.info, "download attempt accepted for \(track.trackId) (\(requested)) req=\(requestID.uuidString.prefix(8)) mode=\(continuation) pool=\(freshTransferRequested && resumeData == nil ? "rotated" : "shared") disk=\(storedSize)B announced=\(response?.expectedContentLength ?? 0)B dec=\(String(format: "%.1f", probeSec))s/meta=\(String(format: "%.1f", track.duration))s elapsed=\(elapsedMs)ms\(fpLine)")
                     deliver(moved, nil)
                     pendings.forEach { $0(moved, nil) }
+                    NetworkMonitor.shared.noteTransferSuccess()
                     self.onDownloadFinished?(track.trackId, true)
                 } else {
                     let err = moveError ?? error
@@ -2127,6 +2182,7 @@ final class TrackFileLoader {
                     let fpLine = responseFingerprint.map { " [" + DownloadResume.responseFingerprintLine($0) + "]" } ?? ""
                     if let err {
                         self.event(.info, "download attempt failed for \(track.trackId) (\(requested)) req=\(requestID.uuidString.prefix(8)) mode=\(continuation) pool=\(freshTransferRequested && resumeData == nil ? "rotated" : "shared"): \(err.localizedDescription)\(fpLine) \(self.transferEvidence(err))")
+                        NetworkMonitor.shared.noteTransferFailure(TransferFailureInfo.classify(err))
                     }
                     deliver(nil, err)
                     pendings.forEach { $0(nil, err) }
@@ -2433,7 +2489,7 @@ final class TrackFileLoader {
     @discardableResult
     func promoteToOffline(trackId: String) -> Int? {
         if let existing = offlineURL(forTrackId: trackId) { return fileBytes(existing) }
-        guard let source = servingURL(forTrackId: trackId, requested: .raw) else { return nil }
+        guard let source = servingURL(forTrackId: trackId) else { return nil }
         guard source.isFileURL else { return nil }
         let destination = Self.offlineDirectory()
             .appendingPathComponent(StableID.fnv1a64(transcodeCacheKey(trackId: trackId, variant: .raw)).description)
@@ -2533,8 +2589,9 @@ final class TrackFileLoader {
         // process-seeded): cache files must survive across launches or every
         // launch re-downloads the whole queue and orphans the previous
         // launch's files (TODO 4.5a). Variants hash apart, so raw and
-        // transcoded bytes never overwrite each other — the
-        // preserve-unless-upgrade rule needs both on disk. Pre-variant files
+        // transcoded bytes never overwrite each other — the serve lookup
+        // ranks several variants of one track and keeps both on disk.
+        // Pre-variant files
         // (bare FNV(trackId)) orphan harmlessly; Caches is system-purged.
         let hash = StableID.fnv1a64(transcodeCacheKey(trackId: track.trackId, variant: variant)).description
         var ext = track.url.pathExtension

@@ -10,6 +10,35 @@ import XCTest
 /// CONSTANTS is the only defense against that memory error recurring.
 final class TransferFailureTaxonomyTests: XCTestCase {
 
+    // MARK: - provesNoRoute (reachability evidence, 2026-12-12)
+
+    /// The four kinds that prove there is no usable route, and the neighbours
+    /// that must NOT be mistaken for them. A timeout on a slow link or a cut
+    /// mid-body is not "offline": treating either as one would stop playback
+    /// the moment a transfer was merely slow.
+    func testProvesNoRouteCoversOnlyReachabilityCodes() {
+        func info(_ code: Int) -> TransferFailureInfo {
+            TransferFailureInfo.classify(NSError(domain: NSURLErrorDomain, code: code))
+        }
+        for code in [NSURLErrorNotConnectedToInternet,
+                     NSURLErrorCannotConnectToHost,
+                     NSURLErrorCannotFindHost,
+                     NSURLErrorDNSLookupFailed] {
+            XCTAssertTrue(info(code).provesNoRoute, "code \(code) proves no route")
+        }
+        for code in [NSURLErrorTimedOut,
+                     NSURLErrorNetworkConnectionLost,
+                     NSURLErrorBadServerResponse,
+                     NSURLErrorSecureConnectionFailed,
+                     NSURLErrorCancelled] {
+            XCTAssertFalse(info(code).provesNoRoute, "code \(code) proves nothing about reachability")
+        }
+        // Our own loader verdicts are about the BYTES, never the route.
+        XCTAssertFalse(TransferFailureInfo.classify(
+            NSError(domain: TransferFailureInfo.appDomain, code: -7003)).provesNoRoute)
+    }
+
+
     // MARK: - The code → kind map
 
     /// Every code the taxonomy enumerates, pinned THREE ways in ONE table: the
@@ -24,6 +53,14 @@ final class TransferFailureTaxonomyTests: XCTestCase {
     /// vocabulary is spelled with literals; the sibling tests reference the
     /// CONSTANTS so the two can never drift.
     func testEnumeratedNSURLErrorCodes() {
+        // Darwin defines this one as -1200; corelibs-foundation (the Linux test
+        // host) defines -1201. The pin stays NUMERIC on both hosts, so a wrong
+        // literal is still caught wherever the suite runs.
+        #if canImport(Darwin)
+        let secureConnectionFailedValue = -1200
+        #else
+        let secureConnectionFailedValue = -1201
+        #endif
         let table: [(name: String, constant: Int, value: Int, kind: TransferFailureInfo.Kind)] = [
             ("NSURLErrorCancelled", NSURLErrorCancelled, -999, .cancelled),
             ("NSURLErrorTimedOut", NSURLErrorTimedOut, -1001, .timedOut),
@@ -34,7 +71,7 @@ final class TransferFailureTaxonomyTests: XCTestCase {
             ("NSURLErrorNotConnectedToInternet", NSURLErrorNotConnectedToInternet, -1009, .notConnected),
             ("NSURLErrorBadServerResponse", NSURLErrorBadServerResponse, -1011, .badServerResponse),
             ("NSURLErrorCannotParseResponse", NSURLErrorCannotParseResponse, -1017, .cannotParseResponse),
-            ("NSURLErrorSecureConnectionFailed", NSURLErrorSecureConnectionFailed, -1200, .secureConnectionFailed),
+            ("NSURLErrorSecureConnectionFailed", NSURLErrorSecureConnectionFailed, secureConnectionFailedValue, .secureConnectionFailed),
         ]
         for row in table {
             XCTAssertEqual(row.constant, row.value, "\(row.name) should be \(row.value)")
