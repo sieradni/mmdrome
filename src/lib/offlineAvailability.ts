@@ -5,28 +5,79 @@
  *  - its download row is `ready` (durable bytes, `offlineAvailableIds`), or
  *  - its preload entry is `cached` (the rolling preload cache holds the file).
  *
- * Nothing else counts: `fetching` is a partial transfer, `dead` was refused by
- * the server, and an evicted row has no entry at all — none of them can serve a
- * load. The advance skip, the auto-queue fill and the row's "needs a connection"
- * dim all read THIS set, so they cannot disagree.
+ * …plus whatever the BOOT CACHE PROBE proved (2026-12-12): a cold start scans
+ * the local stores (web Cache Storage; the native loader's in-memory cache and
+ * durable files) because the live `preloadEntries` store is fed by engine/
+ * preloader EVENTS and is empty until those run. Without the probe a reload
+ * with no connection refused a press on a track whose bytes were sitting on
+ * the device — the exact "the loader still has it but the app says no" bug.
+ *
+ * The probe is EVIDENCE, not a copy of the download set: it is replaced at
+ * every boot, and a removed download drops its id (`forgetProbedOfflineId`).
+ * It is TRI-STATE: `null` means NOT PROBED / UNKNOWN (an older native build
+ * without the bridge method, unreadable storage). Unknown is not "nothing is
+ * stored" — the policy treats those ids as "may not be playable" for a load,
+ * and the cold queue floor refuses to trim rows on a guess.
  *
  * The DOWNLOAD set keeps its own meaning (badges, the "Available offline"
  * filter, the native queue snapshot) — a preloaded row is playable now, not
  * saved, so it must never look like a download.
  */
 
-import { derived } from 'svelte/store'
+import { derived, writable } from 'svelte/store'
 import { offlineAvailableIds } from '../stores/offlineDownloads'
 import { preloadEntries } from '../stores/loadStatus'
 
-/** Ready downloads plus completed preloads — the live playable set. */
+/** Track ids a boot scan proved are stored on this device (session only).
+ *  `null` = the probe never ran or could not read → UNKNOWN, not empty. */
+export const probedOfflineIds = writable<ReadonlySet<string> | null>(null)
+
+export function setProbedOfflineIds(ids: Iterable<string>): void {
+  probedOfflineIds.set(new Set(ids))
+}
+
+/** A removed download/cache entry must stop counting as playable NOW. */
+export function forgetProbedOfflineId(trackId: string): void {
+  probedOfflineIds.update((current) => {
+    if (!current?.has(trackId)) return current
+    const next = new Set(current)
+    next.delete(trackId)
+    return next
+  })
+}
+
+/**
+ * The probe is evidence about bytes the ROLLING CACHE holds, so it must not
+ * outlive them: when the preloader evicts a row (FIFO trim, per-track cleanup,
+ * the transcode sweep) or marks it dead, that boot evidence is stale and a
+ * press would be attempted against a URL with nothing behind it. A `fetching`
+ * entry KEEPS its claim — the bytes may still be there while a re-fetch
+ * overwrites them, and a false refusal is the worse error. A ready download is
+ * never affected: it stays playable through `offlineAvailableIds`.
+ */
+let probedCached: ReadonlySet<string> = new Set()
+preloadEntries.subscribe(($entries) => {
+  const now = new Set<string>()
+  for (const [trackId, entry] of Object.entries($entries)) {
+    if (entry.state === 'cached') now.add(trackId)
+  }
+  for (const trackId of probedCached) {
+    const entry = $entries[trackId]
+    if (!entry || entry.state === 'dead') forgetProbedOfflineId(trackId)
+  }
+  probedCached = now
+})
+
+/** Ready downloads plus completed preloads plus boot-probed bytes — the live
+ *  playable set. */
 export const playableOfflineIds = derived(
-  [offlineAvailableIds, preloadEntries],
-  ([$downloads, $preloads]) => {
+  [offlineAvailableIds, preloadEntries, probedOfflineIds],
+  ([$downloads, $preloads, $probed]) => {
     const ids = new Set<string>($downloads)
     for (const [trackId, entry] of Object.entries($preloads)) {
       if (entry.state === 'cached') ids.add(trackId)
     }
+    for (const trackId of $probed ?? []) ids.add(trackId)
     return ids
   },
 )

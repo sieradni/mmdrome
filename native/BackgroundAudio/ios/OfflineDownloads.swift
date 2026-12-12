@@ -162,4 +162,10 @@ extension NativeAudioEngine {
     func offlineState() -> [[String: Any]] {
         loader.offlineState()
     }
+
+    /// Cold-boot availability probe (2026-12-12): ids the loader can serve with
+    /// no network right now (rolling cache + durable offline files).
+    func cachedTrackIds() -> [String] {
+        loader.cachedTrackIds()
+    }
 }

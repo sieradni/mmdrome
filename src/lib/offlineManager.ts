@@ -15,7 +15,7 @@
 
 import { get } from 'svelte/store'
 import { Capacitor } from '@capacitor/core'
-import { library, settings, type Track } from '../stores/appState'
+import { library, queue, settings, type Track } from '../stores/appState'
 import { authBaseKey } from './authHealth'
 import { buildCoverArtUrl, buildStreamUrl, getCachedConfig, requestableCoverArtId } from './navidromeApi'
 import { BackgroundAudio } from './nativePlugin'
@@ -34,12 +34,16 @@ import {
   nextQueued,
   offlineReservedBytes,
   planDownloadSelection,
+  planLocalCacheProbe,
+  planOfflineQueueFloor,
   planResumeFailed,
   reconcileOfflineRows,
 } from './offline/offlineCore'
 import { webDownloadExecutor } from './offline/webDownloadExecutor'
 import { nativeDownloadExecutor } from './offline/nativeDownloadExecutor'
 import { isCellularNow, isConfirmedOffline, networkStatusStore } from './networkMode'
+import { forgetProbedOfflineId, playableOfflineIds, probedOfflineIds, setProbedOfflineIds } from './offlineAvailability'
+import { dbgAlways } from './debugLog'
 import {
   clearOfflineRows,
   clearTransfer,
@@ -399,6 +403,9 @@ export async function retryOfflineDownload(trackId: string): Promise<void> {
 
 export async function removeOfflineDownload(trackId: string): Promise<void> {
   const executorImpl = executor()
+  // The boot probe adopted this id; a removed download must stop counting as
+  // playable at once (otherwise the next offline press attempts dead bytes).
+  forgetProbedOfflineId(trackId)
   // Drop the row BEFORE cancelling: a cancellation rejection from the
   // in-flight transfer lands in `runOne`'s catch, and the row must already be
   // gone or that catch would resurrect a download the user removed.
@@ -417,6 +424,7 @@ export async function removeOfflineDownload(trackId: string): Promise<void> {
 export async function removeAllOfflineDownloads(): Promise<void> {
   const executorImpl = executor()
   const rows = rowList()
+  for (const row of rows) forgetProbedOfflineId(row.trackId)
   clearOfflineRows()
   for (const row of rows) {
     executorImpl.cancel(row.trackId)
@@ -450,10 +458,129 @@ export async function refreshOfflineStorage(): Promise<void> {
   }
 }
 
+// MARK: - Cold offline boot (2026-12-12)
+
+const WEB_DOWNLOAD_CACHE = 'mmdrome-offline-v1'
+const WEB_PRELOAD_CACHE = 'mmdrome-preload-cache'
+
+/** Every entry URL of one Cache Storage bucket ([] when the API is absent). */
+async function cacheEntryUrls(name: string): Promise<string[] | null> {
+  try {
+    if (typeof caches === 'undefined') return []
+    const cache = await caches.open(name)
+    return (await cache.keys()).map((request) => request.url)
+  } catch {
+    // A read FAILURE is UNKNOWN, never "this bucket is empty": reading it as
+    // empty would trim the user's queue and claim nothing is downloaded while
+    // the downloads are still on disk (a quota/security blip is not a delete).
+    return null
+  }
+}
+
+/** The native loader's answer, or null when the build cannot answer. */
+async function readNativeCachedTrackIds(): Promise<string[] | null> {
+  try {
+    const result = await BackgroundAudio.getCachedTrackIds()
+    return Array.isArray(result?.trackIds) ? result.trackIds : null
+  } catch {
+    // An older plugin build rejects an unknown method: the answer is UNKNOWN,
+    // never "nothing is cached".
+    return null
+  }
+}
+
+/** Injectable seams for the boot probe (the `PlaybackManager` constructor's
+ *  precedent): production uses Capacitor + the bridge, the unit suite proves
+ *  the UNKNOWN branch without faking either. */
+export interface OfflinePrimeDeps {
+  isNative?: () => boolean
+  readNativeCached?: () => Promise<string[] | null>
+}
+
+/**
+ * Boot: learn what this DEVICE can play with no network, before anything reads
+ * the restored queue. The live `preloadEntries` store is fed by engine/preloader
+ * EVENTS, so a cold start (or a webview reload onto a still-running engine) has
+ * it EMPTY; without this probe a press on a cached track was refused as "not
+ * downloaded" while its bytes sat on disk.
+ *
+ * Returns whether the answer is KNOWN. A native build without the bridge
+ * method (or unreadable storage) answers `false`, and the queue floor below
+ * then leaves the restored queue alone — never trim on a guess. A web browser
+ * with no Cache Storage API is a KNOWN empty answer (nothing can be stored).
+ */
+export async function primeOfflineAvailability(deps: OfflinePrimeDeps = {}): Promise<boolean> {
+  await restoreOfflineRows()
+  let ids: string[] | null
+  if ((deps.isNative ?? Capacitor.isNativePlatform.bind(Capacitor))()) {
+    ids = await (deps.readNativeCached ?? readNativeCachedTrackIds)()
+  } else {
+    const [offline, preload] = await Promise.all([
+      cacheEntryUrls(WEB_DOWNLOAD_CACHE),
+      cacheEntryUrls(WEB_PRELOAD_CACHE),
+    ])
+    ids = offline === null || preload === null ? null : planLocalCacheProbe({ offline, preload })
+  }
+  if (ids === null) {
+    dbgAlways('offline', 'cold boot: local cache probe UNKNOWN — the restored queue is left untouched')
+    return false
+  }
+  setProbedOfflineIds(ids)
+  dbgAlways('offline', `cold boot: ${ids.length} locally playable track(s) proved`)
+  return true
+}
+
+export interface OfflineQueueFloorResult {
+  removed: number
+  remaining: number
+}
+
+/**
+ * COLD offline boot: trim the restored queue to rows that can actually play.
+ *
+ * Only a CONFIRMED offline boot with a KNOWN probe may trim — online the queue
+ * is the user's listening log and a missing file is the retry chain's business,
+ * and an unknown probe cannot prove a row is unplayable. The trim is
+ * deliberately NOT persisted: the Dexie row keeps the full queue, so a later
+ * online launch restores it. Nothing playable → one explicit notice; a silent
+ * empty queue would read as data loss.
+ */
+export function applyOfflineQueueFloorAtBoot(): OfflineQueueFloorResult | null {
+  if (!isConfirmedOffline()) return null
+  // UNKNOWN evidence is not "nothing is stored": never trim on a guess (an
+  // older native build without `getCachedTrackIds`, unreadable storage).
+  if (get(probedOfflineIds) === null) return null
+  const current = get(queue)
+  const floor = planOfflineQueueFloor(current.userQueue, current.autoQueue, current.activeIndex, get(playableOfflineIds))
+  const before = current.userQueue.length + current.autoQueue.length
+  if (floor.removed > 0) {
+    queue.set({
+      ...current,
+      userQueue: floor.userQueue,
+      autoQueue: floor.autoQueue,
+      activeIndex: floor.activeIndex,
+    })
+  }
+  const remaining = floor.userQueue.length + floor.autoQueue.length
+  if (floor.removed > 0) {
+    dbgAlways('offline', `cold boot queue floor: removed ${floor.removed}/${before} unplayable row(s), ${remaining} kept`)
+  }
+  // An already-EMPTY restored queue gets no alarm (nothing was lost, and the
+  // idle player already says "Queue is empty"); a queue that HAD rows and lost
+  // every one of them must say so once.
+  if (remaining === 0 && before > 0) {
+    offlineNotice.set(
+      'Offline — nothing on this device is downloaded. Download songs while online to listen without a connection.',
+    )
+  }
+  return { removed: floor.removed, remaining }
+}
+
 /**
  * Boot: mirror rows, verify stored bytes, reconcile against the library, sync
- * native pins, resume the pump. Safe to call more than once (the library load
- * calls it again with the catalog in place).
+ * native pins, resume the pump. Safe to call more than once; App.svelte calls
+ * it ONCE, after `loadLibraryFromNavidrome` has put the catalog in the store
+ * (cached library included, so an offline boot still reconciles).
  */
 export async function initOfflineDownloads(): Promise<void> {
   await restoreOfflineRows()

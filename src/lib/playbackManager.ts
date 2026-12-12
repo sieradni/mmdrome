@@ -1079,7 +1079,13 @@ export class PlaybackManager {
           return
         }
         case 'advance': {
-          const nextTrack = this._qm.advanceQueue()
+          // The SAME confirmed-offline skip every other advance path uses
+          // (fg natural end, the user's Next, the bg machine). Without it a
+          // retry give-up advanced ONE row and the engine then failed the
+          // next stream too — the 2026-12-11 field dump walked a restored
+          // 213-row queue one dead stream at a time instead of skipping to a
+          // playable row (or stopping when none exists).
+          const nextTrack = this._advancePastUnavailable()
           if (nextTrack) await this._loadAndPlay(nextTrack)
           else this._stopPlayback()
           return
@@ -1091,8 +1097,11 @@ export class PlaybackManager {
           if (!this._qm.reshuffleForWrap(get(currentTrack)?.trackId ?? null)) {
             setActiveQueueIndex(0)
           }
-          const q = get(queue)
-          const track = this._qm.findTrack(q.userQueue[0])
+          // A new pass is an advance like any other: offline it must start on
+          // a playable row, or stop with the one explanation.
+          const wrapIndex = this._playableIndexFrom(0)
+          const combinedNow = this._qm.getCombinedQueue()
+          const track = wrapIndex >= 0 ? this._qm.findTrack(combinedNow[wrapIndex]) : undefined
           if (track) await this._loadAndPlay(track)
           else this._stopPlayback()
           return
@@ -1116,6 +1125,17 @@ export class PlaybackManager {
    */
   private async _onNativeRetry(trackId: string): Promise<void> {
     if (get(currentTrack)?.trackId !== trackId) return
+    // Offline with no local bytes: reloading the SAME row cannot succeed, so
+    // the retry becomes the advance skip instead of one more doomed stream
+    // attempt (the dump's 18 identical "writer failed … offline" cycles came
+    // from this reload). `_loadAndPlay(next)` re-engages, which resets the
+    // transport's retry owner for the new row; a stop disengages it.
+    if (this._offlineUnavailable(trackId)) {
+      const next = this._advancePastUnavailable()
+      if (next) await this._loadAndPlay(next)
+      else this._stopPlayback()
+      return
+    }
     const t = this._qm.findTrack(trackId)
     if (t) await this._loadAndPlay(t)
   }
@@ -1309,11 +1329,7 @@ export class PlaybackManager {
     // arm an AVAILABLE row — arming an undownloaded one starts a fade into a
     // stream that can only fail. While online this is untouched (a missing
     // file is still the retry chain's business).
-    if (nextIdx >= 0 && get(confirmedOffline)) {
-      const plan = planOfflineAdvance(combined, nextIdx, get(playableOfflineIds), true)
-      if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
-      nextIdx = plan.index
-    }
+    nextIdx = this._playableIndexFrom(nextIdx)
     if (nextIdx >= 0 && nextIdx < combined.length) {
       // The target ID is captured from THIS snapshot — the re-validation below
       // must compare ids, never indices (a removal can slide a different row
@@ -1472,8 +1488,11 @@ export class PlaybackManager {
           if (!this._qm.reshuffleForWrap(get(currentTrack)?.trackId ?? null)) {
             setActiveQueueIndex(0)
           }
-          const q = get(queue)
-          const track = this._qm.findTrack(q.userQueue[0])
+          // A new pass is an advance like any other: offline it must start on
+          // a playable row, or stop with the one explanation.
+          const wrapIndex = this._playableIndexFrom(0)
+          const wrapCombined = this._qm.getCombinedQueue()
+          const track = wrapIndex >= 0 ? this._qm.findTrack(wrapCombined[wrapIndex]) : undefined
           if (track) {
             await this._loadAndPlay(track)
           } else {
@@ -1521,12 +1540,14 @@ export class PlaybackManager {
         return this._advancePastUnavailable()
       case 'wrap': {
         // Same repeat-all boundary as the fg chain — the shuffle decides the
-        // new pass's first row before it is resolved (2026-11-14).
+        // new pass's first row before it is resolved (2026-11-14), and the
+        // offline skip applies to the new pass like any other advance.
         if (!this._qm.reshuffleForWrap(get(currentTrack)?.trackId ?? null)) {
           setActiveQueueIndex(0)
         }
-        const q = get(queue)
-        return q.userQueue.length > 0 ? this._qm.findTrack(q.userQueue[0]) ?? null : null
+        const wrapIndex = this._playableIndexFrom(0)
+        const wrapCombined = this._qm.getCombinedQueue()
+        return wrapIndex >= 0 ? this._qm.findTrack(wrapCombined[wrapIndex]) ?? null : null
       }
       case 'reload':
         // The caller (next/prev/select/play while engaged) resolved the track
@@ -1548,13 +1569,41 @@ export class PlaybackManager {
     // Download OR completed preload — the same rule a manual press resolves
     // through, so the skip never walks past a song the user would have heard.
     const available = get(playableOfflineIds)
+    // Bounded by the queue the skip is walking (the old fixed 100 stopped a
+    // 213-row queue one download short of a playable row). Read ONCE: the
+    // loop's own advances are the only writes a skip may make.
+    const bound = Math.max(1, this._qm.getCombinedQueue().length)
     let skipped = 0
-    while (next && !available.has(next.trackId) && skipped < 100) {
+    while (next && !available.has(next.trackId) && skipped < bound) {
       skipped += 1
       next = this._qm.advanceQueue()
     }
     if (skipped > 0) offlineNotice.set(this._skippedNotice(skipped, next !== null))
     return next
+  }
+
+  /** True when the connection is confirmed down AND this row has no local
+   *  bytes (download or completed preload). ONE predicate for every refusal
+   *  boundary, so the web cache resolve and the native engage cannot disagree
+   *  on what "playable now" means. */
+  private _offlineUnavailable(trackId: string): boolean {
+    return get(confirmedOffline) && !get(playableOfflineIds).has(trackId)
+  }
+
+  /** The one explanation for a refused load (press, positional pick). */
+  private _noticeNotDownloaded(track: Track): void {
+    offlineNotice.set(`${track.title} is not downloaded — connect to play it.`)
+  }
+
+  /** The first combined index at/after `index` that can play RIGHT NOW.
+   *  Online this is `index` unchanged (a missing file is the retry chain's
+   *  business); offline it is the shared `planOfflineAdvance` skip. -1 means
+   *  nothing from `index` on is playable, and the caller must stop. */
+  private _playableIndexFrom(index: number): number {
+    if (index < 0 || !get(confirmedOffline)) return index
+    const plan = planOfflineAdvance(this._qm.getCombinedQueue(), index, get(playableOfflineIds), true)
+    if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
+    return plan.index
   }
 
   /** The one honest line for a skip (grammar included), shared by every site. */
@@ -1759,8 +1808,15 @@ export class PlaybackManager {
       return
     }
     // BEFORE the queue write: a refused press must not move the anchor onto a
-    // row it is not going to play. Gated on the offline signal so an online
-    // press does no extra cache read (the load resolves once, as before).
+    // row it is not going to play. The availability check is platform-NEUTRAL
+    // (native cannot refuse a stream itself, so the same rule runs before any
+    // engage); the web-only cache resolve below is the narrower "the set says
+    // playable but the bytes are gone" case. Gated on the offline signal so an
+    // online press does no extra work (the load resolves once, as before).
+    if (this._offlineUnavailable(track.trackId)) {
+      this._noticeNotDownloaded(track)
+      return
+    }
     if (get(confirmedOffline) && !this.isNative() && (await this._loadSource(track)).refused) return
     this._qm.selectTrack(trackId)
     await this._loadTrack(track)
@@ -1802,10 +1858,16 @@ export class PlaybackManager {
     // live filter+sort — the same rule as a library press, through the last
     // anchor-moving path that used to keep a stale hand order (2026-10-24e).
     // A positional pick is a press like any other: offline, refuse a row with no
-    // local bytes BEFORE anything is written (no anchor move, no hand-order end).
-    if (prevIdx !== index && get(confirmedOffline) && !this.isNative()) {
+    // local bytes BEFORE anything is written (no anchor move, no hand-order
+    // end) — on BOTH platforms, because a native engage would just fail and
+    // then walk the queue. A same-index pick is a resume and is never refused.
+    if (prevIdx !== index) {
       const picked = this._qm.findTrack(combined[index])
-      if (picked && (await this._loadSource(picked)).refused) return
+      if (picked && this._offlineUnavailable(picked.trackId)) {
+        this._noticeNotDownloaded(picked)
+        return
+      }
+      if (picked && get(confirmedOffline) && !this.isNative() && (await this._loadSource(picked)).refused) return
     }
     // A same-index replay is a resume of the current row: nothing to re-derive.
     if (prevIdx !== index) this._qm.endHandOrder()
@@ -1960,11 +2022,7 @@ export class PlaybackManager {
     // The user's Next follows the same confirmed-offline skip as the natural
     // chain (2026-12-07): pressing Next must not strand playback on a row whose
     // bytes are not on this device. Online, the retry chain still owns misses.
-    if (nextIndex >= 0 && get(confirmedOffline)) {
-      const plan = planOfflineAdvance(combined, nextIndex, get(playableOfflineIds), true)
-      if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
-      nextIndex = plan.index
-    }
+    nextIndex = this._playableIndexFrom(nextIndex)
     if (nextIndex >= 0 && nextIndex < combined.length) {
       const currentId = q.activeIndex >= 0 && q.activeIndex < combined.length ? combined[q.activeIndex] : undefined
       // Never pre-mark the next row (it's about to play) — after an active-row
@@ -1988,7 +2046,11 @@ export class PlaybackManager {
       // natural wrap (2026-11-14): one rule — "each new pass is a fresh order"
       // — instead of a Next-only exception the user cannot predict.
       if (!this._qm.reshuffleForWrap(playingId ?? null)) setActiveQueueIndex(0)
-      const first = get(queue).userQueue[0]
+      // A new pass is an advance like any other: offline it must start on a
+      // playable row, or stop with the one explanation.
+      const wrapIndex = this._playableIndexFrom(0)
+      const combinedNow = this._qm.getCombinedQueue()
+      const first = wrapIndex >= 0 ? combinedNow[wrapIndex] : undefined
       const track = first ? this._qm.findTrack(first) : undefined
       if (track) {
         await this._loadTrack(track)

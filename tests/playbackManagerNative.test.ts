@@ -36,6 +36,9 @@ import { setCachedConfig } from '../src/lib/navidromeApi'
 import { emitPreloadEvent, preloadEntries, resetLoadStatusForTests } from '../src/stores/loadStatus'
 import type { NativeTransport } from '../src/lib/playbackCore/nativeTransport'
 import type { TransportEndedEvent } from '../src/lib/playbackCore/types'
+import { __setNetworkStatus } from '../src/lib/networkMode'
+import { offlineNotice, offlineRows } from '../src/stores/offlineDownloads'
+import { probedOfflineIds } from '../src/lib/offlineAvailability'
 
 // --- fakes -----------------------------------------------------------------
 
@@ -145,8 +148,31 @@ class FakeQueueManager {
     queue.update((q) => ({ ...q, activeIndex: index }))
   }
 
+  /** The press write: appends the occurrence and anchors it (the real
+   *  `selectTrack` runs `pressTrack`; the fake keeps `combined` in step so
+   *  `_nativeLoadPlay` builds a snapshot that contains the new row). */
+  selectTrack(trackId: string): void {
+    this.calls.push(`selectTrack:${trackId}`)
+    this.combined = [...this.combined, trackId]
+    queue.update((q) => {
+      const userQueue = [...q.userQueue, trackId]
+      return { ...q, userQueue, activeIndex: userQueue.length - 1 }
+    })
+  }
+
+  /** When true, `advanceQueue` walks the combined queue (returns the row at
+   *  the new index) instead of returning the canned `nextTrack` — the offline
+   *  skip loop reads each row it lands on, so it needs a real walk. */
+  advanceWalks = false
+
   advanceQueue(): Track | null {
     this.calls.push('advanceQueue')
+    if (this.advanceWalks) {
+      const nextIndex = get(queue).activeIndex + 1
+      if (nextIndex >= this.combined.length) return null
+      queue.update((q) => ({ ...q, activeIndex: nextIndex }))
+      return this.tracks.find((t) => t.trackId === this.combined[nextIndex]) ?? null
+    }
     queue.update((q) => ({ ...q, activeIndex: Math.min(q.activeIndex + 1, this.combined.length - 1) }))
     return this.nextTrack
   }
@@ -204,6 +230,7 @@ type PrivatePM = {
   _onNativeRetry(trackId: string): Promise<void>
   _onNativeTrackChanged(trackId: string): void
   _reconcileNativeReload(): Promise<void>
+  next(): Promise<void>
 }
 
 function makeHarness(opts: { engageOk?: boolean; engaged?: boolean } = {}) {
@@ -223,6 +250,7 @@ function makeHarness(opts: { engageOk?: boolean; engaged?: boolean } = {}) {
 
 const t1: Track = { trackId: 't1', title: 'T1', artist: 'A', album: 'AL', duration: 300, fileType: 'mp3' }
 const t2: Track = { trackId: 't2', title: 'T2', artist: 'A', album: 'AL', duration: 300, fileType: 'mp3' }
+const t3: Track = { trackId: 't3', title: 'T3', artist: 'A', album: 'AL', duration: 300, fileType: 'mp3' }
 
 function seed(h: ReturnType<typeof makeHarness>, ids: string[], tracks: Track[], active: number): void {
   queue.set({ userQueue: ids, autoQueue: [], recentTrackIds: [], activeIndex: active })
@@ -661,6 +689,163 @@ test('divergence-ended at the tail stops cleanly (no phantom rows)', async () =>
 
   assert.equal(get(playbackState), 'stopped')
   assert.ok(h.nt.calls.includes('disengage'))
+})
+
+// ── Confirmed-offline native advance (2026-12-11 field dump) ───────────────
+// The engine owns the clock and cannot refuse a stream itself: while the
+// connection is down it fails EVERY undownloaded row. The manager must apply
+// the SAME skip the web chain uses — one write that lands on a playable row,
+// or a stop — never one failed engage per row.
+
+function downloadedRow(trackId: string) {
+  return {
+    trackId, state: 'ready' as const, title: trackId, artist: 'A', album: 'AL', duration: 300,
+    variant: 'raw' as const, serverBaseKey: 'base', bytes: 4096, attempts: 0, addedAt: 1,
+  }
+}
+
+function offlineCleanup(): void {
+  offlineRows.set({})
+  preloadEntries.set({})
+  offlineNotice.set(null)
+  __setNetworkStatus({ isOnline: true })
+}
+
+test('confirmed offline: a native retry give-up skips undownloaded rows to a downloaded one', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({ t3: downloadedRow('t3') })
+    preloadEntries.set({})
+    seed(h, ['t1', 't2', 't3'], [t1, t2, t3], 0)
+    h.qm.advanceWalks = true
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m._onNativeTrackEnded(true)
+
+    assert.equal(get(currentTrack)?.trackId, 't3', 'the downloaded row plays')
+    assert.equal(h.nt.lastEngage?.activeIndex, 2, 'ONE engage lands on the last row (no per-row attempts)')
+    assert.equal(get(queue).activeIndex, 2)
+    assert.match(get(offlineNotice) ?? '', /Skipped 1 song/)
+  } finally {
+    offlineCleanup()
+  }
+})
+
+test('confirmed offline: the native advance stops when nothing in the queue is playable', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({})
+    preloadEntries.set({})
+    seed(h, ['t1', 't2', 't3'], [t1, t2, t3], 0)
+    h.qm.advanceWalks = true
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m._onNativeTrackEnded(true)
+
+    assert.equal(get(playbackState), 'stopped')
+    assert.equal(get(currentTrack), null)
+    assert.ok(h.nt.calls.includes('disengage'), 'the engine is released, not left churning')
+    assert.match(get(offlineNotice) ?? '', /nothing left to play offline/)
+    assert.equal(h.nt.calls.filter((c) => c.startsWith('engage')).length, 0, 'no doomed engage was sent')
+  } finally {
+    offlineCleanup()
+  }
+})
+
+test('confirmed offline: a native press on a track with no local bytes keeps playback and explains', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({})
+    preloadEntries.set({})
+    seed(h, ['t1', 't2'], [t1, t2], 0)
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m.playTrackById('t2')
+
+    assert.equal(get(currentTrack)?.trackId, 't1', 'the audible row is untouched')
+    assert.deepEqual(get(queue).userQueue, ['t1', 't2'], 'the refused press never appends a clone')
+    assert.equal(get(queue).activeIndex, 0, 'the anchor never moved')
+    assert.match(get(offlineNotice) ?? '', /is not downloaded/)
+  } finally {
+    offlineCleanup()
+  }
+})
+
+test('confirmed offline: a press on a BOOT-PROBED cached row plays (no refusal)', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    // The live preload store is EMPTY (cold start); only the boot probe knows
+    // the loader still has t2. That evidence must be enough to play it.
+    preloadEntries.set({})
+    offlineRows.set({})
+    probedOfflineIds.set(new Set(['t2']))
+    seed(h, ['t1', 't2'], [t1, t2], 0)
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m.playTrackById('t2')
+
+    assert.equal(get(currentTrack)?.trackId, 't2', 'the cached row plays')
+    assert.equal(h.nt.lastEngage?.activeIndex, 2, 'the press engaged the appended occurrence')
+    assert.equal(get(offlineNotice), null, 'no refusal notice')
+  } finally {
+    probedOfflineIds.set(new Set())
+    offlineCleanup()
+  }
+})
+
+test('online: a native retry still reloads the SAME row (the skip is offline-only)', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: true })
+    offlineRows.set({})
+    preloadEntries.set({})
+    seed(h, ['t1', 't2'], [t1, t2], 0)
+    setCurrentTrack(t1)
+    setPlaybackState('playing')
+
+    await h.m._onNativeRetry('t1')
+
+    assert.ok(h.nt.calls.includes('engage:0:none'))
+    assert.ok(!h.qm.calls.includes('advanceQueue'), 'no skip while the connection is up')
+    assert.equal(get(currentTrack)?.trackId, 't1')
+  } finally {
+    offlineCleanup()
+  }
+})
+
+test('confirmed offline: repeat-all wrap starts the new pass on a playable row', async () => {
+  const h = makeHarness()
+  try {
+    resetStores()
+    __setNetworkStatus({ isOnline: false })
+    offlineRows.set({ t1: downloadedRow('t1') })
+    preloadEntries.set({})
+    seed(h, ['t1', 't2'], [t1, t2], 1)
+    setCurrentTrack(t2)
+    setPlaybackState('playing')
+    loopMode.set('all')
+
+    await h.m.next()
+
+    assert.equal(get(currentTrack)?.trackId, 't1')
+    assert.equal(get(queue).activeIndex, 0)
+    assert.equal(get(playbackState), 'playing')
+  } finally {
+    offlineCleanup()
+  }
 })
 
 test('divergence-ended resets the loop-one error cycle counter (healthy signal)', async () => {

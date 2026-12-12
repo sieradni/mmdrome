@@ -4,6 +4,8 @@ import { emitPreloadEvent, resetLoadStatusForTests } from '../stores/loadStatus'
 import { advanceTargetIndex } from './queueMutation'
 import { dbgDanger } from './debugLog'
 import { resolveOfflineAudioUrl } from './offlineManager'
+import { trackIdFromStreamCacheKey } from './offline/offlineCore'
+import { isConfirmedOffline } from './networkMode'
 // NOTE: the preloader deliberately does NOT read effectiveLowData — the LDM
 // plan's Principle (docs/plans/2026-09-06, §2) keeps auto-preload ON under
 // low data mode: it is bounded to the next few tracks, serialized one-fetch-
@@ -110,7 +112,23 @@ export async function resolveSrcInfo(url: string, trackId?: string): Promise<{ u
   }
   try {
     const cache = await caches.open(CACHE_NAME)
-    const match = await cache.match(url)
+    let match = await cache.match(url)
+    // By-ID fallback (2026-12-12, cold offline boot): an entry cached under
+    // DIFFERENT stream params (a transcode-mode change, a rotated auth token)
+    // is still this song's audio, so offline ANY copy beats a dead stream. It
+    // is CONFIRMED-OFFLINE ONLY: online the exact URL stays authoritative,
+    // because serving a cached raw file for a transcode request would silently
+    // ignore the user's data-saving choice (and native's rule is
+    // preserve-UNLESS-upgrade — a lower variant may never answer a higher
+    // request).
+    if (!match && trackId && isConfirmedOffline()) {
+      for (const request of await cache.keys()) {
+        if (trackIdFromStreamCacheKey(request.url) === trackId) {
+          match = await cache.match(request)
+          if (match) break
+        }
+      }
+    }
     if (match) {
       const old = blobUrls.get(url)
       if (old) URL.revokeObjectURL(old)

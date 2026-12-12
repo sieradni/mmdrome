@@ -49,6 +49,7 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "cancelDownload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeDownload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getOfflineState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getCachedTrackIds", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSpectrum", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "secureGet", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "secureSet", returnType: CAPPluginReturnPromise),
@@ -801,6 +802,16 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func getOfflineState(_ call: CAPPluginCall) {
         performOnMain { [weak self] in
             call.resolve(["tracks": self?.engine.offlineState() ?? []])
+        }
+    }
+
+    /// COLD-BOOT availability probe (2026-12-12): everything the loader can
+    /// serve with no network right now. Main-thread-owned loader state, so it
+    /// must be read there; no network and no disk scan beyond the durable
+    /// manifest's file checks.
+    @objc func getCachedTrackIds(_ call: CAPPluginCall) {
+        performOnMain { [weak self] in
+            call.resolve(["trackIds": self?.engine.cachedTrackIds() ?? []])
         }
     }
 

@@ -35,7 +35,7 @@
   import DetailView from './views/DetailView.svelte'
   import DownloadsView from './views/DownloadsView.svelte'
   import { offlineNotice, offlineStats } from './stores/offlineDownloads'
-  import { initOfflineDownloads } from './lib/offlineManager'
+  import { applyOfflineQueueFloorAtBoot, initOfflineDownloads, primeOfflineAvailability } from './lib/offlineManager'
   import LazyThumb from './components/LazyThumb.svelte'
   import LyricsView from './components/LyricsView.svelte'
   import { lyricsState } from './lib/lyricsService'
@@ -169,6 +169,19 @@
     // above this line is local-only (Dexie + session restores).
     await initNetworkMode()
 
+    // Cold offline start (2026-12-12): learn what THIS DEVICE can play before
+    // anything reads the restored queue. The live preload store is fed by
+    // engine/preloader events and is empty on a cold start, so without this
+    // probe a cached row was refused as "not downloaded". Then, only when the
+    // boot is CONFIRMED offline and the probe is KNOWN, the restored queue is
+    // trimmed to those rows — a queue of streams that cannot open is not a
+    // queue. Both steps are local-only and never block boot.
+    await primeOfflineAvailability().catch((err) => {
+      console.warn('[offline] boot probe failed:', err)
+    })
+    // Self-guarded: offline-only, and only when the probe is KNOWN.
+    applyOfflineQueueFloorAtBoot()
+
     // Global catch-alls (2026-09-20): uncaught exceptions/rejections record
     // into the debug ring from now on — a crash-shaped failure is visible in
     // a Copy dump taken after the fact, without the HUD ever having been open.
@@ -232,9 +245,19 @@
     // Offline downloads (2026-12-07): mirror the table, verify stored bytes,
     // reconcile against the freshly loaded library, sync native pins. Never
     // blocks boot — a storage failure degrades to "no downloads".
-    void initOfflineDownloads().catch((err) => {
-      console.warn('[offline] init failed:', err)
-    })
+    void initOfflineDownloads()
+      .then(() => {
+        // SECOND, idempotent floor pass (2026-12-12): the reconcile above can
+        // still mark a `ready` row stale (library-missing) or failed (its bytes
+        // are gone), which the early boot trim could not know yet. A removed
+        // row after that point leaves a row that only LOOKS playable — exactly
+        // what the cold-boot floor exists to prevent. Skipped once the user has
+        // started something: the press owns the queue from then on.
+        if (!get(currentTrack)) applyOfflineQueueFloorAtBoot()
+      })
+      .catch((err) => {
+        console.warn('[offline] init failed:', err)
+      })
 
     getTagLib()
     await playbackManager.init()

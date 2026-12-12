@@ -142,6 +142,15 @@ interface BackgroundAudioPlugin {
   cancelDownload(options: { trackId: string }): Promise<void>
   removeDownload(options: { trackId: string }): Promise<void>
   getOfflineState(): Promise<{ tracks: Array<{ trackId: string; bytes?: number }> }>
+  /** COLD-BOOT availability probe (2026-12-12): every track id the loader can
+   *  serve with no network right now — its in-memory cache entries plus the
+   *  durable offline files. The JS preload store is fed by live engine events
+   *  and is EMPTY after a cold start (or a webview reload onto the running
+   *  engine), so this is the only honest answer a press can consult. An older
+   *  build rejects the unknown method; the caller treats that as UNKNOWN and
+   *  never trims the queue on it. Registered in pluginMethods (the §3.4 gate
+   *  silently drops an unlisted name). */
+  getCachedTrackIds(): Promise<{ trackIds: string[] }>
   /** Keychain-backed credential storage (native only). `value` is a
    *  JSON-encoded string; secureGet resolves `''` when the key is absent. */
   secureGet(options: { key: string }): Promise<{ value: string }>

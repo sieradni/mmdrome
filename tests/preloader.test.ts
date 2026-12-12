@@ -46,7 +46,10 @@ function installCacheStub(): void {
   // that THROWS on non-Blob input — a fake would make resolveSrc's blob branch
   // throw inside its try-block and silently fall back to the raw URL.
   const cache = {
-    async match(url: string) {
+    // The real Cache API accepts a URL STRING or a Request; the by-ID fallback
+    // matches the Request returned by `keys()`, so the stub must too.
+    async match(input: string | { url: string }) {
+      const url = typeof input === 'string' ? input : input.url
       const e = cacheStore.get(url)
       if (!e) return undefined
       return { bodyUsed: false, async blob() { return new Blob([e.body]) } }
@@ -132,7 +135,7 @@ beforeEach(() => {
   installFetchStub()
   seedQueue(['t1', 't2', 't3', 't4'], 0)
   settings.set({ preloadTracks: 3 })
-  __setNetworkStatus({ known: false, isCellular: false, osLowData: false })
+  __setNetworkStatus({ known: false, isCellular: false, osLowData: false, isOnline: true })
   setupPreloader(() => fakeEl(), resolver())
 })
 
@@ -202,11 +205,31 @@ test('resolveSrc returns a blob URL for a cache hit and the raw URL for a miss',
   assert.equal(miss, urlOf('t3'), 'a cache miss falls back to the raw URL (stream, never hard-fail)')
 })
 
-test('cache keys are exact URLs — a transcode-param drift misses instead of serving stale audio', async () => {
+test('ONLINE cache keys stay exact URLs — a transcode-param drift misses instead of serving stale audio', async () => {
   cacheStore.set(urlOf('t2'), { url: urlOf('t2'), body: 'audio' })
   const drifted = await resolveSrc(`${urlOf('t2')}&format=opus&maxBitRate=128`)
   assert.equal(drifted.includes('format=opus'), true)
   assert.notEqual(drifted, urlOf('t2'), 'the param-changed URL does NOT hit the old entry')
+
+  // The by-ID fallback is CONFIRMED-OFFLINE ONLY (2026-12-12): even when the
+  // caller knows the track id, a live connection must not be answered with a
+  // cached RAW file for a transcode request — that would silently cancel the
+  // user's data-saving choice (native: promote-unless-downgrade).
+  const driftedWithId = await resolveSrc(`${urlOf('t2')}&format=opus&maxBitRate=128`, 'navidrome-t2')
+  assert.equal(driftedWithId.includes('format=opus'), true, 'online never serves the raw bytes for a transcode URL')
+})
+
+test('OFFLINE a drifted-param URL resolves through the cached bytes of the same song', async () => {
+  cacheStore.set(urlOf('t2'), { url: urlOf('t2'), body: 'audio' })
+  __setNetworkStatus({ isOnline: false })
+  const drifted = await resolveSrc(`${urlOf('t2')}&format=opus&maxBitRate=128`, 'navidrome-t2')
+  assert.match(drifted, /^blob:/, 'offline ANY copy of the song beats a dead stream')
+
+  // …and a song with nothing cached still misses honestly (the load policy
+  // refuses it rather than promising bytes).
+  const absent = await resolveSrc(`${urlOf('t3')}&format=opus`, 'navidrome-t3')
+  assert.equal(absent, `${urlOf('t3')}&format=opus`)
+  __setNetworkStatus({ isOnline: true })
 })
 
 // 4. LDM does NOT gate the fill ------------------------------------------------

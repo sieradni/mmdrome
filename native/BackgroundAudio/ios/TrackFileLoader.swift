@@ -2216,6 +2216,21 @@ final class TrackFileLoader {
     /// to distinguish "download finished" (key present) from "evicted/gone".
     var cacheKeys: Set<String> { Set(state.cache.keys) }
 
+    /// Every track id this loader can serve with NO NETWORK right now: cached
+    /// entries (any variant — `servingURL` accepts a covering one) plus durable
+    /// offline files. The bridge's cold-boot availability probe (2026-12-12):
+    /// the JS preload store is fed by live engine events, so after a cold start
+    /// or a webview reload it is EMPTY while these bytes are still on disk.
+    /// Pure state + file-existence reads — no network, no engine dependency.
+    func cachedTrackIds() -> [String] {
+        var ids = Set<String>()
+        for key in state.cache.keys { ids.insert(trackId(of: key)) }
+        for trackId in Array(offlineFiles.keys) where offlineURL(forTrackId: trackId) != nil {
+            ids.insert(trackId)
+        }
+        return ids.sorted()
+    }
+
     /// F4 (2026-09-22 field dump): the ACTIVE WRITER's byte progress, read
     /// by the engine's 1 s sampler exactly like `inFlightProgress`. The
     /// writer is a dataTask with a delegate — it NEVER appears in

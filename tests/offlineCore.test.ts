@@ -19,8 +19,12 @@ import {
   offlineReservedBytes,
   offlineUsedBytes,
   planDownloadSelection,
+  planLocalCacheProbe,
   planOfflineAdvance,
+  planOfflineQueueFloor,
   planResumeFailed,
+  trackIdFromOfflineCacheKey,
+  trackIdFromStreamCacheKey,
   reconcileOfflineRows,
   OFFLINE_AUTO_RETRY_MAX_ATTEMPTS,
   FALLBACK_TRACK_BYTES,
@@ -224,4 +228,85 @@ test('formatBytes is human and never invents precision', () => {
   assert.equal(formatBytes(1536), '1.5 KB')
   assert.equal(formatBytes(5 * 1024 * 1024), '5.0 MB')
   assert.equal(formatBytes(2 * 1024 * 1024 * 1024), '2.0 GB')
+})
+
+// ── Cold offline boot (2026-12-12) ─────────────────────────────────────────
+// A restored queue must not be a list of streams that cannot open, and a press
+// on a track whose bytes are on the device must never be refused.
+
+test('planOfflineQueueFloor keeps playable occurrences and drops the rest', () => {
+  const available = new Set(['a', 'c'])
+  const floor = planOfflineQueueFloor(['a', 'b', 'c'], ['d'], 0, available)
+  assert.deepEqual(floor.userQueue, ['a', 'c'])
+  assert.deepEqual(floor.autoQueue, [])
+  assert.equal(floor.removed, 2)
+  assert.equal(floor.activeIndex, 0, 'the audible row survives at its own spot')
+})
+
+test('planOfflineQueueFloor maps the anchor by OCCURRENCE, not by id', () => {
+  // The audible row is the SECOND copy of 'a'; the first copy also survives.
+  const available = new Set(['a', 'b'])
+  const floor = planOfflineQueueFloor(['a', 'x', 'a'], ['b'], 2, available)
+  assert.deepEqual(floor.userQueue, ['a', 'a'])
+  assert.deepEqual(floor.autoQueue, ['b'])
+  assert.equal(floor.activeIndex, 1, 'the second surviving occurrence, not the first')
+})
+
+test('planOfflineQueueFloor lands on the first playable row when the audible one is gone', () => {
+  const floor = planOfflineQueueFloor(['x', 'b', 'y'], ['c'], 0, new Set(['b', 'c']))
+  assert.deepEqual(floor.userQueue, ['b'])
+  assert.deepEqual(floor.autoQueue, ['c'])
+  assert.equal(floor.activeIndex, 0)
+})
+
+test('planOfflineQueueFloor empties a queue with nothing playable (-1, honest count)', () => {
+  const floor = planOfflineQueueFloor(['x', 'y'], ['z'], 1, new Set())
+  assert.deepEqual(floor.userQueue, [])
+  assert.deepEqual(floor.autoQueue, [])
+  assert.equal(floor.activeIndex, -1)
+  assert.equal(floor.removed, 3)
+  // An already-empty queue is untouched.
+  assert.deepEqual(planOfflineQueueFloor([], [], -1, new Set()), {
+    userQueue: [], autoQueue: [], activeIndex: -1, removed: 0,
+  })
+})
+
+test('the cache probe reads the track id out of both storage shapes', () => {
+  assert.equal(
+    trackIdFromStreamCacheKey('https://srv.test/rest/stream.view?u=u&p=p&v=1.16.1&c=mmdrome&id=s42'),
+    'navidrome-s42',
+  )
+  // Transcode params must not hide the id (any cached variant is the song).
+  assert.equal(
+    trackIdFromStreamCacheKey('https://srv.test/rest/stream.view?id=s42&format=opus&maxBitRate=128'),
+    'navidrome-s42',
+  )
+  // An already-prefixed id is not doubled.
+  assert.equal(trackIdFromStreamCacheKey('https://srv.test/rest/stream.view?id=navidrome-s42'), 'navidrome-s42')
+  // Not audio / no id / malformed → null (never guessed).
+  assert.equal(trackIdFromStreamCacheKey('https://srv.test/rest/ping.view?id=s42'), null)
+  assert.equal(trackIdFromStreamCacheKey('https://srv.test/rest/stream.view'), null)
+  assert.equal(trackIdFromStreamCacheKey('not a url'), null)
+
+  assert.equal(trackIdFromOfflineCacheKey('http://localhost/__offline/navidrome-s42'), 'navidrome-s42')
+  assert.equal(
+    trackIdFromOfflineCacheKey('http://localhost/__offline/' + encodeURIComponent('navidrome-a b')),
+    'navidrome-a b',
+  )
+  assert.equal(trackIdFromOfflineCacheKey('http://localhost/__offline/'), null)
+  assert.equal(trackIdFromOfflineCacheKey('http://localhost/other/navidrome-s42'), null)
+})
+
+test('planLocalCacheProbe dedupes downloads first and ignores unrelated keys', () => {
+  const ids = planLocalCacheProbe({
+    offline: ['http://localhost/__offline/navidrome-s1', 'http://localhost/__offline/navidrome-s2'],
+    preload: [
+      'https://srv.test/rest/stream.view?id=s2',
+      'https://srv.test/rest/stream.view?id=s3',
+      'https://srv.test/rest/stream.view?id=s3&format=mp3&maxBitRate=64',
+      'https://srv.test/rest/getCoverArt.view?id=al-1',
+      'garbage',
+    ],
+  })
+  assert.deepEqual(ids, ['navidrome-s1', 'navidrome-s2', 'navidrome-s3'])
 })

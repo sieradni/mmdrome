@@ -221,6 +221,124 @@ export function isRowPlayableOffline(row: OfflineRow | undefined): boolean {
 }
 
 /**
+ * A restored queue trimmed to locally playable occurrences (COLD offline boot,
+ * 2026-12-12).
+ *
+ * Why trim at all: a restored queue of undownloaded rows is not a queue — it
+ * is a list of streams that cannot open. Every row would be dimmed "needs a
+ * connection" and every advance would skip it, so the user sees a queue they
+ * cannot play instead of the songs they saved. The rows are occurrences (a
+ * duplicate is legal), so the trim keeps each SURVIVING copy in place.
+ */
+export interface OfflineQueueFloor {
+  userQueue: string[]
+  autoQueue: string[]
+  /** Index into the COMBINED trimmed queue; -1 when nothing survived. */
+  activeIndex: number
+  /** Rows dropped by the trim (both sections). */
+  removed: number
+}
+
+/**
+ * Trim a restored queue to the rows that can play with no network.
+ *
+ * `activeIndex` maps by OCCURRENCE (count the playable rows before it), so a
+ * duplicate of the audible song cannot steal its place. When the audible row
+ * itself was dropped, the floor lands on the first playable row (0) — there is
+ * nothing playing on a cold boot. Nothing playable → an empty queue and -1;
+ * the caller owns the one explanation, never a silent empty screen.
+ */
+export function planOfflineQueueFloor(
+  userQueue: readonly string[],
+  autoQueue: readonly string[],
+  activeIndex: number,
+  available: ReadonlySet<string>,
+): OfflineQueueFloor {
+  const combined = [...userQueue, ...autoQueue]
+  const audible = activeIndex >= 0 && activeIndex < combined.length ? combined[activeIndex] : undefined
+  let mappedActive = -1
+  if (audible !== undefined && available.has(audible)) {
+    let seen = 0
+    for (let i = 0; i < activeIndex; i++) if (available.has(combined[i])) seen += 1
+    mappedActive = seen
+  }
+  const nextUser = userQueue.filter((id) => available.has(id))
+  const nextAuto = autoQueue.filter((id) => available.has(id))
+  const total = nextUser.length + nextAuto.length
+  return {
+    userQueue: nextUser,
+    autoQueue: nextAuto,
+    activeIndex: mappedActive >= 0 ? mappedActive : total > 0 ? 0 : -1,
+    removed: combined.length - total,
+  }
+}
+
+/**
+ * The track id behind a PRELOAD cache key (a Navidrome stream URL), or null.
+ * The boot probe's ONE parser: the URL carries auth/transcode params, and the
+ * id is the only part that names stored audio. An already-prefixed id is
+ * accepted so a future key format cannot double the prefix.
+ */
+export function trackIdFromStreamCacheKey(url: string): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (!parsed.pathname.includes('/rest/stream')) return null
+  const id = parsed.searchParams.get('id')?.trim()
+  if (!id) return null
+  return id.startsWith('navidrome-') ? id : `navidrome-${id}`
+}
+
+/** The track id behind a web DOWNLOAD cache key (`/__offline/<encoded id>`). */
+export function trackIdFromOfflineCacheKey(url: string): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  const marker = '/__offline/'
+  const at = parsed.pathname.indexOf(marker)
+  if (at < 0) return null
+  const raw = parsed.pathname.slice(at + marker.length)
+  if (!raw || raw.includes('/')) return null
+  try {
+    return decodeURIComponent(raw) || null
+  } catch {
+    return raw
+  }
+}
+
+/** The two Cache Storage buckets a web boot scan reads. */
+export interface LocalCacheProbeKeys {
+  /** `mmdrome-preload-cache` entry URLs (stream URLs). */
+  preload?: readonly string[]
+  /** `mmdrome-offline-v1` entry URLs (`/__offline/<trackId>`). */
+  offline?: readonly string[]
+}
+
+/**
+ * Every track id a boot cache scan can PROVE is on this device. Deduped, in
+ * scan order (downloads first — a durable copy outranks a rolling one).
+ * A key that does not name audio is ignored, never guessed.
+ */
+export function planLocalCacheProbe(keys: LocalCacheProbeKeys): string[] {
+  const ids = new Set<string>()
+  for (const url of keys.offline ?? []) {
+    const id = trackIdFromOfflineCacheKey(url)
+    if (id) ids.add(id)
+  }
+  for (const url of keys.preload ?? []) {
+    const id = trackIdFromStreamCacheKey(url)
+    if (id) ids.add(id)
+  }
+  return [...ids]
+}
+
+/**
  * Reconcile against the live library: rows whose trackId vanished become
  * `stale` (bytes are KEPT — a server id migration may restore them, and
  * deleting user-downloaded audio on a library refresh would be a silent data
