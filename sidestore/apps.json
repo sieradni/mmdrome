@@ -27,7 +27,8 @@
           "date": "2026-12-12T05:47:14.077Z",
           "localizedDescription": "Offline playback now works from a cold start: a relaunch with no connection restores only the songs you can play, cached songs play at once, and the app tells you once when nothing is available.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.2/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5305973
         },
         {
           "version": "1.12.1",
