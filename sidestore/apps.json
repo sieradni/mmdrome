@@ -27,7 +27,8 @@
           "date": "2026-12-12T09:12:08.707Z",
           "localizedDescription": "Offline playback no longer dies with 'not connected'. A downloaded or cached track always plays from the device, even when the requested quality differs. The app also stops reporting itself online when the network has no route.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.5/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5318939
         },
         {
           "version": "1.12.4",
