@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.12.1",
-      "versionDate": "2026-12-11T22:30:45.052Z",
-      "versionDescription": "Offline playback now behaves the same with or without a connection: the queue only offers songs that can actually play, and pressing a song you do not have says so instead of stopping your music.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.1/mmdrome.ipa",
+      "version": "1.12.2",
+      "versionDate": "2026-12-12T05:47:14.077Z",
+      "versionDescription": "Offline playback now works from a cold start: a relaunch with no connection restores only the songs you can play, cached songs play at once, and the app tells you once when nothing is available.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.2/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.12.2",
+          "buildVersion": "103",
+          "date": "2026-12-12T05:47:14.077Z",
+          "localizedDescription": "Offline playback now works from a cold start: a relaunch with no connection restores only the songs you can play, cached songs play at once, and the app tells you once when nothing is available.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.2/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.12.1",
           "buildVersion": "102",
@@ -935,6 +943,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.12.2",
+      "identifier": "ios-v1.12.2",
+      "appID": "com.mmdrome.player",
+      "caption": "Offline playback now works from a cold start: a relaunch with no connection restores only the songs you can play, cached songs play at once,",
+      "date": "2026-12-12T05:47:14.077Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.12.1",
       "identifier": "ios-v1.12.1",
       "appID": "com.mmdrome.player",
@@ -967,15 +984,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Every shuffle control is a proper toggle now: the player and queue shuffle buttons expose their on/off state to assistive tech, matching the",
       "date": "2026-11-29T09:50:31.008Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.11.3",
-      "identifier": "ios-v1.11.3",
-      "appID": "com.mmdrome.player",
-      "caption": "Covers now size themselves to your screen: grid cells and artwork panels request sharper renditions on 2x/3x displays (up to 1024), while li",
-      "date": "2026-11-29T09:29:59.453Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
