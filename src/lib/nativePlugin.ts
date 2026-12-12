@@ -150,7 +150,9 @@ interface BackgroundAudioPlugin {
    *  build rejects the unknown method; the caller treats that as UNKNOWN and
    *  never trims the queue on it. Registered in pluginMethods (the §3.4 gate
    *  silently drops an unlisted name). */
-  getCachedTrackIds(): Promise<{ trackIds: string[] }>
+  /** `trackIds` is ABSENT when the native loader cannot read its durable
+   *  preload index: that is UNKNOWN, not "nothing is cached". */
+  getCachedTrackIds(): Promise<{ trackIds?: string[] }>
   /** Keychain-backed credential storage (native only). `value` is a
    *  JSON-encoded string; secureGet resolves `''` when the key is absent. */
   secureGet(options: { key: string }): Promise<{ value: string }>

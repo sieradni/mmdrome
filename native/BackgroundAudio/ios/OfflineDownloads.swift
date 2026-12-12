@@ -164,8 +164,10 @@ extension NativeAudioEngine {
     }
 
     /// Cold-boot availability probe (2026-12-12): ids the loader can serve with
-    /// no network right now (rolling cache + durable offline files).
-    func cachedTrackIds() -> [String] {
+    /// no network right now (rolling cache + durable offline files). nil =
+    /// UNKNOWN (the durable index could not be read) — the bridge must not turn
+    /// that into "nothing is cached".
+    func cachedTrackIds() -> [String]? {
         loader.cachedTrackIds()
     }
 }

@@ -811,7 +811,15 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// manifest's file checks.
     @objc func getCachedTrackIds(_ call: CAPPluginCall) {
         performOnMain { [weak self] in
-            call.resolve(["trackIds": self?.engine.cachedTrackIds() ?? []])
+            guard let ids = self?.engine.cachedTrackIds() else {
+                // UNKNOWN (the durable index could not be read): resolve WITHOUT
+                // the `trackIds` key so JS can tell "cannot tell" from "nothing
+                // is cached" and leaves the restored queue alone. An empty array
+                // here would make the boot trim every row.
+                call.resolve([String: Any]())
+                return
+            }
+            call.resolve(["trackIds": ids])
         }
     }
 

@@ -69,9 +69,26 @@ public func shouldServeCached(cached: TrackVariant, requested: TrackVariant) -> 
 }
 
 /// Composite loader-cache key. The on-disk filename hashes this (stable FNV —
-/// same input ⇒ same file across launches, TODO 4.5a). The pair is
-/// constructed, never parsed, except for the same-track prefix scan in the
-/// loader's evict path.
+/// same input ⇒ same file across launches, TODO 4.5a). Constructed by the
+/// request paths; parsed back in exactly two places: the same-track prefix scan
+/// in the loader's evict path, and the durable index rehydration
+/// (`variantFromCacheKey`, 2026-12-13) — the key is the only variant record that
+/// survives a relaunch.
 public func transcodeCacheKey(trackId: String, variant: TrackVariant) -> String {
     "\(trackId)|\(variant.key)"
+}
+
+/// The variant fragment of a composite loader-cache key. The inverse of
+/// `transcodeCacheKey`; used to rehydrate a durable cache index at launch,
+/// where the key is all that was stored. Returns nil for a malformed key
+/// (never a guess: an unparseable variant would serve the wrong bytes).
+public func variantFromCacheKey(_ key: String) -> TrackVariant? {
+    guard let idx = key.lastIndex(of: "|") else { return nil }
+    let suffix = String(key[key.index(after: idx)...])
+    if suffix == TrackVariant.raw.key { return .raw }
+    let parts = suffix.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+    guard parts.count == 2, !parts[0].isEmpty, let bitRate = Int(parts[1]), bitRate > 0 else {
+        return nil
+    }
+    return .transcode(format: String(parts[0]), maxBitRate: bitRate)
 }

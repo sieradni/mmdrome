@@ -52,11 +52,25 @@ final class TrackFileLoader {
     private var pinnedTrackIds: Set<String> = []
     private var offlineFiles: [String: String] = [:]
 
+    /// Durable index of the ROLLING cache (2026-12-13): composite cache key →
+    /// file name beside it. Without it a process relaunch forgot every
+    /// preloaded track while the bytes were still in `Caches`, so the boot
+    /// availability probe saw no evidence and the app trimmed rows that could
+    /// actually play. Rows here are VALIDATED at launch (a row whose file is
+    /// missing or too small is dropped together with the file).
+    private static let cacheIndexFileName = "index.json"
+    private var preloadIndex: [String: String] = [:]
+    /// The index file EXISTS but could not be read or decoded. That is UNKNOWN,
+    /// not empty: the availability probe must not answer "nothing is cached"
+    /// for it (that answer makes the app trim the restored queue).
+    private var indexUnreadable = false
+
     init() {
         if let stored = UserDefaults.standard.stringArray(forKey: Self.pinnedDefaultsKey) {
             pinnedTrackIds = Set(stored)
         }
         loadOfflineManifest()
+        restorePreloadIndex()
     }
 
     /// All loader bookkeeping lives here; this class only binds a real
@@ -1027,6 +1041,7 @@ final class TrackFileLoader {
                 dropPending(cacheKey: writer.cacheKey, destination: writer.destination)
                 state.store(writer.destination, for: writer.cacheKey, bytes: Int(size))
                 variantOf[writer.cacheKey] = TrackVariant(url: writer.track.url)
+                recordPreloadEntry(writer.cacheKey, url: writer.destination)
                 event(.info, "stream: promoted \(writer.track.trackId) (\(size)B, \(probeFrames) frames) — cache entry complete")
                 flushWriterChains(key: writer.cacheKey, url: writer.destination, error: nil)
                 let final = StreamProgress(
@@ -1142,6 +1157,7 @@ final class TrackFileLoader {
                 }
                 state.store(writer.destination, for: writer.cacheKey, bytes: Int(size))
                 variantOf[writer.cacheKey] = TrackVariant(url: writer.track.url)
+                recordPreloadEntry(writer.cacheKey, url: writer.destination)
                 // Same bookkeeping the byte-exact `.promote` branch runs: the
                 // decodability path is now the NORMAL completion for every
                 // transcode, so a retained scratch / stale resume offer must
@@ -1355,6 +1371,7 @@ final class TrackFileLoader {
             dropPending(cacheKey: writer.cacheKey, destination: writer.destination)
             state.store(writer.destination, for: writer.cacheKey, bytes: Int(size))
             variantOf[writer.cacheKey] = TrackVariant(url: writer.track.url)
+            recordPreloadEntry(writer.cacheKey, url: writer.destination)
             return size
         } catch {
             return nil
@@ -2034,6 +2051,7 @@ final class TrackFileLoader {
                     let storedSize = (try? FileManager.default.attributesOfItem(atPath: moved.path)[.size] as? Int) ?? 0
                     self.state.store(moved, for: cacheKey, bytes: storedSize > 0 ? storedSize : nil)
                     self.variantOf[cacheKey] = requested
+                    self.recordPreloadEntry(cacheKey, url: moved)
                     // Bandwidth evidence (F1, design review): the slow-link
                     // decision reads recentTransferRate — it must be fed by
                     // EVERY completed transfer, not only the writer's promote
@@ -2153,6 +2171,7 @@ final class TrackFileLoader {
                 keys.append(key)
             }
         }
+        var indexChanged = false
         for key in keys {
             let (task, url) = state.evict(key)
             variantOf.removeValue(forKey: key)
@@ -2194,37 +2213,41 @@ final class TrackFileLoader {
             maturationLastProbeAt[key] = nil
             maturationByteFloor[key] = nil
             destinationByKey[key] = nil
+            if preloadIndex.removeValue(forKey: key) != nil { indexChanged = true }
             if let url = url {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(at: partURL(for: url))
             }
         }
+        if indexChanged { savePreloadIndex() }
     }
 
     /// Cache entries whose size falls below this are partial downloads —
     /// never served, never stored, always evicted (2026-09-17 multi-skip:
-    /// the cascade served truncated preloaded files as good).
-    static let minimumAudioBytes = 4096
-
-    /// The trackId fragment of a composite cache key ("trackId|variant").
-    private func trackId(of cacheKey: String) -> String {
-        guard let idx = cacheKey.firstIndex(of: "|") else { return cacheKey }
-        return String(cacheKey[cacheKey.startIndex..<idx])
-    }
+    /// the cascade served truncated preloaded files as good). ONE number,
+    /// shared with the durable index's boot validation.
+    static let minimumAudioBytes = PreloadIndex.minimumAudioBytes
 
     /// Cached composite keys — read by the engine's preload-progress sampler
     /// to distinguish "download finished" (key present) from "evicted/gone".
     var cacheKeys: Set<String> { Set(state.cache.keys) }
 
     /// Every track id this loader can serve with NO NETWORK right now: cached
-    /// entries (any variant — `servingURL` accepts a covering one) plus durable
-    /// offline files. The bridge's cold-boot availability probe (2026-12-12):
-    /// the JS preload store is fed by live engine events, so after a cold start
-    /// or a webview reload it is EMPTY while these bytes are still on disk.
-    /// Pure state + file-existence reads — no network, no engine dependency.
-    func cachedTrackIds() -> [String] {
+    /// entries WITH READABLE BYTES (any variant — `servingURL` accepts a
+    /// covering one) plus durable offline files. The bridge's cold-boot
+    /// availability probe (2026-12-12, durable since 2026-12-13): the JS
+    /// preload store is fed by live engine events, so after a cold start or a
+    /// relaunch it is EMPTY while these bytes are still on disk.
+    ///
+    /// nil = UNKNOWN: the durable index exists but could not be read. That is
+    /// deliberately different from an empty list — the JS policy leaves the
+    /// restored queue alone on unknown and would trim it on empty.
+    func cachedTrackIds() -> [String]? {
+        if indexUnreadable { return nil }
         var ids = Set<String>()
-        for key in state.cache.keys { ids.insert(trackId(of: key)) }
+        for (key, url) in state.cache where (fileBytes(url) ?? 0) >= Self.minimumAudioBytes {
+            ids.insert(PreloadIndex.trackId(of: key))
+        }
         for trackId in Array(offlineFiles.keys) where offlineURL(forTrackId: trackId) != nil {
             ids.insert(trackId)
         }
@@ -2301,6 +2324,74 @@ final class TrackFileLoader {
     private func saveOfflineManifest() {
         guard let data = try? JSONEncoder().encode(offlineFiles) else { return }
         try? data.write(to: manifestURL(), options: .atomic)
+    }
+
+    // MARK: - Durable preload index (2026-12-13)
+
+    /// The rolling cache's directory (also where its index lives, so an OS
+    /// purge of the audio cannot leave an index pointing at files that are
+    /// gone for good).
+    private static func cacheDirectory() -> URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("mmdrome-tracks", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func preloadIndexURL() -> URL {
+        Self.cacheDirectory().appendingPathComponent(Self.cacheIndexFileName)
+    }
+
+    private func savePreloadIndex() {
+        guard let data = try? JSONEncoder().encode(preloadIndex) else { return }
+        try? data.write(to: preloadIndexURL(), options: .atomic)
+    }
+
+    /// Record a stored cache file in the durable index. Called at the FOUR
+    /// sites where bytes enter the rolling cache — a cache entry that is not
+    /// recorded is invisible to the next launch.
+    private func recordPreloadEntry(_ cacheKey: String, url: URL) {
+        preloadIndex[cacheKey] = url.lastPathComponent
+        savePreloadIndex()
+    }
+
+    /// Boot: reload the index, drop every row whose file cannot be served, and
+    /// rehydrate the in-memory cache so `servingURL`/`cacheKeys`/`cleanup` work
+    /// exactly as they did before the relaunch.
+    private func restorePreloadIndex() {
+        let url = preloadIndexURL()
+        let exists = FileManager.default.fileExists(atPath: url.path)
+        let data = exists ? try? Data(contentsOf: url) : nil
+        switch PreloadIndex.decode(exists: exists, data: data) {
+        case .empty:
+            preloadIndex = [:]
+        case .unreadable:
+            preloadIndex = [:]
+            indexUnreadable = true
+            event(.danger, "preload index unreadable — offline availability is UNKNOWN this launch")
+        case .rows(let rows):
+            let (kept, dropped) = PreloadIndex.sanitize(rows) { name in
+                self.fileBytes(Self.cacheDirectory().appendingPathComponent(name))
+            }
+            preloadIndex = kept
+            if !dropped.isEmpty {
+                // A stale row is never trusted twice: drop the row AND the file
+                // it names (the bytes are unusable, so serving them later would
+                // be a false playable claim).
+                for key in dropped {
+                    if let name = rows[key] {
+                        try? FileManager.default.removeItem(at: Self.cacheDirectory().appendingPathComponent(name))
+                    }
+                    event(.danger, "preload index row dropped (no usable bytes): \(key)")
+                }
+                savePreloadIndex()
+            }
+            for (key, name) in kept {
+                let file = Self.cacheDirectory().appendingPathComponent(name)
+                state.store(file, for: key, bytes: fileBytes(file))
+                if let variant = variantFromCacheKey(key) { variantOf[key] = variant }
+            }
+        }
     }
 
     private func fileBytes(_ url: URL) -> Int? {
