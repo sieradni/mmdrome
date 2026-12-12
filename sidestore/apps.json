@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.12.4",
-      "versionDate": "2026-12-12T08:02:36.178Z",
-      "versionDescription": "Offline playback no longer walks dead rows, and a rating made offline is never lost: it is saved on the device and synced when the server is reachable.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.4/mmdrome.ipa",
+      "version": "1.12.5",
+      "versionDate": "2026-12-12T09:12:08.707Z",
+      "versionDescription": "Offline playback no longer dies with 'not connected'. A downloaded or cached track always plays from the device, even when the requested quality differs. The app also stops reporting itself online when the network has no route.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.5/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.12.5",
+          "buildVersion": "106",
+          "date": "2026-12-12T09:12:08.707Z",
+          "localizedDescription": "Offline playback no longer dies with 'not connected'. A downloaded or cached track always plays from the device, even when the requested quality differs. The app also stops reporting itself online when the network has no route.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.5/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.12.4",
           "buildVersion": "105",
@@ -962,6 +970,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.12.5",
+      "identifier": "ios-v1.12.5",
+      "appID": "com.mmdrome.player",
+      "caption": "Offline playback no longer dies with 'not connected'. A downloaded or cached track always plays from the device, even when the requested qua",
+      "date": "2026-12-12T09:12:08.707Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.12.4",
       "identifier": "ios-v1.12.4",
       "appID": "com.mmdrome.player",
@@ -994,15 +1011,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Offline playback now behaves the same with or without a connection: the queue only offers songs that can actually play, and pressing a song ",
       "date": "2026-12-11T22:30:45.052Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.12.0",
-      "identifier": "ios-v1.12.0",
-      "appID": "com.mmdrome.player",
-      "caption": "Offline downloads: keep songs on this device and play them with no network. The new Downloads screen plays a stored song, queues all of them",
-      "date": "2026-12-09T04:29:57.734Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
