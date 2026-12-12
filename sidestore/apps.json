@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.12.2",
-      "versionDate": "2026-12-12T05:47:14.077Z",
-      "versionDescription": "Offline playback now works from a cold start: a relaunch with no connection restores only the songs you can play, cached songs play at once, and the app tells you once when nothing is available.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.2/mmdrome.ipa",
+      "version": "1.12.3",
+      "versionDate": "2026-12-12T06:16:39.896Z",
+      "versionDescription": "A song that was preloaded before the app closed now still plays after a relaunch with no connection, and a stale cached file is dropped instead of being claimed.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.3/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.12.3",
+          "buildVersion": "104",
+          "date": "2026-12-12T06:16:39.896Z",
+          "localizedDescription": "A song that was preloaded before the app closed now still plays after a relaunch with no connection, and a stale cached file is dropped instead of being claimed.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.3/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.12.2",
           "buildVersion": "103",
@@ -944,6 +952,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.12.3",
+      "identifier": "ios-v1.12.3",
+      "appID": "com.mmdrome.player",
+      "caption": "A song that was preloaded before the app closed now still plays after a relaunch with no connection, and a stale cached file is dropped inst",
+      "date": "2026-12-12T06:16:39.896Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.12.2",
       "identifier": "ios-v1.12.2",
       "appID": "com.mmdrome.player",
@@ -976,15 +993,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Search finds a track by credits that exist only in its file's tags or description, and Settings → Library has a one-time tag refresh that ne",
       "date": "2026-12-06T03:21:52.575Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.11.4",
-      "identifier": "ios-v1.11.4",
-      "appID": "com.mmdrome.player",
-      "caption": "Every shuffle control is a proper toggle now: the player and queue shuffle buttons expose their on/off state to assistive tech, matching the",
-      "date": "2026-11-29T09:50:31.008Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
