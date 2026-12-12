@@ -38,7 +38,8 @@ import type { NativeTransport } from '../src/lib/playbackCore/nativeTransport'
 import type { TransportEndedEvent } from '../src/lib/playbackCore/types'
 import { __setNetworkStatus } from '../src/lib/networkMode'
 import { offlineNotice, offlineRows } from '../src/stores/offlineDownloads'
-import { probedOfflineIds } from '../src/lib/offlineAvailability'
+import { playableOfflineIds, probedOfflineIds, proveLocalPlayability } from '../src/lib/offlineAvailability'
+import { disprovedOfflineIds } from '../src/lib/offlineAvailability'
 
 // --- fakes -----------------------------------------------------------------
 
@@ -709,6 +710,11 @@ function offlineCleanup(): void {
   offlineRows.set({})
   preloadEntries.set({})
   offlineNotice.set(null)
+  // A KNOWN, empty probe plus no disproofs: every offline test must name the
+  // EVIDENCE it relies on (2026-12-12i). A `ready` download row alone is not a
+  // claim, so a test that seeded only the record would be lying about the app.
+  probedOfflineIds.set(new Set())
+  disprovedOfflineIds.set(new Set())
   __setNetworkStatus({ isOnline: true })
 }
 
@@ -821,9 +827,10 @@ test('confirmed offline: a failed PROBED row is withdrawn, and the skip lands on
     __setNetworkStatus({ isOnline: false })
     offlineRows.set({ t3: downloadedRow('t3') })
     preloadEntries.set({})
-    // Only the audible row carries a PROBE claim — the one the dump showed was
-    // false (bytes on disk, no variant the engine could serve).
-    probedOfflineIds.set(new Set(['t1']))
+    // t3 is a REAL download, so the boot probe names it (it names durable
+    // files). t1 is the dump's false claim, a row with nothing usable behind it
+    // (2026-12-12i: a `ready` row alone is not evidence).
+    probedOfflineIds.set(new Set(['t1', 't3']))
     seed(h, ['t1', 't2', 't3'], [t1, t2, t3], 0)
     h.qm.advanceWalks = true
     setCurrentTrack(t1)
@@ -831,7 +838,10 @@ test('confirmed offline: a failed PROBED row is withdrawn, and the skip lands on
 
     await h.m._onNativeTrackEnded(true)
 
-    assert.equal(get(probedOfflineIds)?.has('t1'), false, 'the failed claim is withdrawn')
+    // The probe stays a record of what boot proved; the DISPROOF is the fact
+    // that withdraws the claim (2026-12-12i), so the playable set is the read.
+    assert.equal(get(probedOfflineIds)?.has('t1'), true, 'the probe record is untouched')
+    assert.equal(get(playableOfflineIds).has('t1'), false, 'the failed claim is withdrawn')
     assert.equal(h.nt.lastEngage?.activeIndex, 2, 'the skip lands on the downloaded row')
     assert.equal(get(currentTrack)?.trackId, 't3')
   } finally {
@@ -840,7 +850,7 @@ test('confirmed offline: a failed PROBED row is withdrawn, and the skip lands on
   }
 })
 
-test('confirmed offline: a row downloaded AFTER the failure plays again (the disproof is not permanent)', async () => {
+test('confirmed offline: a COMPLETED download clears the disproof; a ready record alone does not', async () => {
   const h = makeHarness()
   try {
     resetStores()
@@ -854,15 +864,25 @@ test('confirmed offline: a row downloaded AFTER the failure plays again (the dis
     setPlaybackState('playing')
 
     await h.m._onNativeTrackEnded(true) // the claim failed: t1 is disproven
-    assert.equal(get(probedOfflineIds)?.has('t1'), false)
+    assert.equal(get(playableOfflineIds).has('t1'), false, 'the failed claim is withdrawn')
 
-    // The user downloads it while still offline. DURABLE evidence outranks the
-    // session disproof, or a fixed file could never be played again.
+    // The download table flipping to `ready` is a RECORD, not evidence: it must
+    // not revive a row this device already refused (2026-12-12i) — that is the
+    // precedence that cost a -1009, a pause and a skip on every queue pass.
     offlineRows.set({ t1: downloadedRow('t1') })
+    assert.equal(get(playableOfflineIds).has('t1'), false, 'a ready row alone is not a claim')
+
+    // Completion is the ONE event that makes it true again.
+    proveLocalPlayability('t1')
+    assert.equal(get(playableOfflineIds).has('t1'), true, 'a completed download proves the row')
+    const engagesBefore = h.nt.calls.filter((c) => c.startsWith('engage')).length
     await h.m.playTrackById('t1')
 
-    assert.equal(get(currentTrack)?.trackId, 't1', 'the downloaded row engages')
-    assert.ok(h.nt.calls.some((c) => c.startsWith('engage')), 'a real engage is issued')
+    assert.equal(get(currentTrack)?.trackId, 't1', 'the proved row engages')
+    assert.ok(
+      h.nt.calls.filter((c) => c.startsWith('engage')).length > engagesBefore,
+      'a real engage is issued',
+    )
   } finally {
     probedOfflineIds.set(new Set())
     offlineCleanup()
@@ -954,6 +974,9 @@ test('confirmed offline: repeat-all wrap starts the new pass on a playable row',
     __setNetworkStatus({ isOnline: false })
     offlineRows.set({ t1: downloadedRow('t1') })
     preloadEntries.set({})
+    // The download's bytes are boot evidence; the `ready` record only draws the
+    // badge (2026-12-12i).
+    probedOfflineIds.set(new Set(['t1']))
     seed(h, ['t1', 't2'], [t1, t2], 1)
     setCurrentTrack(t2)
     setPlaybackState('playing')

@@ -20,8 +20,10 @@ import { offlineNotice, offlineRows } from '../src/stores/offlineDownloads'
 import { emitPreloadEvent, preloadEntries } from '../src/stores/loadStatus'
 import {
   disproveLocalPlayability,
+  disprovedOfflineIds,
   probedOfflineIds,
   playableOfflineIds,
+  proveLocalPlayability,
   setProbedOfflineIds,
 } from '../src/lib/offlineAvailability'
 import { applyOfflineQueueFloorAtBoot, primeOfflineAvailability } from '../src/lib/offlineManager'
@@ -254,27 +256,43 @@ test('an evicted preload drops its boot claim (the predicate follows the bytes)'
   }
 })
 
-test('disproveLocalPlayability withdraws the PROBE claim only — real evidence keeps its claim', async () => {
+test('a disproof beats every claim, and only a COMPLETED download clears it', async () => {
   const restore = stubCaches({
     'mmdrome-offline-v1': [],
     'mmdrome-preload-cache': [],
   })
   try {
-    // The preloader's own completion is EVIDENCE the engine holds the bytes,
-    // not a guess: a probe and a cached preload can name the same id.
     setProbedOfflineIds(['navidrome-guess', 'navidrome-live'])
     emitPreloadEvent({ type: 'done', trackId: 'navidrome-live' })
 
+    // EVIDENCE BEATS EVERY CLAIM (2026-12-12i): a failed load disproves the
+    // boot probe AND a live cached preload. Letting either keep its claim is
+    // what made a dead row cost a -1009, a pause and a skip on every pass.
     disproveLocalPlayability('navidrome-guess')
     disproveLocalPlayability('navidrome-live')
 
-    assert.equal(get(playableOfflineIds).has('navidrome-guess'), false, 'the guess is gone')
+    assert.equal(get(playableOfflineIds).has('navidrome-guess'), false, 'the probed claim is gone')
+    assert.equal(
+      get(playableOfflineIds).has('navidrome-live'),
+      false,
+      'a cached preload is disproven too — a failed load is evidence',
+    )
+
+    // The ONE event that makes a row true again: its bytes landed.
+    proveLocalPlayability('navidrome-live')
     assert.equal(
       get(playableOfflineIds).has('navidrome-live'),
       true,
-      'a cached preload is the engine\'s own evidence — never withdrawn by a probe rule',
+      'a completed download clears the disproof',
+    )
+    assert.equal(
+      get(playableOfflineIds).has('navidrome-guess'),
+      false,
+      'and only for the row that completed',
     )
   } finally {
     restore()
+    probedOfflineIds.set(null)
+    disprovedOfflineIds.set(new Set())
   }
 })

@@ -17,8 +17,7 @@ import { scrobbleManager } from './scrobbleManager'
 import { scrobbleFlushEngine } from './scrobbleFlush'
 import { confirmedOffline, effectiveLowData } from './networkMode'
 import { offlineAvailableIds, offlineNotice } from '../stores/offlineDownloads'
-import { disproveLocalPlayability, playableOfflineIds } from './offlineAvailability'
-import { preloadEntries } from '../stores/loadStatus'
+import { disproveLocalPlayability, disprovedOfflineIds, playableOfflineIds } from './offlineAvailability'
 import { isAvailableOffline } from './offlineManager'
 import { planOfflineAdvance } from './offline/offlineCore'
 import { transcodeParams, type TranscodeParams } from './transcodePolicy'
@@ -73,7 +72,6 @@ export class PlaybackManager {
    *  too, but a `ready` download or live `cached` preload keeps its claim
    *  there — so every skip/refusal here also honours this session list, or a
    *  failing download would be re-engaged by the very next skip. */
-  private _disprovenOffline = new Set<string>()
   /** Re-entry bound for the undecodable-track rescue below: ONE fromError
    *  advance per chain. Without it a loop-one restart (or a wrap back onto
    *  the same track) would re-enter the rescue forever instead of stopping. */
@@ -1598,9 +1596,9 @@ export class PlaybackManager {
     // loop's own advances are the only writes a skip may make.
     const bound = Math.max(1, this._qm.getCombinedQueue().length)
     let skipped = 0
-    // ONE predicate (`_rowPlayableOffline`) decides every row: the shared set,
+    // ONE predicate (`playableOfflineIds`) decides every row: the shared set,
     // a failed row withdrawn, and durable evidence outranking that withdrawal.
-    while (next && !this._rowPlayableOffline(next.trackId) && skipped < bound) {
+    while (next && !get(playableOfflineIds).has(next.trackId) && skipped < bound) {
       skipped += 1
       next = this._qm.advanceQueue()
     }
@@ -1613,7 +1611,7 @@ export class PlaybackManager {
    *  boundary, so the web cache resolve and the native engage cannot disagree
    *  on what "playable now" means. */
   private _offlineUnavailable(trackId: string): boolean {
-    return get(confirmedOffline) && !this._rowPlayableOffline(trackId)
+    return get(confirmedOffline) && !get(playableOfflineIds).has(trackId)
   }
 
   /** The one explanation for a refused load (press, positional pick). */
@@ -1627,48 +1625,22 @@ export class PlaybackManager {
    *  nothing from `index` on is playable, and the caller must stop. */
   private _playableIndexFrom(index: number): number {
     if (index < 0 || !get(confirmedOffline)) return index
-    const plan = planOfflineAdvance(this._qm.getCombinedQueue(), index, this._playableOfflineSet(), true)
+    const plan = planOfflineAdvance(this._qm.getCombinedQueue(), index, get(playableOfflineIds), true)
     if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
     return plan.index
   }
 
-  /** The shared playable set MINUS the rows this session already proved dead.
-   *  Returns the store's own Set when nothing is disproven, so the hot online
-   *  path never allocates. */
-  private _playableOfflineSet(): ReadonlySet<string> {
-    const available = get(playableOfflineIds)
-    if (this._disprovenOffline.size === 0) return available
-    const filtered = new Set<string>()
-    for (const id of available) if (this._rowPlayableOffline(id)) filtered.add(id)
-    return filtered
-  }
-
-  /**
-   * True when this row can be loaded RIGHT NOW with no network.
+  /** A load attempt FAILED while the connection is confirmed down.
    *
-   * DURABLE evidence (a `ready` download, a live `cached` preload) OUTRANKS a
-   * session disproof: a row that failed once and was then downloaded again must
-   * play, or the fix for the cascade would permanently refuse a song the device
-   * holds (2026-12-12 review). The disproof still covers the PROBE's claim —
-   * that is the only thing a failed load can disprove.
-   */
-  private _rowPlayableOffline(trackId: string): boolean {
-    if (get(offlineAvailableIds).has(trackId)) return true
-    if (get(preloadEntries)[trackId]?.state === 'cached') return true
-    if (this._disprovenOffline.has(trackId)) return false
-    return get(playableOfflineIds).has(trackId)
-  }
-
-  /** A load attempt FAILED while the connection is confirmed down — the claim
-   *  "this device can play it" was wrong for this row (2026-12-12). Withdraw
-   *  the PROBE's claim (the only one that is a guess) and remember the row for
-   *  the session, so the advance skip cannot land on it again and a press can
-   *  say so instead of engaging a stream that can only fail. */
+   *  EVIDENCE BEATS EVERY CLAIM (2026-12-12i): the disproof wins over a `ready`
+   *  download row, a live `cached` preload and the probe alike, and only a
+   *  COMPLETED download clears it (`offlineAvailability.proveLocalPlayability`).
+   *  The shared `playableOfflineIds` store already subtracts the disproofs, so
+   *  there is ONE predicate — do NOT reintroduce a local precedence list here. */
   private _disproveOfflineClaim(trackId: string | null | undefined): void {
-    if (!trackId || !get(confirmedOffline) || this._disprovenOffline.has(trackId)) return
-    this._disprovenOffline.add(trackId)
+    if (!trackId || !get(confirmedOffline) || get(disprovedOfflineIds).has(trackId)) return
     disproveLocalPlayability(trackId)
-    dbgAlways('offline', `local copy unplayable: ${trackId} — withdrawn from the offline set`)
+    dbgAlways('offline', `local copy unplayable: ${trackId} — withdrawn for this session`)
     // The one explanation, in case nothing else plays: a silent stop after a
     // failed load reads as the app being broken, not as "this song is not here".
     const track = this._qm.findTrack(trackId)
@@ -2163,7 +2135,7 @@ export class PlaybackManager {
       // 100 stopped a long restored queue short of the nearest playable row,
       // which is exactly when the user hears the wrong song.
       const bound = combined.length
-      while (prevIndex >= 0 && !this._rowPlayableOffline(combined[prevIndex]) && skipped < bound) {
+      while (prevIndex >= 0 && !get(playableOfflineIds).has(combined[prevIndex]) && skipped < bound) {
         skipped += 1
         prevIndex -= 1
       }

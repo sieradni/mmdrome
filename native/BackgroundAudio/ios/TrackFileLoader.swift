@@ -299,7 +299,7 @@ final class TrackFileLoader {
     // MARK: Resumable downloads — pure-decision helpers
 
     /// The `.part` scratch URL for a destination (same directory; hidden
-    /// from serving — `servingURL` only reads `state.cache`).
+    /// from serving — `servableFile` only reads `state.cache`).
     private func partURL(for destination: URL) -> URL {
         destination.appendingPathExtension("part")
     }
@@ -429,7 +429,7 @@ final class TrackFileLoader {
     /// (`<trackId>|<variant>|epoch-<offset>`), so the row's cache entry,
     /// scratch, maturation and promotion ledgers are untouched by
     /// construction — and an epoch artifact can never be served as the row's
-    /// file (`servingURL` reads only `state.cache`).
+    /// file (`servableFile` reads only `state.cache`).
     struct EpochTransfer {
         let key: String
         let requestURL: URL
@@ -482,14 +482,36 @@ final class TrackFileLoader {
         }
     }
 
-    /// The full streaming policy gate: should THIS direct tap stream instead
-    /// of full-download? Streaming is FULLY INTEGRATED (2026-09-21 user
-    /// decision — the off/slowLink/on setting was removed as unnecessary UI;
-    /// every eligible raw tap streams): the gate is per-tap eligibility only
-    /// (variant, in-flight, scratch, range support, size/duration evidence).
-    /// The engine asks; the loader owns the evidence; the eligibility list
-    /// is the contract.
+    /// WHERE THIS START GETS ITS BYTES — and the serve question comes FIRST.
+    ///
+    /// 1. A readable copy on this device IS the source: `false` here sends the
+    ///    engine to `prefetch`, which delivers that file and opens no socket.
+    /// 2. With no copy, this gate answers whether the TRANSFER should stream
+    ///    (per-tap eligibility: in-flight key, scratch, Range support,
+    ///    size/duration evidence) instead of full-download. Streaming is fully
+    ///    integrated (2026-09-21 user decision — the off/slowLink/on setting
+    ///    was removed as unnecessary UI): every eligible tap streams.
+    ///
+    /// The engine asks; the loader owns the evidence; the eligibility list is
+    /// the contract. Do NOT move step 1 out of this gate or into a caller: the
+    /// engine asks it BEFORE it asks the cache, and that order produced the
+    /// 2026-12-12 field bug (12 downloaded rows refused -1009 in 40 s).
     func streamDecision(for track: NativeTrack) -> Bool {
+        // NO TRANSFER FOR BYTES THAT ARE ALREADY HERE (2026-12-12g field dump,
+        // build 1.12.5). A stream is only ever a way to GET bytes. The engine
+        // asks this gate BEFORE it asks the cache, so a row whose file sat on
+        // disk opened a NETWORK writer: offline that writer was refused -1009
+        // at once, the JS withdrew the row as unplayable and advanced to the
+        // next one — 12 failures in 40 s while the boot probe had PROVED 178
+        // playable tracks, and the dump's own `hasLocalURL: true` named the
+        // file the engine ignored. Online the same row re-streamed a file it
+        // already had, so a downloaded song still stalled on the network.
+        // ONE question, asked once: if `localURL` answers with a file, the
+        // start path is the cache (`prefetch` delivers it, the engine opens
+        // it) and no gate below may reopen a socket. Putting the check here
+        // rather than at the call sites means no future caller of this gate
+        // can forget it.
+        guard localURL(for: track) == nil else { return false }
         let requested = TrackVariant(url: track.url)
         // TRANSCODES STREAM TOO (2026-10-02): the old raw-only guard existed
         // because the byte-exact promotion verdict could not anchor an
@@ -1575,56 +1597,54 @@ final class TrackFileLoader {
         maturationStages.mapValues { "\($0)" }
     }
 
-    /// The file this loader can serve RIGHT NOW, and the variant it is.
+    /// MAY THIS TRACK BE SERVED FROM DISK — the ONE answer (2026-12-12i).
     ///
-    /// ONE question, ONE answer: does a readable file for this track exist?
-    /// The request's variant is NOT a gate (2026-12-12 second field dump, build
-    /// 1.12.4). The old check demanded a cached variant that COVERS the
-    /// request, so a low-data session's opus cache was invisible to an
-    /// "original" request: the lookup returned nil, the engine opened a NETWORK
-    /// writer for a track whose bytes were on the device, and with no route
-    /// every such row died -1009 — 13 failures, repeated three-row retry
-    /// circuits, no sound. The boot probe (`cachedTrackIds`) names every
-    /// readable file, so the two MUST answer the same question or the probe's
-    /// claim is a lie.
+    /// Every caller asks this and nobody re-checks it: `localURL` (so the
+    /// engine's start decision, `hasLocalURL` and `streamDecision`), `prefetch`
+    /// (the bytes a load gets), `cachedTrackIds` (the boot probe) and
+    /// `promoteToOffline`. The decision itself is the pure `ServeGate`: at
+    /// least `minimumAudioBytes`, and a RAW copy must not be short of the
+    /// announced size. Three field dumps came from a caller holding its own
+    /// version of that test — the probe promised files the play path deleted.
+    /// Do NOT re-add a size, variant or truncation check at a caller.
     ///
-    /// The highest-quality cached variant still wins, so a better copy is
-    /// preferred when the cache holds one. A quality UPGRADE therefore happens
-    /// only for a track with no bytes on this device. `variant` is nil for a
-    /// durable download (always raw) — the prefetch gate needs it to judge
-    /// truncation against the SOURCE file's byte count.
-    private func servingFile(forTrackId trackId: String) -> (url: URL, variant: TrackVariant?)? {
-        // A durable offline file always wins: it is raw, so it is the best
-        // source for every request, and it is the one copy the queue cleanup
-        // cannot touch. The minimum-size gate here is
-        // deliberately cheap; `prefetch` owns the full server-length check
-        // (it has the track's announced size). A file that fails even this
-        // gate is poison, so it is removed explicitly — never silently kept
-        // and re-served.
+    /// A durable download is preferred (it is raw, and queue cleanup cannot
+    /// touch it), then the highest-quality cached variant. The REQUEST's
+    /// variant is not a gate: a readable copy is the source, always; a quality
+    /// upgrade happens only for a track with no bytes here.
+    ///
+    /// `announcedBytes` nil = no size evidence (a probe for a track that is not
+    /// in the queue): only the length half is skipped. A copy the gate rejects
+    /// is REMOVED — keeping bytes that can never be served would let the next
+    /// probe claim them again.
+    func servableFile(forTrackId trackId: String, announcedBytes: Int?) -> (url: URL, variant: TrackVariant?)? {
         if let offline = offlineURL(forTrackId: trackId) {
             let size = fileBytes(offline) ?? 0
-            if size >= Self.minimumAudioBytes { return (offline, nil) }
-            event(.danger, "offline: file under \(Self.minimumAudioBytes)B at serve (size \(size)) for \(trackId) — removing corrupt download")
+            if ServeGate.mayServe(size: size, recorded: size, served: .raw, announcedBytes: announcedBytes) {
+                return (offline, nil)
+            }
+            event(.danger, "offline: \(trackId) download is not servable (size \(size), announced \(announcedBytes.map(String.init) ?? "?")) — removing it")
             removeOffline(trackId)
         }
         // The key carries the variant; `variantOf` is the fast path. A restored
-        // row whose variant was not rehydrated still serves (the key is the
-        // only durable record) — skipping it made `cachedTrackIds` claim a file
-        // this lookup refused. The CHOICE is the pure `bestServableFile`: no
-        // request argument, so quality can never turn a cached file into "no
-        // file".
+        // row whose variant was not rehydrated still serves (the key is the only
+        // durable record) — skipping it made the probe claim a file this lookup
+        // refused. The CHOICE is the pure `bestServableFile`: no request
+        // argument, so quality can never turn a cached file into "no file".
         let files = state.cache.compactMap { key, _ -> CachedFile? in
             guard let variant = variantOf[key] ?? variantFromCacheKey(key) else { return nil }
             return CachedFile(key: key, variant: variant)
         }
         guard let best = bestServableFile(files, forTrackId: trackId),
               let url = state.cache[best.key] else { return nil }
-        return (url, best.variant)
-    }
-
-    /// The playable file for a track, if any (the play paths' one lookup).
-    private func servingURL(forTrackId trackId: String) -> URL? {
-        servingFile(forTrackId: trackId)?.url
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        let recorded = state.storedBytes(forFileAt: url) ?? size
+        if ServeGate.mayServe(size: size, recorded: recorded, served: best.variant, announcedBytes: announcedBytes) {
+            return (url, best.variant)
+        }
+        event(.danger, "cache file rejected at serve (\(trackId), size \(size), recorded \(recorded)) — evicting partial")
+        evict(trackId, variant: best.variant)
+        return nil
     }
 
     /// The error a transfer is refused with when the device PROVED it has no
@@ -1638,7 +1658,7 @@ final class TrackFileLoader {
 
     func localURL(for track: NativeTrack) -> URL? {
         if track.url.isFileURL { return track.url }
-        return servingURL(forTrackId: track.trackId)
+        return servableFile(forTrackId: track.trackId, announcedBytes: track.size)?.url
     }
 
     /// The byte count recorded when the file was stored (nil = unknown).
@@ -1679,54 +1699,13 @@ final class TrackFileLoader {
         // gate made the loader return nil for a track that had bytes, so the
         // engine opened a NETWORK writer and died -1009 with no route).
         let requested = TrackVariant(url: track.url)
-        // Durable offline bytes are the PREFERRED source, and they get the
-        // SAME truth gates as cached preload bytes before they may be served:
-        // >= the minimum audio size and (raw requests) not short of the
-        // snapshot's announced byte count. A corrupt/truncated durable file is
-        // removed explicitly (user data is never deleted by the queue
-        // cleanup, but bytes that cannot be audio must not be served forever).
-        if let offline = offlineURL(forTrackId: track.trackId) {
-            let size = fileBytes(offline) ?? 0
-            let truncated = DownloadSanity.isTruncatedAgainstServer(
-                storedBytes: size,
-                serverLength: requested == .raw ? Int64(track.size) : 0)
-            if size >= Self.minimumAudioBytes, !truncated {
-                deliver(offline, nil)
-                return
-            }
-            event(.danger, "offline: file rejected at serve (size \(size), truncated \(truncated)) for \(track.trackId) — removing corrupt download")
-            removeOffline(track.trackId)
-        }
-        if let hit = servingFile(forTrackId: track.trackId) {
-            let url = hit.url
-            // 2026-09-17 multi-skip hardening: the multi-skip cascade served
-            // TRUNCATED cached files as good. A cache entry below the smallest
-            // plausible audio file is a poisoned partial download — never
-            // deliver it; evict so the fetch below re-downloads fresh bytes
-            // (no minimum existed: error==nil only proves the transfer
-            // completed, not that the bytes are audio). A missing file
-            // (Caches purge between lookup and read) also fails the size read.
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-            // 2026-09-18: the byte count recorded at store time is the
-            // SECOND half of the serve check — a file the disk has since
-            // PURGED-down (or one stored before the count existed) fails the
-            // stat and falls back to the store-time record; both must clear
-            // the server-length gate before serving.
-            let recorded = state.storedBytes(forFileAt: url) ?? size
-            // The server-length gate compares against the ORIGINAL file's
-            // bytes, so it may only run when the served file IS raw: a cached
-            // transcode is legitimately smaller than its source, and judging it
-            // against the source length would read every opus copy as
-            // truncated and evict a perfectly playable file (2026-12-12).
-            let servedRaw = (hit.variant ?? .raw) == .raw
-            let serverLength: Int64 = (requested == .raw && servedRaw) ? Int64(track.size) : 0
-            if size >= TrackFileLoader.minimumAudioBytes,
-               !DownloadSanity.isTruncatedAgainstServer(storedBytes: recorded, serverLength: serverLength) {
-                deliver(url, nil)
-                return
-            }
-            self.event(.danger, "cache file rejected at serve (size \(size), recorded \(recorded)) for \(track.trackId) — evicting partial")
-            if let variant = hit.variant { evict(track.trackId, variant: variant) }
+        // ONE answer for "may these bytes be served": the same `servableFile`
+        // the start gate, the probe and `localURL` ask. No size, variant or
+        // truncation test lives here (2026-12-12i) — that duplication is how a
+        // probe came to promise files this path then deleted.
+        if let hit = servableFile(forTrackId: track.trackId, announcedBytes: track.size) {
+            deliver(hit.url, nil)
+            return
         }
         let cacheKey = transcodeCacheKey(trackId: track.trackId, variant: requested)
         if let writer = streamWriter, writer.cacheKey == cacheKey {
@@ -2303,26 +2282,40 @@ final class TrackFileLoader {
     /// to distinguish "download finished" (key present) from "evicted/gone".
     var cacheKeys: Set<String> { Set(state.cache.keys) }
 
-    /// Every track id this loader can serve with NO NETWORK right now: cached
-    /// entries WITH READABLE BYTES (any variant — `servingURL` accepts a
-    /// covering one) plus durable offline files. The bridge's cold-boot
-    /// availability probe (2026-12-12, durable since 2026-12-13): the JS
-    /// preload store is fed by live engine events, so after a cold start or a
-    /// relaunch it is EMPTY while these bytes are still on disk.
+    /// Every track id this loader can serve with NO NETWORK right now — the
+    /// SERVE answer, asked of `servingFile`, never a second opinion restated
+    /// here (2026-12-12h). Candidates come from the rolling cache and the
+    /// durable manifest; a candidate is KEPT only when the serve lookup would
+    /// actually return its file. The bridge's cold-boot availability probe
+    /// (2026-12-12, durable since 2026-12-13): the JS preload store is fed by
+    /// live engine events, so after a cold start or a relaunch it is EMPTY
+    /// while these bytes are still on disk.
+    ///
+    /// This is a QUERY WITH A SIDE EFFECT: `servingFile` prunes a copy it
+    /// cannot serve (an undersized durable file, a corrupt cache file). That
+    /// is deliberate — a probe that kept a row the serve path refuses is the
+    /// drift three field dumps came from — so the probe can delete a download
+    /// that is not audio, at boot, instead of claiming it.
     ///
     /// nil = UNKNOWN: the durable index exists but could not be read. That is
     /// deliberately different from an empty list — the JS policy leaves the
     /// restored queue alone on unknown and would trim it on empty.
     func cachedTrackIds() -> [String]? {
         if indexUnreadable { return nil }
-        var ids = Set<String>()
-        for (key, url) in state.cache where (fileBytes(url) ?? 0) >= Self.minimumAudioBytes {
-            ids.insert(PreloadIndex.trackId(of: key))
-        }
-        for trackId in Array(offlineFiles.keys) where offlineURL(forTrackId: trackId) != nil {
-            ids.insert(trackId)
-        }
-        return ids.sorted()
+        // ONE AUTHORITY (2026-12-12h): the probe asks the SERVE lookup, so
+        // "playable offline" and "servable now" are the same answer by
+        // construction. The old body re-stated the serve gates loosely (every
+        // cache key with bytes, every manifest id whose file EXISTS), so it
+        // could claim a row this loader would then refuse — a durable file
+        // under `minimumAudioBytes`, or a cache key whose variant cannot be
+        // read. The JS skip then landed on that row, `prefetch` removed the
+        // bad file and answered the no-route error, and the row was skipped
+        // for a reason the probe had invented. Candidates come from the two
+        // places bytes can be named; the ANSWER comes from `servingFile`.
+        var candidates = Set<String>()
+        for key in state.cache.keys { candidates.insert(PreloadIndex.trackId(of: key)) }
+        for trackId in offlineFiles.keys { candidates.insert(trackId) }
+        return candidates.filter { servableFile(forTrackId: $0, announcedBytes: engineTrackLookup?($0)?.size) != nil }.sorted()
     }
 
     /// F4 (2026-09-22 field dump): the ACTIVE WRITER's byte progress, read
@@ -2489,7 +2482,7 @@ final class TrackFileLoader {
     @discardableResult
     func promoteToOffline(trackId: String) -> Int? {
         if let existing = offlineURL(forTrackId: trackId) { return fileBytes(existing) }
-        guard let source = servingURL(forTrackId: trackId) else { return nil }
+        guard let source = servableFile(forTrackId: trackId, announcedBytes: nil)?.url else { return nil }
         guard source.isFileURL else { return nil }
         let destination = Self.offlineDirectory()
             .appendingPathComponent(StableID.fnv1a64(transcodeCacheKey(trackId: trackId, variant: .raw)).description)

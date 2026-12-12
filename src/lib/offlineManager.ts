@@ -42,7 +42,7 @@ import {
 import { webDownloadExecutor } from './offline/webDownloadExecutor'
 import { nativeDownloadExecutor } from './offline/nativeDownloadExecutor'
 import { isCellularNow, isConfirmedOffline, networkStatusStore } from './networkMode'
-import { forgetProbedOfflineId, playableOfflineIds, probedOfflineIds, setProbedOfflineIds } from './offlineAvailability'
+import { forgetProbedOfflineId, playableOfflineIds, probedOfflineIds, proveLocalPlayability, setProbedOfflineIds } from './offlineAvailability'
 import { dbgAlways } from './debugLog'
 import {
   clearOfflineRows,
@@ -226,6 +226,10 @@ async function runOne(row: OfflineRow): Promise<void> {
         pauseCancelled.delete(row.trackId)
         setTransfer(row.trackId, event.bytes, null)
         void persist({ ...(get(offlineRows)[row.trackId] ?? row), state: 'ready', bytes: event.bytes, completedAt: Date.now(), verifiedAt: Date.now(), attempts: 0, lastError: undefined })
+        // The bytes are here: this is the ONE event that makes an offline claim
+        // true again, and it is the only thing that clears a session disproof
+        // (2026-12-12i). The `ready` row alone must never do it.
+        proveLocalPlayability(row.trackId)
         clearTransfer(row.trackId)
         void syncNativeOfflinePins()
         return

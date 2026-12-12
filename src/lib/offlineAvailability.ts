@@ -1,16 +1,19 @@
 /**
  * "Playable offline" — the ONE answer the whole app shares (2026-12-11).
  *
- * A track can be heard with no connection when EITHER
- *  - its download row is `ready` (durable bytes, `offlineAvailableIds`), or
- *  - its preload entry is `cached` (the rolling preload cache holds the file).
+ * A track can be heard with no connection when DEVICE EVIDENCE says its bytes
+ * are here:
+ *  - the BOOT CACHE PROBE proved it — a cold start scans the local stores (web
+ *    Cache Storage; the native loader's cache and durable files) because the
+ *    live `preloadEntries` store is fed by engine/preloader EVENTS and is empty
+ *    until those run;
+ *  - its preload entry is `cached` (a live engine completion); or
+ *  - a download COMPLETED this session (`proveLocalPlayability`).
  *
- * …plus whatever the BOOT CACHE PROBE proved (2026-12-12): a cold start scans
- * the local stores (web Cache Storage; the native loader's in-memory cache and
- * durable files) because the live `preloadEntries` store is fed by engine/
- * preloader EVENTS and is empty until those run. Without the probe a reload
- * with no connection refused a press on a track whose bytes were sitting on
- * the device — the exact "the loader still has it but the app says no" bug.
+ * A download row that says `ready` is NOT evidence on its own (2026-12-12i):
+ * the record once outlived its bytes, and every queue pass then paid a -1009, a
+ * pause and a skip for the same row. The record still drives the badge and the
+ * "Available offline" filter; it no longer decides playability.
  *
  * The probe is EVIDENCE, not a copy of the download set: it is replaced at
  * every boot, and a removed download drops its id (`forgetProbedOfflineId`).
@@ -24,7 +27,7 @@
  * saved, so it must never look like a download.
  */
 
-import { derived, get, writable } from 'svelte/store'
+import { derived, writable } from 'svelte/store'
 import { offlineAvailableIds } from '../stores/offlineDownloads'
 import { preloadEntries } from '../stores/loadStatus'
 
@@ -46,27 +49,44 @@ export function forgetProbedOfflineId(trackId: string): void {
   })
 }
 
+/** This session's DISPROOFS: rows a load attempt proved unusable. */
+export const disprovedOfflineIds = writable<ReadonlySet<string>>(new Set())
+
 /**
  * A load attempt FAILED with no network: the claim "this device can play it"
- * was wrong for this id (2026-12-12 field dump — the boot probe named 168
- * tracks, and every one the engine then engaged opened a NETWORK writer and
- * died with `notConnected`).
+ * was wrong for this id.
  *
- * ONLY the probe is withdrawn, because only the probe is a guess: it names any
- * readable cache file, while the engine can serve a cached file only when its
- * VARIANT covers the request (a cached opus transcode never satisfies a raw
- * request — that path upgrades over the network, which offline is impossible).
- * A `ready` download or a live `cached` preload is evidence the engine itself
- * owns; its failure is a file problem for the download row / preloader to
- * report, not a probe bug, and forgetting it would hide a real copy forever.
+ * EVIDENCE BEATS EVERY CLAIM (2026-12-12i). The disproof wins over a `ready`
+ * download row, a live `cached` preload and the boot probe alike: letting a
+ * record outlive its bytes cost a -1009, a pause and a skip on EVERY queue
+ * pass for the same row. It lasts for the session and is cleared only by
+ * `proveLocalPlayability`, the one event that makes the row true again.
  *
- * Callers pair this with the advance skip, so one dead row costs ONE attempt
- * instead of a retry ladder plus a place in the next skip.
+ * Callers pair this with the advance skip, so one dead row costs ONE attempt.
  */
 export function disproveLocalPlayability(trackId: string): void {
-  if (get(offlineAvailableIds).has(trackId)) return
-  if (get(preloadEntries)[trackId]?.state === 'cached') return
-  forgetProbedOfflineId(trackId)
+  disprovedOfflineIds.update((current) =>
+    current.has(trackId) ? current : new Set(current).add(trackId),
+  )
+}
+
+/**
+ * A download COMPLETED: its bytes landed, so this row is true again.
+ *
+ * The ONLY event that clears a disproof (2026-12-12i) — it is the event that
+ * makes the claim a fact. A `ready` row alone must never clear it: that is the
+ * record the disproof exists to distrust.
+ */
+export function proveLocalPlayability(trackId: string): void {
+  probedOfflineIds.update((current) =>
+    current === null || current.has(trackId) ? current : new Set(current).add(trackId),
+  )
+  disprovedOfflineIds.update((current) => {
+    if (!current.has(trackId)) return current
+    const next = new Set(current)
+    next.delete(trackId)
+    return next
+  })
 }
 
 /**
@@ -91,16 +111,19 @@ preloadEntries.subscribe(($entries) => {
   probedCached = now
 })
 
-/** Ready downloads plus completed preloads plus boot-probed bytes — the live
- *  playable set. */
+/** Device evidence minus this session's disproofs — the live playable set. */
 export const playableOfflineIds = derived(
-  [offlineAvailableIds, preloadEntries, probedOfflineIds],
-  ([$downloads, $preloads, $probed]) => {
-    const ids = new Set<string>($downloads)
+  [offlineAvailableIds, preloadEntries, probedOfflineIds, disprovedOfflineIds],
+  ([$downloads, $preloads, $probed, $disproved]) => {
+    const ids = new Set<string>()
+    // UNKNOWN probe: no evidence exists to contradict the download records, so
+    // they stand in (never on their own when the probe answered).
+    if ($probed === null) for (const id of $downloads) ids.add(id)
+    else for (const id of $probed) ids.add(id)
     for (const [trackId, entry] of Object.entries($preloads)) {
       if (entry.state === 'cached') ids.add(trackId)
     }
-    for (const trackId of $probed ?? []) ids.add(trackId)
+    for (const id of $disproved) ids.delete(id)
     return ids
   },
 )

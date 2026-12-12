@@ -12,6 +12,39 @@ public struct CachedFile: Equatable, Sendable {
     }
 }
 
+/// MAY THESE BYTES BE SERVED FROM DISK? — the ONE answer (2026-12-12i).
+///
+/// Every caller asks this and nobody re-checks it: the loader's probe
+/// (`cachedTrackIds`), its play path (`prefetch`), its start gate and the
+/// engine's `hasLocalURL` all route through the loader's `servableFile`, which
+/// asks this. Three field dumps came from a caller holding its own version of
+/// the test — a probe promised a file the play path then deleted.
+///
+/// Two halves, and only two:
+///  - at least `minimumAudioBytes`: the smallest plausible audio file, so a
+///    10-byte stub or a truncated write is never served;
+///  - a RAW copy is not short of the announced size (`isTruncatedAgainstServer`
+///    has its own 10 % margin). A transcode is legitimately smaller than its
+///    source, so the length half never runs across variants; that is why the
+///    SERVED variant decides, not the requested one.
+///
+/// The length half uses the SMALLER of the current size and the size recorded
+/// when the file was stored: a file the disk purged down must not pass on a
+/// stale store-time number.
+public enum ServeGate {
+    public static func mayServe(
+        size: Int,
+        recorded: Int,
+        served: TrackVariant,
+        announcedBytes: Int?
+    ) -> Bool {
+        guard size >= PreloadIndex.minimumAudioBytes else { return false }
+        let serverLength: Int64 = served == .raw ? Int64(announcedBytes ?? 0) : 0
+        return !DownloadSanity.isTruncatedAgainstServer(
+            storedBytes: min(size, recorded), serverLength: serverLength)
+    }
+}
+
 /// The cached file a track should play RIGHT NOW.
 ///
 /// ONE question: does a readable file for this track exist? The requested
