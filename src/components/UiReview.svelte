@@ -21,7 +21,8 @@
   ])
   let status = $derived.by(() => {
     const input: ActivityStatusInput = {
-      navChecking: scenario === 'connecting', navLoading: scenario === 'loading',
+      navChecking: scenario === 'connecting', navLoading: scenario === 'loading', navConnected: false,
+      libraryEmpty: true,
       navCached: scenario === 'cached', navError: scenario === 'cached' ? 'Unavailable' : undefined,
       scanStatus: scenario === 'scanning' ? 'scanning' : 'idle', scanScanned: 42, scanTotal: 180,
       probeActive: false, probeDone: 0, probeRemaining: 0,

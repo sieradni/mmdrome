@@ -620,6 +620,8 @@
     deriveActivityStatus({
       navChecking: $navidromeConnection.checking,
       navLoading: $navidromeLoadStatus.loading,
+      navConnected: $navidromeConnection.connected,
+      libraryEmpty: $library.length === 0,
       navCached: $navidromeLoadStatus.cached,
       navError: navFallback.error,
       navFailure: navFallback.failure,

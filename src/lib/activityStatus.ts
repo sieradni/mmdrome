@@ -8,24 +8,32 @@
  *  - Precedence (highest urgency / active user-visible operation first):
  *    1. `pushing` — WebDAV file tag push in progress (`done/total`).
  *    2. `loading-library` — Navidrome connection check or song pagination in flight.
- *    3. `scanning` — WebDAV metadata scan in flight (`scanned/total`).
- *    4. `probing` — Background WebDAV tag probe reading identity tags (`done / done+remaining`).
- *    5. `cached-offline` — Library loaded from local cache because the connect
+ *    3. `source-error` — a disconnected source failed with an empty library and
+ *       no cached fallback; the strip points to Sources instead of claiming an
+ *       empty or filtered library.
+ *    4. `scanning` — WebDAV metadata scan in flight (`scanned/total`).
+ *    5. `probing` — Background WebDAV tag probe reading identity tags (`done / done+remaining`).
+ *    6. `cached-offline` — Library loaded from local cache because the connect
  *       failed (`cached: true` + connection error). The LABEL distinguishes the
  *       verdict: a rejected credential says so instead of claiming the device
  *       is offline (the same strip slot, a different truth).
  */
 
 import type { ConnectFailure } from './authHealth'
+import { sourceErrorLabel } from './libraryEmptyState'
 
 export interface ActivityStatusInput {
   navChecking: boolean
   navLoading: boolean
+  /** A successful connection clears stale source and cached-fallback errors. */
+  navConnected: boolean
+  /** The new source-error state applies only to a genuinely empty library. */
+  libraryEmpty: boolean
   navCached?: boolean
   navError?: string
-  /** The classified connect failure behind a cached fallback (`auth` says the
-   *  credentials were rejected; absent/`unreachable` means the server could not
-   *  be reached). */
+  /** The classified failure behind a source error or cached fallback (`auth`
+   *  says the credentials were rejected; absent/`unreachable` means the server
+   *  could not be reached). */
   navFailure?: ConnectFailure
   scanStatus: 'idle' | 'scanning' | 'complete' | 'error'
   scanScanned: number
@@ -47,12 +55,13 @@ export type ActivityStatusKind =
   | 'loading-library'
   | 'scanning'
   | 'probing'
+  | 'source-error'
   | 'cached-offline'
 
 export interface ActivityStatus {
   kind: ActivityStatusKind
   label: string
-  /** Optional [0..100] progress percentage; `null` = indeterminate spinner/pulse. */
+  /** Optional [0..100] progress percentage; `null` = no numeric progress. */
   progressPct: number | null
   /** Target settings section when the user taps the status pill. */
   targetTab: 'sources' | 'library'
@@ -84,6 +93,15 @@ export function deriveActivityStatus(input: ActivityStatusInput): ActivityStatus
     }
   }
 
+  if (input.libraryEmpty && !input.navConnected && !input.navCached && input.navError) {
+    return {
+      kind: 'source-error',
+      label: sourceErrorLabel(input.navFailure),
+      progressPct: null,
+      targetTab: 'sources',
+    }
+  }
+
   if (input.scanStatus === 'scanning') {
     const pct = clampPct(input.scanScanned, input.scanTotal)
     const counts = input.scanTotal > 0 ? ` (${input.scanScanned}/${input.scanTotal})` : ''
@@ -107,7 +125,7 @@ export function deriveActivityStatus(input: ActivityStatusInput): ActivityStatus
     }
   }
 
-  if (input.navCached && input.navError) {
+  if (!input.navConnected && input.navCached && input.navError) {
     const offline = input.offlineCount ?? 0
     return {
       kind: 'cached-offline',

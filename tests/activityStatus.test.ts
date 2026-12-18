@@ -6,6 +6,8 @@ function baseInput(over: Partial<ActivityStatusInput> = {}): ActivityStatusInput
   return {
     navChecking: false,
     navLoading: false,
+    navConnected: false,
+    libraryEmpty: true,
     navCached: false,
     navError: undefined,
     scanStatus: 'idle',
@@ -117,4 +119,50 @@ test('deriveActivityStatus: a rejected credential is not reported as offline', (
     'Offline — browsing cached library',
     'an unreachable server keeps the offline wording',
   )
+})
+
+test('deriveActivityStatus: loading keeps precedence over a no-cache source error', () => {
+  assert.deepEqual(
+    deriveActivityStatus(baseInput({
+      navLoading: true,
+      navError: 'Wrong username or password',
+      navFailure: 'auth',
+    })),
+    {
+      kind: 'loading-library',
+      label: 'Loading library…',
+      progressPct: null,
+      targetTab: 'sources',
+    },
+  )
+})
+
+test('deriveActivityStatus: an empty uncached library reports concise auth and unreachable source errors', () => {
+  assert.deepEqual(
+    deriveActivityStatus(baseInput({ navError: 'Wrong username or password', navFailure: 'auth' })),
+    {
+      kind: 'source-error',
+      label: 'Sign-in failed',
+      progressPct: null,
+      targetTab: 'sources',
+    },
+  )
+  assert.deepEqual(
+    deriveActivityStatus(baseInput({ navError: 'HTTP 503: Service Unavailable', navFailure: 'unreachable' })),
+    {
+      kind: 'source-error',
+      label: 'Server unreachable',
+      progressPct: null,
+      targetTab: 'sources',
+    },
+  )
+})
+
+test('deriveActivityStatus: cached fallback, nonempty libraries, and connected state keep their existing behavior', () => {
+  assert.equal(
+    deriveActivityStatus(baseInput({ navCached: true, navError: 'Wrong username or password', navFailure: 'auth' }))?.kind,
+    'cached-offline',
+  )
+  assert.equal(deriveActivityStatus(baseInput({ libraryEmpty: false, navError: 'Network error' })), null)
+  assert.equal(deriveActivityStatus(baseInput({ navConnected: true, navCached: true, navError: 'Network error' })), null)
 })

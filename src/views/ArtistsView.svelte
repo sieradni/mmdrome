@@ -10,6 +10,7 @@
   import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
+  import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
 
   import { playbackManager } from '../lib/playbackManager'
   import { queueManager } from '../lib/queueManager'
@@ -40,6 +41,15 @@
 
   let selectedArtist = $state<string | null>(null)
   let detailsTrack: Track | null = $state(null)
+
+  let emptyState = $derived(deriveLibraryEmptyState({
+    libraryEmpty: $library.length === 0,
+    loading: $navidromeConnection.checking || $navidromeLoadStatus.loading,
+    connected: $navidromeConnection.connected,
+    cached: $navidromeLoadStatus.cached,
+    error: $navidromeConnection.error ?? $navidromeLoadStatus.error,
+    failure: $navidromeConnection.failure ?? $navidromeLoadStatus.failure,
+  }))
 
   type ArtistGroup = {
     artist: string
@@ -406,9 +416,17 @@
         {/each}
       </div>
       <div style="height:{gridBottomGap}px" aria-hidden="true"></div>
-      {#if $library.length === 0 && ($navidromeConnection.checking || $navidromeLoadStatus.loading)}
+      {#if emptyState.kind === 'loading'}
         <div class="px-4 py-12 text-center">
           <p role="status" class="text-xs text-muted">Loading library…</p>
+        </div>
+      {:else if emptyState.kind === 'source-error'}
+        <div class="px-4 py-12 text-center">
+          <p role="status" class="text-xs text-muted">{emptyState.label}</p>
+        </div>
+      {:else if emptyState.kind === 'empty'}
+        <div class="px-4 py-12 text-center">
+          <p class="text-xs text-muted">Your library is empty. Scan your music to get started.</p>
         </div>
       {:else if visibleGroups.length === 0}
         <div class="px-4 py-12 text-center">

@@ -24,12 +24,22 @@
   import JumpToCurrentButton from '../components/JumpToCurrentButton.svelte'
   import ScrollTopButton from '../components/ScrollTopButton.svelte'
   import { offlineAvailableIds } from '../stores/offlineDownloads'
+  import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
 
   let { searchQuery = '' }: { searchQuery?: string } = $props()
 
   const viewName = 'songs'
 
   let detailsTrack: Track | null = $state(null)
+
+  let emptyState = $derived(deriveLibraryEmptyState({
+    libraryEmpty: $library.length === 0,
+    loading: $navidromeConnection.checking || $navidromeLoadStatus.loading,
+    connected: $navidromeConnection.connected,
+    cached: $navidromeLoadStatus.cached,
+    error: $navidromeConnection.error ?? $navidromeLoadStatus.error,
+    failure: $navidromeConnection.failure ?? $navidromeLoadStatus.failure,
+  }))
 
   let listContainer = $state<HTMLDivElement | null>(null)
 
@@ -219,12 +229,12 @@
       <div style="height:{bottomPad}px" aria-hidden="true"></div>
 
       <div class="py-6 text-center">
-        {#if $library.length === 0}
-          {#if $navidromeConnection.checking || $navidromeLoadStatus.loading}
-            <p role="status" class="text-sm text-muted">Loading library…</p>
-          {:else}
-            <p class="text-sm text-muted">Your library is empty. Scan your music to get started.</p>
-          {/if}
+        {#if emptyState.kind === 'loading'}
+          <p role="status" class="text-sm text-muted">Loading library…</p>
+        {:else if emptyState.kind === 'source-error'}
+          <p role="status" class="text-sm text-muted">{emptyState.label}</p>
+        {:else if emptyState.kind === 'empty'}
+          <p class="text-sm text-muted">Your library is empty. Scan your music to get started.</p>
         {:else if processed.length === 0}
           <p role="status" class="text-sm text-muted">No songs match the current filters</p>
           {#if filterRuleSetActive($libraryFilters)}

@@ -36,7 +36,7 @@ async function fillCredentials(page: Page): Promise<void> {
 }
 
 /** Mock the Subsonic REST surface; counts search3 (song pagination) calls. */
-async function mockOnline(page: Page): Promise<{ search3Calls: () => number }> {
+async function mockOnline(page: Page, songs: typeof SONGS = SONGS): Promise<{ search3Calls: () => number }> {
   let search3Calls = 0
   await page.route('**/rest/**', async (route) => {
     const endpoint = new URL(route.request().url()).pathname.split('/').pop()
@@ -45,7 +45,7 @@ async function mockOnline(page: Page): Promise<{ search3Calls: () => number }> {
     else if (endpoint === 'getScanStatus.view') extra = { scanStatus: { lastScan: '2026-01-01T00:00:00Z' } }
     else if (endpoint === 'search3.view') {
       search3Calls++
-      extra = { searchResult3: { song: SONGS } }
+      extra = { searchResult3: { song: songs } }
     }
     await route.fulfill({
       status: 200,
@@ -54,6 +54,31 @@ async function mockOnline(page: Page): Promise<{ search3Calls: () => number }> {
     })
   })
   return { search3Calls: () => search3Calls }
+}
+
+/** A first-ever load has no usable cache: the source verdict must remain
+ *  visible instead of being mistaken for an empty or filtered library. */
+async function mockFailedFirstLoad(page: Page, failure: 'auth' | 'unreachable'): Promise<void> {
+  await page.route('**/rest/**', (route) => {
+    if (failure === 'auth') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          'subsonic-response': {
+            status: 'failed',
+            version: '1.16.1',
+            error: { code: 40, message: 'Wrong username or password' },
+          },
+        }),
+      })
+    }
+    return route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: '{}',
+    })
+  })
 }
 
 test('Connect & Load seeds the library from a mocked Subsonic server', async ({ page }) => {
@@ -251,5 +276,67 @@ test('Albums and Artists show Loading library… while an empty library is loadi
   await expect(page.getByText('No albums match the current filters', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Clear search' }).click()
   await expect(page.locator('[data-album="Album X"]')).toBeVisible()
+})
+
+for (const failure of ['auth', 'unreachable'] as const) {
+  test(`a failed FIRST load with no cache shows an honest source-error state (${failure})`, async ({ page }) => {
+    await bootApp(page)
+    await openSources(page)
+    await fillCredentials(page)
+    await mockFailedFirstLoad(page, failure)
+
+    await page.getByRole('button', { name: 'Connect & Load Songs' }).click()
+    const label = failure === 'auth' ? 'Sign-in failed' : 'Server unreachable'
+    const rawDetail = failure === 'auth' ? 'Wrong username or password' : 'HTTP 503'
+    const views = [
+      ['Songs', 'No songs match the current filters'],
+      ['Albums', 'No albums match the current filters'],
+      ['Artists', 'No artists match the current filters'],
+    ] as const
+
+    for (const [tab, noMatch] of views) {
+      await page.getByRole('button', { name: tab, exact: true }).click()
+      await expect(page.locator('main').getByText(label, { exact: true })).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByText(noMatch, { exact: true })).toHaveCount(0)
+      await expect(
+        page.getByText('Your library is empty. Scan your music to get started.', { exact: true }),
+      ).toHaveCount(0)
+    }
+
+    const activity = page.getByTestId('app-activity-status')
+    await expect(activity).toContainText(label)
+    await expect(activity).not.toContainText(rawDetail)
+    await activity.click()
+    await expect(page.getByTestId('navidrome-url')).toBeVisible()
+
+    if (failure === 'auth') {
+      // The compact strip stays concise; the existing Settings line retains
+      // the server's detail for the person correcting credentials.
+      await expect(
+        page.getByText('Sign-in failed — Wrong username or password', { exact: true }),
+      ).toBeVisible()
+    }
+  })
+}
+
+test('a connected empty catalog shows the empty-library state in every library view', async ({ page }) => {
+  await bootApp(page)
+  await openSources(page)
+  await fillCredentials(page)
+  await mockOnline(page, [])
+
+  await page.getByRole('button', { name: 'Connect & Load Songs' }).click()
+  await expect(page.getByText('Connected (0.50.0)')).toBeVisible()
+
+  const emptyCopy = 'Your library is empty. Scan your music to get started.'
+  for (const [tab, noMatch] of [
+    ['Songs', 'No songs match the current filters'],
+    ['Albums', 'No albums match the current filters'],
+    ['Artists', 'No artists match the current filters'],
+  ] as const) {
+    await page.getByRole('button', { name: tab, exact: true }).click()
+    await expect(page.locator('main').getByText(emptyCopy, { exact: true })).toBeVisible()
+    await expect(page.getByText(noMatch, { exact: true })).toHaveCount(0)
+  }
 })
 
