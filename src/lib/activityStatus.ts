@@ -8,11 +8,11 @@
  *  - Precedence (highest urgency / active user-visible operation first):
  *    1. `pushing` — WebDAV file tag push in progress (`done/total`).
  *    2. `loading-library` — Navidrome connection check or song pagination in flight.
- *    3. `source-error` — a disconnected source failed with an empty library and
+ *    3. `scanning` — WebDAV metadata scan in flight (`scanned/total`).
+ *    4. `probing` — Background WebDAV tag probe reading identity tags (`done / done+remaining`).
+ *    5. `source-error` — a disconnected source failed with an empty library and
  *       no cached fallback; the strip points to Sources instead of claiming an
  *       empty or filtered library.
- *    4. `scanning` — WebDAV metadata scan in flight (`scanned/total`).
- *    5. `probing` — Background WebDAV tag probe reading identity tags (`done / done+remaining`).
  *    6. `cached-offline` — Library loaded from local cache because the connect
  *       failed (`cached: true` + connection error). The LABEL distinguishes the
  *       verdict: a rejected credential says so instead of claiming the device
@@ -93,15 +93,6 @@ export function deriveActivityStatus(input: ActivityStatusInput): ActivityStatus
     }
   }
 
-  if (input.libraryEmpty && !input.navConnected && !input.navCached && input.navError) {
-    return {
-      kind: 'source-error',
-      label: sourceErrorLabel(input.navFailure),
-      progressPct: null,
-      targetTab: 'sources',
-    }
-  }
-
   if (input.scanStatus === 'scanning') {
     const pct = clampPct(input.scanScanned, input.scanTotal)
     const counts = input.scanTotal > 0 ? ` (${input.scanScanned}/${input.scanTotal})` : ''
@@ -122,6 +113,15 @@ export function deriveActivityStatus(input: ActivityStatusInput): ActivityStatus
       label: `Reading file tags${counts}…`,
       progressPct: pct,
       targetTab: 'library',
+    }
+  }
+
+  if (input.libraryEmpty && !input.navConnected && !input.navCached && input.navError) {
+    return {
+      kind: 'source-error',
+      label: sourceErrorLabel(input.navFailure),
+      progressPct: null,
+      targetTab: 'sources',
     }
   }
 

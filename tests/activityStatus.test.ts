@@ -158,6 +158,26 @@ test('deriveActivityStatus: an empty uncached library reports concise auth and u
   )
 })
 
+test('deriveActivityStatus: source errors never hide active scan or probe progress', () => {
+  const scanning = deriveActivityStatus(baseInput({
+    navError: 'Network error',
+    scanStatus: 'scanning',
+    scanScanned: 5,
+    scanTotal: 10,
+  }))
+  assert.equal(scanning?.kind, 'scanning')
+  assert.equal(scanning?.progressPct, 50)
+
+  const probing = deriveActivityStatus(baseInput({
+    navError: 'Network error',
+    probeActive: true,
+    probeDone: 2,
+    probeRemaining: 3,
+  }))
+  assert.equal(probing?.kind, 'probing')
+  assert.equal(probing?.progressPct, 40)
+})
+
 test('deriveActivityStatus: cached fallback, nonempty libraries, and connected state keep their existing behavior', () => {
   assert.equal(
     deriveActivityStatus(baseInput({ navCached: true, navError: 'Wrong username or password', navFailure: 'auth' }))?.kind,
