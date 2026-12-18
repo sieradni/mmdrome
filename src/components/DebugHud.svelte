@@ -60,8 +60,10 @@
   // opened is still in the native ring and arrives on the first pull.
   let nativeEvents: any[] = $state([])
   let nativeEventsDropped = $state(0)
-  let nativeCoalescedDebug = $state(0)
-  let nativeDebugEvictedForHeadroom = $state(0)
+  // Preserve missing fields: the formatter uses undefined to distinguish an
+  // older native build from one that explicitly reports zero counters.
+  let nativeCoalescedDebug = $state<number | undefined>(undefined)
+  let nativeDebugEvictedForHeadroom = $state<number | undefined>(undefined)
   let nativeEventsSeq = 0 // watermark — non-reactive by design
   // Opt-in verbose domains (persisted in localStorage, pushed to the native
   // engine; the JS-side debugLog reads the same store).
@@ -227,8 +229,8 @@
       if (page.events.length) nativeEvents = [...nativeEvents, ...page.events].slice(-1000)
       nativeEventsSeq = page.nextSeq
       nativeEventsDropped = page.dropped
-      nativeCoalescedDebug = page.coalescedDebug ?? 0
-      nativeDebugEvictedForHeadroom = page.debugEvictedForHeadroom ?? 0
+      nativeCoalescedDebug = page.coalescedDebug
+      nativeDebugEvictedForHeadroom = page.debugEvictedForHeadroom
     } catch {}
   }
 

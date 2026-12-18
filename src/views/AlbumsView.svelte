@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { library, metadataCache, autoQueueScope, currentTrack } from '../stores/appState'
+  import { library, metadataCache, autoQueueScope, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
   import { saveViewState, restoreViewState } from '../lib/viewState'
   import { ESTIMATED_ROW_H, computeWindow, endOffsetPx, scrollTopForIndex, startOffsetPx } from '../lib/virtualWindow'
   import { computeGridWindow, endGapPx, gridCellCssPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
@@ -428,7 +428,11 @@
         {/each}
       </div>
       <div style="height:{gridBottomGap}px" aria-hidden="true"></div>
-      {#if visibleGroups.length === 0}
+      {#if $library.length === 0 && ($navidromeConnection.checking || $navidromeLoadStatus.loading)}
+        <div class="px-4 py-12 text-center">
+          <p role="status" class="text-xs text-muted">Loading library…</p>
+        </div>
+      {:else if visibleGroups.length === 0}
         <div class="px-4 py-12 text-center">
           <p role="status" class="text-xs text-muted">No albums match the current filters</p>
           {#if filterRuleSetActive($libraryFilters)}

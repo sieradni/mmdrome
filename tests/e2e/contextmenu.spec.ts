@@ -228,9 +228,10 @@ test('a control that owns its own long press keeps it: mini player transport', a
   await expect(page.getByTestId('mini-player')).toContainText('Midnight Drive')
 
   // `getByRole` name matching is substring-based, so the island wrapper's
-  // composed name ("Midnight Drive … Previous track Play / Pause Next track")
+  // composed name ("Midnight Drive … Previous track Pause Next track")
   // also matches — `exact` is what selects the transport control itself.
-  const playPause = page.getByTestId('mini-player').getByRole('button', { name: 'Play / Pause', exact: true })
+  const playPause = page.getByTestId('mini-player').getByRole('button', { name: 'Pause', exact: true })
+  await expect(playPause).toHaveAttribute('aria-label', 'Pause')
   const box = await playPause.boundingBox()
   expect(box).not.toBeNull()
   const point = { clientX: box!.x + 4, clientY: box!.y + 4 }
@@ -369,7 +370,7 @@ test('right-click still opens the surface menu over the opted-out controls', asy
   await expect(page.getByTestId('mini-player')).toContainText('Midnight Drive')
   await page
     .getByTestId('mini-player')
-    .getByRole('button', { name: 'Play / Pause', exact: true })
+    .getByRole('button', { name: 'Pause', exact: true })
     .click({ button: 'right' })
   await expect(menu(page)).toBeVisible()
   await page.keyboard.press('Escape')

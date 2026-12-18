@@ -2685,6 +2685,9 @@ public final class NativeAudioEngine: NSObject {
             "stagedAnnouncedBytes": stagedSchedule?.announcedBytes ?? 0,
             "eventLogNextSeq": eventLog.nextSeq,
             "eventLogDropped": eventLog.droppedCount,
+            // D-03 ring counters; ios.yml compiles this native adapter (E5).
+            "eventLogCoalescedDebug": eventLog.coalescedDebugCount,
+            "eventLogDebugEvictedForHeadroom": eventLog.debugEvictedForHeadroomCount,
             "debugDomains": eventLog.activeDomains.sorted().joined(separator: ","),
         ]
     }

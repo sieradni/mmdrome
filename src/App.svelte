@@ -56,6 +56,7 @@
   import { currentLoadedFraction } from './lib/loadStatus'
   import { setupBufferMonitor } from './lib/bufferMonitor'
   import { advanceTargetIndex } from './lib/queueMutation'
+  import { transportToggleLabel } from './lib/transportLabels'
   import type { Track } from './stores/appState'
 
   let nowPlayingOpen = $state(false)
@@ -794,7 +795,7 @@
         <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Previous track" onclick={(e) => { e.stopPropagation(); playbackManager.prev() }}>
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
         </button>
-        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2 text-black transition-transform hover:scale-105" aria-label="Play / Pause" onclick={(e) => { e.stopPropagation(); playbackManager.togglePlayPause() }}>
+        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2 text-black transition-transform hover:scale-105" aria-label={transportToggleLabel($playbackState)} onclick={(e) => { e.stopPropagation(); playbackManager.togglePlayPause() }}>
           {#if $playbackState === 'playing' || $playbackState === 'buffering'}
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
           {:else}
@@ -1027,7 +1028,7 @@
       <button use:tooltip class="rounded-full p-3 text-muted transition-colors hover:text-primary" aria-label="Previous track" onclick={() => playbackManager.prev()}>
         <svg class="h-8 w-8" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
       </button>
-      <button use:tooltip class="rounded-full bg-neutral-300 p-3.5 text-black transition-colors hover:opacity-80" aria-label="Play / Pause" onclick={() => playbackManager.togglePlayPause()}>
+      <button use:tooltip class="rounded-full bg-neutral-300 p-3.5 text-black transition-colors hover:opacity-80" aria-label={transportToggleLabel($playbackState)} onclick={() => playbackManager.togglePlayPause()}>
         {#if $playbackState === 'playing' || $playbackState === 'buffering'}
           <svg class="h-9 w-9" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
         {:else}

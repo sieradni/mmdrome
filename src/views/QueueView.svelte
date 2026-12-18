@@ -59,6 +59,7 @@
   import BufferSpinner from '../components/BufferSpinner.svelte'
   import ScrollTopButton from '../components/ScrollTopButton.svelte'
   import { tooltip } from '../lib/tooltip'
+  import { transportToggleLabel } from '../lib/transportLabels'
 
   let { onclose, oncloseall, onopenplayer }: {
     onclose: () => void
@@ -797,7 +798,7 @@
               <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
             </button>
 
-            <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Play / Pause" onclick={() => playbackManager.togglePlayPause()}>
+            <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label={transportToggleLabel($playbackState)} onclick={() => playbackManager.togglePlayPause()}>
               {#if $playbackState === 'buffering'}
                 <span class="flex h-6 w-6 items-center justify-center">
                   <BufferSpinner sizeClass="h-6 w-6" trackClass="border-white/30" headClass="border-t-white" />
@@ -856,7 +857,7 @@
             <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Previous track" onclick={() => playbackManager.prev()}>
               <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
             </button>
-            <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Play / Pause" onclick={() => playbackManager.togglePlayPause()}>
+            <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label={transportToggleLabel($playbackState)} onclick={() => playbackManager.togglePlayPause()}>
               <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
             </button>
             <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Next track" onclick={() => playbackManager.next()}>

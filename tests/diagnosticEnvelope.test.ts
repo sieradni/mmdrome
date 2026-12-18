@@ -64,6 +64,30 @@ test('D-01: buildDiagnosticEnvelope captures app identity, clocks, sessions, dro
   assert.ok(jsDebugSessionId().length > 0)
 })
 
+test('D-03: buildDiagnosticEnvelope defaults omitted ring hygiene counters to zero', () => {
+  const env = buildDiagnosticEnvelope({
+    capturedAtMs: 0,
+    jsPerfNowMs: 0,
+    jsSessionId: 'js-sess-defaults',
+    appVersion: '1.8.0',
+    commitHash: 'b7019f7',
+    buildTime: '2026-11-05T00:00:00Z',
+    osMajor: null,
+    nativeDebug: null,
+    nativePolledAtMs: null,
+    jsEventsCount: 0,
+    jsEventsDropped: 0,
+    nativeEventsCount: 0,
+    nativeEventsDropped: 0,
+    enabledDomains: [],
+    lastPushReport: null,
+    hasStreamVerifyReport: false,
+  })
+
+  assert.equal(env.rings.coalescedDebug, 0)
+  assert.equal(env.rings.debugEvictedForHeadroom, 0)
+})
+
 test('D-02: buildDiagnosticErrorSummary distinguishes danger, recoverable, push, and console mirror evidence', () => {
   const counts = summarizePushOutcomes([])
   counts.failed = 3

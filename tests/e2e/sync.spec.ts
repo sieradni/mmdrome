@@ -186,3 +186,70 @@ test('a cancelled load lands as honest copy (no resume button) and Connect & Loa
   await expect(page.getByText(/Load cancelled/)).toHaveCount(0)
 })
 
+test('Albums and Artists show Loading library… while an empty library is loading', async ({ page }) => {
+  await bootApp(page)
+  await openSources(page)
+  await fillCredentials(page)
+
+  let releaseSearch3!: () => void
+  const search3Gate = new Promise<void>((resolve) => { releaseSearch3 = resolve })
+  let markSearch3Started!: () => void
+  const search3Started = new Promise<void>((resolve) => { markSearch3Started = resolve })
+
+  // The same real-bundle Subsonic surface as the specs above, with only the
+  // song-pagination response held back so the empty-library state is observable.
+  await page.route('**/rest/**', async (route) => {
+    const endpoint = new URL(route.request().url()).pathname.split('/').pop()
+    let extra: Record<string, unknown> = {}
+    if (endpoint === 'ping.view') extra = { serverVersion: '0.50.0' }
+    else if (endpoint === 'getScanStatus.view') extra = { scanStatus: { lastScan: '2026-01-01T00:00:00Z' } }
+    else if (endpoint === 'search3.view') {
+      markSearch3Started()
+      await search3Gate
+      extra = { searchResult3: { song: SONGS } }
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(subsonic(extra)),
+    })
+  })
+
+  const loading = page.locator('main').getByText('Loading library…', { exact: true })
+  try {
+    await page.getByRole('button', { name: 'Connect & Load Songs' }).click()
+    await search3Started
+
+    await page.getByRole('button', { name: 'Albums', exact: true }).click()
+    await expect(loading).toBeVisible()
+    await expect(page.getByText('No albums match the current filters', { exact: true })).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Artists', exact: true }).click()
+    await expect(loading).toBeVisible()
+    await expect(page.getByText('No artists match the current filters', { exact: true })).toHaveCount(0)
+  } finally {
+    // Always let the mocked request finish, including when an assertion fails.
+    releaseSearch3()
+  }
+
+  await page.getByRole('button', { name: 'Albums', exact: true }).click()
+  await expect(page.locator('[data-album="Album X"]')).toBeVisible({ timeout: 15_000 })
+  await expect(loading).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Artists', exact: true }).click()
+  await expect(page.locator('[data-artist="Artist A"]')).toBeVisible()
+  await expect(loading).toHaveCount(0)
+
+  // Control: once the library is nonempty, a filter with no matches keeps the
+  // existing no-match copy instead of being mistaken for the loading state.
+  const search = page.getByLabel('Fuzzy search tracks, artists, albums')
+  await search.fill('no-such-library-entry')
+  await expect(page.getByText('No artists match the current filters', { exact: true })).toBeVisible()
+  await expect(loading).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Albums', exact: true }).click()
+  await expect(page.getByText('No albums match the current filters', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(page.locator('[data-album="Album X"]')).toBeVisible()
+})
+

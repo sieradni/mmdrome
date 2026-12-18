@@ -26,4 +26,8 @@ test('D-03: both counters are included when either is present', () => {
 
 test('D-03: line degrades to dropped-only on older native builds', () => {
   assert.equal(formatRingSaturationLine({ dropped: 7 }), 'ring dropped 7')
+  assert.equal(
+    formatRingSaturationLine({ dropped: 7, coalescedDebug: undefined, debugEvictedForHeadroom: undefined }),
+    'ring dropped 7',
+  )
 })
