@@ -59,6 +59,13 @@
   let pushDiscardTarget = $state<string | null>(null)
   let pushDiscardBusy = $state(false)
 
+  // One derivation feeds both the visual fill and the progressbar semantics.
+  // The store remains the owner of the run's progress; no mirrored run state.
+  const pushProgressPct = $derived(
+    $pushState.total > 0 ? Math.round(($pushState.done / $pushState.total) * 100) : 0,
+  )
+  const pushProgressText = $derived(`${$pushState.done}/${$pushState.total} — ${$pushState.current}`)
+
   /** Single derivation of `pushBreakdown` from the live pending rows and
    *  probed tag cache, shared across open, detail-close, and per-row discard. */
   async function refreshPushBreakdown(): Promise<PushBreakdown> {
@@ -257,10 +264,18 @@
       <!-- Live progress lives in the section (the modal closes when
            the run starts) — bar + current row + cancel-between-rows. -->
       <div class="space-y-2">
-        <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
+        <div
+          class="h-1.5 w-full overflow-hidden rounded-full bg-surface-hover"
+          role="progressbar"
+          aria-label="Push progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pushProgressPct}
+          aria-valuetext={pushProgressText}
+        >
           <div
             class="h-full rounded-full bg-primary transition-all"
-            style="width: {$pushState.total > 0 ? Math.round(($pushState.done / $pushState.total) * 100) : 0}%"
+            style="width: {pushProgressPct}%"
           ></div>
         </div>
         <p class="text-sm text-muted">{$pushState.current}</p>
@@ -271,9 +286,16 @@
         >{$pushState.cancelRequested ? 'Cancelling…' : 'Cancel push'}</button>
       </div>
     {/if}
-    {#if syncResult}
-      <p class="text-sm text-muted">{syncResult}</p>
-    {/if}
+    <!-- Keep the live region mounted: inserting a status only when a result
+         exists does not reliably announce the first completion to assistive
+         technology. The empty region has no visible copy or layout impact. -->
+    <p
+      data-testid="push-result"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      class="text-sm text-muted"
+    >{syncResult}</p>
     <PushReportPanel report={$lastPushReport} />
   </div>
 </section>

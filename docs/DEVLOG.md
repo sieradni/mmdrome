@@ -3034,3 +3034,9 @@ A cancelled Navidrome load is user intent, not a source failure. The shared empt
 The Now Playing loop button previously exposed its state only through color and an icon. `src/lib/loopLabel.ts` now derives `Toggle loop: off`, `Toggle loop: one`, and `Toggle loop: all`, and the button carries `aria-pressed` for active modes. The toggle cycle and playback behavior are unchanged. The existing user-shuffle browser spec now asserts the accessible name and pressed state at each step.
 
 **Verification:** `npm run check` — 0 errors / 0 warnings; `npm test` — 1872/1872; `npm run test:e2e` — 155/155; `npm run build` — successful with the existing warnings. Targeted loop-label tests passed 3/3 and the user-shuffle browser spec passed 3/3. No native/release files were changed; no release or deployment was performed.
+
+## 2026-12-19 — Push Changes progress accessibility
+
+`src/components/PushChangesSection.svelte` now derives the progress percentage and accessible value text from `pushState` once, using the same values for the visual fill and the `role="progressbar"` named `Push progress`. The bar exposes its 0–100 range, current value, and done/total/current-row text. The result is a persistent polite `role="status"` region (`data-testid="push-result"`), so completion and cancellation are announced without relying on conditional insertion. The existing percentage calculation, push writes, and between-rows cancellation behavior are unchanged. `tests/e2e/pushchanges.spec.ts` now covers the progress semantics and the cancelled result/progressbar removal.
+
+**Verification:** `npm run check` — 0 errors / 0 warnings; `npm test` — 1872/1872; `npm run test:e2e` — 155/155, including the targeted Push Changes spec at 9/9; `npm run build` — successful with the existing warnings. No native/release files were changed; no release or deployment was performed.

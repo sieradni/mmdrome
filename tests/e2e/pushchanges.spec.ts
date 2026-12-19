@@ -290,10 +290,23 @@ test('push shows a bucket breakdown with the track list, and cancelling mid-run 
   await page.getByRole('button', { name: 'Write to files' }).click()
   await expect(page.getByText('Starting…')).toBeVisible()
 
+  // The visual fill and its accessible progressbar share the same state.
+  const progress = page.getByRole('progressbar', { name: 'Push progress' })
+  await expect(progress).toBeVisible()
+  await expect(progress).toHaveAttribute('aria-valuemin', '0')
+  await expect(progress).toHaveAttribute('aria-valuemax', '100')
+  await expect(progress).toHaveAttribute('aria-valuenow', '0')
+  await expect(progress).toHaveAttribute('aria-valuetext', '0/0 — Starting…')
+
   // Cancel while row 1 is mid-flight.
   await page.getByRole('button', { name: 'Cancel push' }).click()
   await expect(page.getByText('Cancelling…')).toBeVisible()
-  await expect(page.getByText(/Push cancelled/)).toBeVisible({ timeout: 30_000 })
+  const result = page.getByTestId('push-result')
+  await expect(result).toHaveAttribute('role', 'status')
+  await expect(result).toHaveAttribute('aria-live', 'polite')
+  await expect(result).toContainText('Push cancelled')
+  await expect(result).toContainText('Pushed 1 track(s)')
+  await expect(page.getByRole('progressbar', { name: 'Push progress' })).toHaveCount(0)
 
   // Row 1 completed (never half-written); with only one pushable row there
   // is no row 2. The pushed file carries the POPM frame — the write really
