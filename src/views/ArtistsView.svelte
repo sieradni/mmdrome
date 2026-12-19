@@ -47,6 +47,7 @@
     loading: $navidromeConnection.checking || $navidromeLoadStatus.loading,
     connected: $navidromeConnection.connected,
     cached: $navidromeLoadStatus.cached,
+    cancelled: $navidromeLoadStatus.cancelled,
     error: $navidromeConnection.error ?? $navidromeLoadStatus.error,
     failure: $navidromeConnection.failure ?? $navidromeLoadStatus.failure,
   }))
@@ -419,6 +420,10 @@
       {#if emptyState.kind === 'loading'}
         <div class="px-4 py-12 text-center">
           <p role="status" class="text-xs text-muted">Loading library…</p>
+        </div>
+      {:else if emptyState.kind === 'cancelled'}
+        <div class="px-4 py-12 text-center">
+          <p role="status" class="text-xs text-muted">{emptyState.label}</p>
         </div>
       {:else if emptyState.kind === 'source-error'}
         <div class="px-4 py-12 text-center">

@@ -220,6 +220,7 @@
           failed: result.loadResult.failed,
           error: result.loadResult.error,
           cached: result.loadResult.cached,
+          cancelled: result.loadResult.cancelled,
           failure: result.loadResult.failure,
         })
       } catch (err) {
@@ -623,6 +624,7 @@
       navConnected: $navidromeConnection.connected,
       libraryEmpty: $library.length === 0,
       navCached: $navidromeLoadStatus.cached,
+      navCancelled: $navidromeLoadStatus.cancelled,
       navError: navFallback.error,
       navFailure: navFallback.failure,
       scanStatus: $metadataScanState.status,

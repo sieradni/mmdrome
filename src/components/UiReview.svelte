@@ -10,7 +10,7 @@
   let scenario = $state('scanning')
   let modalOpen = $state(true)
   let message = $state('')
-  const scenarios = ['idle', 'connecting', 'loading', 'scanning', 'pushing', 'cached']
+  const scenarios = ['idle', 'connecting', 'loading', 'scanning', 'pushing', 'cached', 'cancelled']
   // Synthetic artwork keeps the review offline and independent of credentials.
   const demoCover = (color: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" fill="${color}"/><circle cx="48" cy="48" r="30" fill="#fff" opacity=".15"/><circle cx="48" cy="48" r="13" fill="#111"/><circle cx="48" cy="48" r="3" fill="#ddd"/></svg>`)}`
   let discardTarget = $state<string | null>(null)
@@ -21,9 +21,11 @@
   ])
   let status = $derived.by(() => {
     const input: ActivityStatusInput = {
-      navChecking: scenario === 'connecting', navLoading: scenario === 'loading', navConnected: false,
+      navChecking: scenario === 'connecting', navLoading: scenario === 'loading', navConnected: scenario === 'cancelled',
       libraryEmpty: true,
-      navCached: scenario === 'cached', navError: scenario === 'cached' ? 'Unavailable' : undefined,
+      navCached: scenario === 'cached',
+      navCancelled: scenario === 'cancelled',
+      navError: scenario === 'cached' ? 'Unavailable' : scenario === 'cancelled' ? 'Load cancelled' : undefined,
       scanStatus: scenario === 'scanning' ? 'scanning' : 'idle', scanScanned: 42, scanTotal: 180,
       probeActive: false, probeDone: 0, probeRemaining: 0,
       pushActive: scenario === 'pushing', pushDone: 3, pushTotal: 12,

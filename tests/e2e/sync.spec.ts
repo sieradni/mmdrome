@@ -205,7 +205,26 @@ test('a cancelled load lands as honest copy (no resume button) and Connect & Loa
   await expect(page.getByText(/Load cancelled — your current library is unchanged/)).toBeVisible({ timeout: 10_000 })
   await expect(page.getByRole('button', { name: 'Resume load' })).toHaveCount(0)
 
+  const cancelledCopy = 'Load cancelled — Connect & Load Songs to retry'
+  for (const [tab, noMatch] of [
+    ['Songs', 'No songs match the current filters'],
+    ['Albums', 'No albums match the current filters'],
+    ['Artists', 'No artists match the current filters'],
+  ] as const) {
+    await page.getByRole('button', { name: tab, exact: true }).click()
+    await expect(page.locator('main').getByText(cancelledCopy, { exact: true })).toBeVisible()
+    await expect(page.getByText('Server unreachable', { exact: true })).toHaveCount(0)
+    await expect(page.getByText(noMatch, { exact: true })).toHaveCount(0)
+    await expect(
+      page.getByText('Your library is empty. Scan your music to get started.', { exact: true }),
+    ).toHaveCount(0)
+  }
+  const activity = page.getByTestId('app-activity-status')
+  await expect(activity).toContainText(cancelledCopy)
+  await expect(activity.locator('.animate-spin')).toHaveCount(0)
+
   // Re-run via the ordinary button: for a load, "resume" IS a fresh run.
+  await openSources(page)
   await page.getByRole('button', { name: 'Connect & Load Songs' }).click()
   await expect(page.getByText('Loaded 2 song(s), 0 failed')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/Load cancelled/)).toHaveCount(0)

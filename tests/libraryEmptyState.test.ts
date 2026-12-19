@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  CANCELLED_LOAD_LABEL,
   deriveLibraryEmptyState,
   sourceErrorLabel,
   type LibraryEmptyStateInput,
@@ -12,6 +13,7 @@ function baseInput(over: Partial<LibraryEmptyStateInput> = {}): LibraryEmptyStat
     loading: false,
     connected: false,
     cached: false,
+    cancelled: false,
     error: undefined,
     failure: undefined,
     ...over,
@@ -34,6 +36,30 @@ test('deriveLibraryEmptyState: loading keeps precedence for an empty library', (
   assert.deepEqual(
     deriveLibraryEmptyState(baseInput({ loading: true, error: 'Network error' })),
     { kind: 'loading' },
+  )
+})
+
+test('deriveLibraryEmptyState: a cancelled load is honest even after a connected ping or cached flag', () => {
+  for (const over of [
+    { cancelled: true, error: 'Load cancelled' },
+    { cancelled: true, error: 'Load cancelled', connected: true },
+    { cancelled: true, error: 'Load cancelled', cached: true },
+  ]) {
+    assert.deepEqual(
+      deriveLibraryEmptyState(baseInput(over)),
+      { kind: 'cancelled', label: CANCELLED_LOAD_LABEL },
+    )
+  }
+})
+
+test('deriveLibraryEmptyState: loading and nonempty content retain precedence over cancellation', () => {
+  assert.deepEqual(
+    deriveLibraryEmptyState(baseInput({ loading: true, cancelled: true, error: 'Load cancelled' })),
+    { kind: 'loading' },
+  )
+  assert.deepEqual(
+    deriveLibraryEmptyState(baseInput({ libraryEmpty: false, cancelled: true, error: 'Load cancelled' })),
+    { kind: 'content' },
   )
 })
 

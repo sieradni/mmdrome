@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { deriveActivityStatus, type ActivityStatusInput } from '../src/lib/activityStatus'
+import { CANCELLED_LOAD_LABEL } from '../src/lib/libraryEmptyState'
 
 function baseInput(over: Partial<ActivityStatusInput> = {}): ActivityStatusInput {
   return {
@@ -9,6 +10,7 @@ function baseInput(over: Partial<ActivityStatusInput> = {}): ActivityStatusInput
     navConnected: false,
     libraryEmpty: true,
     navCached: false,
+    navCancelled: false,
     navError: undefined,
     scanStatus: 'idle',
     scanScanned: 0,
@@ -137,6 +139,36 @@ test('deriveActivityStatus: loading keeps precedence over a no-cache source erro
   )
 })
 
+test('deriveActivityStatus: cancellation is not a source error after a connected ping or cached flag', () => {
+  for (const over of [
+    { navCancelled: true, navError: 'Load cancelled' },
+    { navCancelled: true, navError: 'Load cancelled', navConnected: true },
+    { navCancelled: true, navError: 'Load cancelled', navCached: true },
+  ]) {
+    assert.deepEqual(
+      deriveActivityStatus(baseInput(over)),
+      {
+        kind: 'cancelled',
+        label: CANCELLED_LOAD_LABEL,
+        progressPct: null,
+        targetTab: 'sources',
+      },
+    )
+  }
+})
+
+test('deriveActivityStatus: loading keeps precedence over a cancelled load', () => {
+  assert.deepEqual(
+    deriveActivityStatus(baseInput({ navLoading: true, navCancelled: true, navError: 'Load cancelled' })),
+    {
+      kind: 'loading-library',
+      label: 'Loading library…',
+      progressPct: null,
+      targetTab: 'sources',
+    },
+  )
+})
+
 test('deriveActivityStatus: an empty uncached library reports concise auth and unreachable source errors', () => {
   assert.deepEqual(
     deriveActivityStatus(baseInput({ navError: 'Wrong username or password', navFailure: 'auth' })),
@@ -178,11 +210,34 @@ test('deriveActivityStatus: source errors never hide active scan or probe progre
   assert.equal(probing?.progressPct, 40)
 })
 
+test('deriveActivityStatus: active scan and probe progress retain precedence over cancellation', () => {
+  const scanning = deriveActivityStatus(baseInput({
+    navCancelled: true,
+    navError: 'Load cancelled',
+    scanStatus: 'scanning',
+    scanScanned: 5,
+    scanTotal: 10,
+  }))
+  assert.equal(scanning?.kind, 'scanning')
+  assert.equal(scanning?.progressPct, 50)
+
+  const probing = deriveActivityStatus(baseInput({
+    navCancelled: true,
+    navError: 'Load cancelled',
+    probeActive: true,
+    probeDone: 2,
+    probeRemaining: 3,
+  }))
+  assert.equal(probing?.kind, 'probing')
+  assert.equal(probing?.progressPct, 40)
+})
+
 test('deriveActivityStatus: cached fallback, nonempty libraries, and connected state keep their existing behavior', () => {
   assert.equal(
     deriveActivityStatus(baseInput({ navCached: true, navError: 'Wrong username or password', navFailure: 'auth' }))?.kind,
     'cached-offline',
   )
   assert.equal(deriveActivityStatus(baseInput({ libraryEmpty: false, navError: 'Network error' })), null)
+  assert.equal(deriveActivityStatus(baseInput({ libraryEmpty: false, navCancelled: true, navError: 'Load cancelled' })), null)
   assert.equal(deriveActivityStatus(baseInput({ navConnected: true, navCached: true, navError: 'Network error' })), null)
 })
