@@ -27,7 +27,8 @@
           "date": "2026-12-19T07:18:54.126Z",
           "localizedDescription": "Honest empty, cancelled, and source-error library states; improved transport, loop, push, and navigation accessibility; occurrence-keyed preload segments; native offline failures counted once.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.7/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5320088
         },
         {
           "version": "1.12.6",
