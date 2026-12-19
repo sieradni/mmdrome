@@ -3046,3 +3046,9 @@ The Now Playing loop button previously exposed its state only through color and 
 The Now Playing preload strip previously keyed its each block by the raw track ID, although duplicate queue occurrences are legal. `src/App.svelte` now assigns each `PreloadSegment` an occurrence key through `entryIdAt`, and `src/components/PreloadSegments.svelte` keys the block by that value. The raw ID remains only for title and preload-entry lookup; no queue or playback policy changed. The new production-bundle regression in `tests/e2e/preloadsegments.spec.ts` reproduces the missing-strip failure before the fix and verifies both duplicate segments after it; the existing occurrence-helper suite also passes 9/9.
 
 **Verification:** `npm run check` — 0 errors / 0 warnings; `npm test` — 1872/1872; `npm run test:e2e` — 156/156; `npm run build` — successful with the existing warnings. Targeted preload-strip browser test passed 1/1. No native/release files were changed; no release or deployment was performed.
+
+## 2026-12-19 — bottom navigation current-page accessibility
+
+`src/App.svelte` now derives `aria-current="page"` directly from the existing bottom-navigation `view` state. The selected Songs, Albums, Artists, or Settings button exposes the current destination to assistive technology; every other tab has no `aria-current`, including while Downloads is open outside the tab list. Navigation roles, handlers, and visual behavior are unchanged. The new production-bundle spec in `tests/e2e/navigationA11y.spec.ts` covers the initial state, Albums, Downloads, and Settings; it failed before the attribute was added and passes afterward.
+
+**Verification:** `npm run check` — 0 errors / 0 warnings; `npm test` — 1872/1872; `npm run test:e2e` — 157/157; `npm run build` — successful with the existing warnings. Targeted navigation browser test passed 1/1. No native/release files were changed; no release or deployment was performed.

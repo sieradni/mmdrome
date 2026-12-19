@@ -823,6 +823,7 @@
           class="flex flex-1 flex-col items-center gap-1 py-3 text-xs font-medium transition-colors hover:text-primary"
           class:text-accent={view === tab.id}
           class:text-muted={view !== tab.id}
+          aria-current={view === tab.id ? 'page' : undefined}
         >
           <!-- Active tab = solid accent icon+text, nothing else. -->
           <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor">
