@@ -145,7 +145,9 @@ export function nextQueued(rows: OfflineRow[]): OfflineRow | null {
  * subscribers do not re-render.
  *
  * `failed` keeps `bytes` (a partial transfer is not a file) and increments the
- * attempt count; the UI offers a retry rather than looping by itself.
+ * attempt count; the UI offers a retry rather than looping by itself. A repeated
+ * terminal verdict with the same normalized error is a no-op: native executors
+ * emit the event and reject the promise, and both must not count one failure twice.
  */
 export function applyOfflineEvent(rows: Record<string, OfflineRow>, trackId: string, event: { type: 'start' | 'progress' | 'done' | 'failed'; bytes?: number; total?: number | null; error?: string }, now: number): Record<string, OfflineRow> {
   const row = rows[trackId]
@@ -166,6 +168,7 @@ export function applyOfflineEvent(rows: Record<string, OfflineRow>, trackId: str
     }
     case 'failed': {
       const message = event.error?.trim() || 'Download failed'
+      if (row.state === 'failed' && row.lastError === message) return rows
       return { ...rows, [trackId]: { ...row, state: 'failed', attempts: row.attempts + 1, lastError: message } }
     }
   }

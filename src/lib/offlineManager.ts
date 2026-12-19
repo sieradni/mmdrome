@@ -244,12 +244,8 @@ async function runOne(row: OfflineRow): Promise<void> {
         return
       }
       const message = event.error
-      void persist({
-        ...(get(offlineRows)[row.trackId] ?? row),
-        state: 'failed',
-        attempts: row.attempts + 1,
-        lastError: message,
-      })
+      const failed = applyAndRead(row.trackId, { type: 'failed', error: message })
+      if (failed) void persist(failed)
       clearTransfer(row.trackId)
       void syncNativeOfflinePins()
       offlineNotice.set(message)

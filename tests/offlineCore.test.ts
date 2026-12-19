@@ -184,6 +184,26 @@ test('applyOfflineEvent: start/done/failed transitions, unknown ids are no-ops',
   assert.equal(applyOfflineEvent(done, 'a', { type: 'progress', bytes: 9 }, 60), done)
 })
 
+test('applyOfflineEvent: a duplicate native failure is idempotent, but a real retry increments', () => {
+  const queued: Record<string, OfflineRow> = { a: row('a', { state: 'queued' }) }
+  const started = applyOfflineEvent(queued, 'a', { type: 'start' }, 20)
+  const failed = applyOfflineEvent(started, 'a', { type: 'failed', error: ' network ' }, 30)
+  assert.equal(failed.a.attempts, 1)
+
+  // Native emits `failed` and then rejects the download promise with the same
+  // verdict. The second application must not count that physical failure twice.
+  const duplicate = applyOfflineEvent(failed, 'a', { type: 'failed', error: 'network' }, 40)
+  assert.equal(duplicate, failed)
+  assert.equal(duplicate.a.attempts, 1)
+
+  // A real retry starts a new transfer, clears the old error, and fails again.
+  const retryStarted = applyOfflineEvent(duplicate, 'a', { type: 'start' }, 50)
+  assert.equal(retryStarted.a.state, 'downloading')
+  assert.equal(retryStarted.a.lastError, undefined)
+  const secondFailure = applyOfflineEvent(retryStarted, 'a', { type: 'failed', error: 'network' }, 60)
+  assert.equal(secondFailure.a.attempts, 2, 'a genuine retry still consumes another attempt')
+})
+
 test('planOfflineAdvance: online never skips, offline skips to the next available row', () => {
   const combined = ['a', 'b', 'c', 'd']
   const available = new Set(['c'])

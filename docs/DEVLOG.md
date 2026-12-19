@@ -3052,3 +3052,9 @@ The Now Playing preload strip previously keyed its each block by the raw track I
 `src/App.svelte` now derives `aria-current="page"` directly from the existing bottom-navigation `view` state. The selected Songs, Albums, Artists, or Settings button exposes the current destination to assistive technology; every other tab has no `aria-current`, including while Downloads is open outside the tab list. Navigation roles, handlers, and visual behavior are unchanged. The new production-bundle spec in `tests/e2e/navigationA11y.spec.ts` covers the initial state, Albums, Downloads, and Settings; it failed before the attribute was added and passes afterward.
 
 **Verification:** `npm run check` — 0 errors / 0 warnings; `npm test` — 1872/1872; `npm run test:e2e` — 157/157; `npm run build` — successful with the existing warnings. Targeted navigation browser test passed 1/1. No native/release files were changed; no release or deployment was performed.
+
+## 2026-12-19 — native offline-download failure idempotence
+
+A native offline download could consume two retry attempts for one physical failure: `nativeDownloadExecutor` emits a `failed` event and then rejects its promise, while `offlineManager` applied the failure in both paths. `applyOfflineEvent` now treats a repeated failed verdict with the same normalized error as a no-op, and the manager's failed-event branch uses the same `applyAndRead` + `persist` path as the rejection branch. Genuine retries still increment attempts through `start`. The new coverage in `tests/offlineCore.test.ts` models the native event-plus-rejection sequence and verifies the subsequent retry.
+
+**Verification:** `npm run check` — 0 errors / 0 warnings; targeted offline-core tests — 20/20; `npm test` — 1873/1873; `npm run test:e2e` — 157/157; `npm run build` — successful with the existing warnings. No native/release files were changed; no release or deployment was performed.
