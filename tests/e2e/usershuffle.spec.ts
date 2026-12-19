@@ -304,9 +304,15 @@ test('a repeat-all pass that finishes its last song re-enters shuffled and never
   await expect.poll(async () => (await persistedQueue(page)).userQueue.length).toBe(4)
 
   await page.getByTestId('mini-player').click()
-  const loop = page.getByRole('button', { name: 'Toggle loop' })
+  const loop = page.getByRole('button', { name: /Toggle loop/ })
+  await expect(loop).toHaveAttribute('aria-label', 'Toggle loop: off')
+  await expect(loop).toHaveAttribute('aria-pressed', 'false')
   await loop.click() // none → one
+  await expect(loop).toHaveAttribute('aria-label', 'Toggle loop: one')
+  await expect(loop).toHaveAttribute('aria-pressed', 'true')
   await loop.click() // one  → all
+  await expect(loop).toHaveAttribute('aria-label', 'Toggle loop: all')
+  await expect(loop).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => settingValue<string>(page, 'loopMode')).toBe('all')
 
   // ── The auto tail must be OUT of the way: otherwise the row after the last
