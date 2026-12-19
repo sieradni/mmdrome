@@ -8,7 +8,7 @@ import { expect, type Page } from '@playwright/test'
  * error-racing subtlety (settling the rejection promise so a late error can't
  * become an unhandled rejection) is easy to get wrong when duplicated.
  */
-export async function bootApp(page: Page, opts: { beforeReady?: () => Promise<void> } = {}): Promise<void> {
+export async function bootApp(page: Page, opts: { beforeReady?: () => Promise<void>; waitUntil?: 'domcontentloaded' | 'networkidle' } = {}): Promise<void> {
   const errors: string[] = []
   let onFirstError: (err: Error) => void = () => {}
   const firstError = new Promise<never>((_resolve, reject) => {
@@ -30,7 +30,7 @@ export async function bootApp(page: Page, opts: { beforeReady?: () => Promise<vo
     onFirstError(new Error(`pageerror during boot: ${err.message}`))
   })
 
-  await page.goto('/mmdrome/', { waitUntil: 'networkidle' })
+  await page.goto('/mmdrome/', { waitUntil: opts.waitUntil ?? 'networkidle' })
   if (opts.beforeReady) await opts.beforeReady()
 
   await Promise.race([

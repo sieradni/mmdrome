@@ -124,9 +124,9 @@ export interface NavidromeLoadResult {
    *  (absent on a load that succeeded or only reused cache). */
   failure?: ConnectFailure
   /** True when the load ended because the user cancelled it. A cancelled load
-   *  NEVER applies a partial page-set (the library is untouched), so resuming
-   *  is simply re-running the load — the UI's Resume-load affordance does
-   *  exactly that. */
+   *  NEVER applies a partial page-set (the library is untouched), so retrying
+   *  is simply re-running the load through the existing Connect & Load Songs
+   *  action; there is no separate Resume button. */
   cancelled?: boolean
 }
 

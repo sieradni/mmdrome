@@ -81,6 +81,37 @@ async function mockFailedFirstLoad(page: Page, failure: 'auth' | 'unreachable'):
   })
 }
 
+/** Hold song pagination so a test can cancel while a partial result is in
+ *  flight. The gate is released by the caller in finally. */
+async function mockDelayedSearch3(page: Page, songs: typeof SONGS = SONGS): Promise<{
+  started: Promise<void>
+  release: () => void
+}> {
+  let releaseSearch3!: () => void
+  const search3Gate = new Promise<void>((resolve) => { releaseSearch3 = resolve })
+  let markSearch3Started!: () => void
+  const search3Started = new Promise<void>((resolve) => { markSearch3Started = resolve })
+
+  await page.route('**/rest/**', async (route) => {
+    const endpoint = new URL(route.request().url()).pathname.split('/').pop()
+    let extra: Record<string, unknown> = {}
+    if (endpoint === 'ping.view') extra = { serverVersion: '0.50.0' }
+    else if (endpoint === 'getScanStatus.view') extra = { scanStatus: { lastScan: '2026-01-01T00:00:00Z' } }
+    else if (endpoint === 'search3.view') {
+      markSearch3Started()
+      await search3Gate
+      extra = { searchResult3: { song: songs } }
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(subsonic(extra)),
+    })
+  })
+
+  return { started: search3Started, release: releaseSearch3 }
+}
+
 test('Connect & Load seeds the library from a mocked Subsonic server', async ({ page }) => {
   await bootApp(page)
   await openSources(page)
@@ -357,5 +388,77 @@ test('a connected empty catalog shows the empty-library state in every library v
     await expect(page.locator('main').getByText(emptyCopy, { exact: true })).toBeVisible()
     await expect(page.getByText(noMatch, { exact: true })).toHaveCount(0)
   }
+})
+
+test('boot auto-connect cancellation never applies a partial page-set', async ({ page }) => {
+  await bootApp(page)
+  await openSources(page)
+  await fillCredentials(page)
+  await mockOnline(page)
+  // Test Connection commits the credentials without loading a library, so the
+  // following boot has an empty library and must exercise auto-connect.
+  await page.getByRole('button', { name: 'Test Connection' }).first().click()
+  await expect(page.getByText('Connected (0.50.0)')).toBeVisible()
+
+  const delayed = await mockDelayedSearch3(page)
+  try {
+    await bootApp(page, {
+      waitUntil: 'domcontentloaded',
+      beforeReady: async () => {
+        await delayed.started
+        await openSources(page)
+        try {
+          await page.getByRole('button', { name: 'Stop loading — your current library stays unchanged' }).click()
+        } finally {
+          delayed.release()
+        }
+      },
+    })
+  } finally {
+    delayed.release()
+  }
+
+  await expect(page.locator('[data-app-ready]')).toBeAttached()
+  await expect(page.getByText('Load cancelled — your current library is unchanged')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Resume load' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Songs', exact: true }).click()
+  const cancelledCopy = 'Load cancelled — Connect & Load Songs to retry'
+  await expect(page.locator('main').getByText(cancelledCopy, { exact: true })).toBeVisible()
+  await expect(page.getByText('Song One', { exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('app-activity-status')).toContainText(cancelledCopy)
+})
+
+test('a cancelled refresh keeps an existing cached library visible', async ({ page }) => {
+  await bootApp(page)
+  await openSources(page)
+  await fillCredentials(page)
+  await mockOnline(page)
+  await page.getByRole('button', { name: 'Connect & Load Songs' }).click()
+  await expect(page.getByText('Loaded 2 song(s), 0 failed')).toBeVisible()
+
+  const delayed = await mockDelayedSearch3(page)
+  try {
+    // forceRefresh reaches pagination even though the cache is valid. The
+    // existing in-memory library must survive cancellation.
+    await page.getByRole('button', { name: 'Connect & Load Songs' }).click()
+    await delayed.started
+    await page.getByRole('button', { name: 'Stop loading — your current library stays unchanged' }).click()
+  } finally {
+    delayed.release()
+  }
+
+  await expect(page.getByText('Load cancelled — your current library is unchanged')).toBeVisible()
+  const cancelledCopy = 'Load cancelled — Connect & Load Songs to retry'
+  for (const [tab, expected] of [
+    ['Songs', 'Song One'],
+    ['Albums', 'Album X'],
+    ['Artists', 'Artist A'],
+  ] as const) {
+    await page.getByRole('button', { name: tab, exact: true }).click()
+    await expect(page.locator('main').getByText(expected, { exact: true })).toBeVisible()
+    await expect(page.locator('main').getByText(cancelledCopy, { exact: true })).toHaveCount(0)
+  }
+  await expect(page.getByTestId('app-activity-status')).toHaveCount(0)
 })
 
