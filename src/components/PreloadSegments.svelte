@@ -2,6 +2,8 @@
   import type { PreloadEntry } from '$lib/loadStatus'
 
   export interface PreloadSegment {
+    /** Occurrence identity; raw track ids may repeat in the queue. */
+    key: string
     id: string
     title: string
     entry?: PreloadEntry
@@ -27,7 +29,7 @@
     role="img"
     aria-label={`${cachedCount} of ${segments.length} upcoming tracks downloaded`}
   >
-    {#each segments as s (s.id)}
+    {#each segments as s (s.key)}
       <div
         title={s.title}
         class="relative h-1 flex-1 overflow-hidden rounded-full bg-white/10"

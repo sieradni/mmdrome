@@ -56,6 +56,7 @@
   import { currentLoadedFraction } from './lib/loadStatus'
   import { setupBufferMonitor } from './lib/bufferMonitor'
   import { advanceTargetIndex } from './lib/queueMutation'
+  import { entryIdAt } from './lib/queueOccurrence'
   import { transportToggleLabel } from './lib/transportLabels'
   import { loopToggleLabel } from './lib/loopLabel'
   import type { Track } from './stores/appState'
@@ -567,7 +568,8 @@
     if (idx < 0 || idx >= ids.length) return []
     const entries = $preloadEntries
     const byId = new Map($library.map((t) => [t.trackId, t] as const))
-    return ids.slice(idx, idx + Math.min(n, 5)).map((id) => ({
+    return ids.slice(idx, idx + Math.min(n, 5)).map((id, offset) => ({
+      key: entryIdAt(q.userQueue, q.autoQueue, idx + offset)!,
       id,
       title: byId.get(id)?.title ?? id,
       entry: entries[id],
