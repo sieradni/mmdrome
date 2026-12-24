@@ -6,8 +6,9 @@ export interface ServiceWorkerBuild {
   files: string[]
 }
 
-export function selectShellFiles(assets: string[]): string[]
+export function onlineOnlyChunks(bundle: Record<string, { type: string; moduleIds?: string[] }>): string[]
+export function selectShellFiles(assets: string[], excluded?: string[]): string[]
 export function entryScript(html: string): string
 export function injectBuild(source: string, build: ServiceWorkerBuild): string
-export function writeServiceWorker(outDir: string): void
+export function writeServiceWorker(outDir: string, excluded?: string[]): void
 export function serviceWorkerManifest(): Plugin

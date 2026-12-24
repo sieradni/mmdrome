@@ -17,15 +17,28 @@ const STATIC_FILES = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'sou
  *  first time it is actually displayed. */
 const DEFAULT_FONT = /^space-grotesk-latin-wght-normal-.*\.woff2$/
 
+/** Kept out of the shell: the largest dependency, useful only while talking to
+ *  a WebDAV server. Its chunks are recognised by what they contain, because
+ *  the bundler names them after files inside the package. */
+const ONLINE_ONLY = '/node_modules/taglib-wasm/'
+
 const MARKER = /^const BUILD = \{[^\n]*\}$/m
 
+/** @param {Record<string, { type: string, moduleIds?: string[] }>} bundle
+ *  @returns {string[]} names inside `assets/` */
+export function onlineOnlyChunks(bundle) {
+  return Object.entries(bundle)
+    .filter(([, output]) => output.moduleIds?.some((id) => id.replace(/\\/g, '/').includes(ONLINE_ONLY)))
+    .map(([file]) => file.replace(/^assets\//, ''))
+}
+
 /**
- * Every script and stylesheet, minus the tag library: it is the largest chunk
- * and only useful while talking to a WebDAV server.
+ * Every script and stylesheet the app can run without a server.
  * @param {string[]} assets file names inside `assets/`
+ * @param {string[]} [excluded]
  */
-export function selectShellFiles(assets) {
-  const code = assets.filter((name) => /\.(js|css)$/.test(name) && !name.startsWith('taglib'))
+export function selectShellFiles(assets, excluded = []) {
+  const code = assets.filter((name) => /\.(js|css)$/.test(name) && !excluded.includes(name))
   const font = assets.filter((name) => DEFAULT_FONT.test(name))
   if (font.length !== 1) throw new Error(`service worker: expected one default font file, found ${font.length}`)
   return [...STATIC_FILES, ...[...code, ...font].sort().map((name) => `assets/${name}`)]
@@ -45,11 +58,11 @@ export function injectBuild(source, build) {
   return source.replace(MARKER, () => `const BUILD = ${JSON.stringify(build)}`)
 }
 
-/** @param {string} outDir */
-export function writeServiceWorker(outDir) {
+/** @param {string} outDir @param {string[]} [excluded] */
+export function writeServiceWorker(outDir, excluded) {
   const worker = join(outDir, 'sw.js')
   const source = readFileSync(worker, 'utf8')
-  const files = selectShellFiles(readdirSync(join(outDir, 'assets')))
+  const files = selectShellFiles(readdirSync(join(outDir, 'assets')), excluded)
   const hash = createHash('sha256').update(source)
   for (const file of files) hash.update(file).update(readFileSync(join(outDir, file)))
   const entry = entryScript(readFileSync(join(outDir, 'index.html'), 'utf8'))
@@ -60,6 +73,8 @@ export function writeServiceWorker(outDir) {
 export function serviceWorkerManifest() {
   let outDir = 'dist'
   let failed = false
+  /** @type {string[]} */
+  let excluded = []
   return {
     name: 'mmdrome:service-worker-manifest',
     apply: 'build',
@@ -69,10 +84,14 @@ export function serviceWorkerManifest() {
     buildEnd(error) {
       failed = Boolean(error)
     },
+    generateBundle(_options, bundle) {
+      excluded = onlineOnlyChunks(bundle)
+      if (excluded.length === 0) this.error('service worker: no tag library chunk found to leave out of the shell')
+    },
     // After the public directory (sw.js itself) has been copied.
     closeBundle() {
       if (failed || !existsSync(join(outDir, 'sw.js'))) return
-      writeServiceWorker(outDir)
+      writeServiceWorker(outDir, excluded)
     },
   }
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { entryScript, injectBuild, selectShellFiles } from '../scripts/swManifest.mjs'
+import { entryScript, injectBuild, onlineOnlyChunks, selectShellFiles } from '../scripts/swManifest.mjs'
 
 const ASSETS = [
   'App-B3.js',
@@ -16,7 +16,7 @@ const ASSETS = [
 ]
 
 test('the shell is every script and stylesheet plus the default font, without the tag library', () => {
-  const files = selectShellFiles(ASSETS)
+  const files = selectShellFiles(ASSETS, ['taglib-wrapper-XD.js'])
   for (const needed of ['index.html', 'manifest.webmanifest', 'soundtouch-processor.js', 'eq-processor.js']) {
     assert.ok(files.includes(needed), needed)
   }
@@ -29,6 +29,17 @@ test('the shell is every script and stylesheet plus the default font, without th
       'assets/index-Dv.css',
       'assets/space-grotesk-latin-wght-normal-Bh.woff2',
     ],
+  )
+})
+
+test('chunks of the tag library are recognised by content, whatever the bundler named them', () => {
+  assert.deepEqual(
+    onlineOnlyChunks({
+      'assets/index.browser-R3.js': { type: 'chunk', moduleIds: ['C:\\app\\node_modules\\taglib-wasm\\dist\\index.browser.js'] },
+      'assets/App-B3.js': { type: 'chunk', moduleIds: ['/app/src/App.svelte'] },
+      'assets/App-CR.css': { type: 'asset' },
+    }),
+    ['index.browser-R3.js'],
   )
 })
 

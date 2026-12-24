@@ -1,15 +1,19 @@
-import { TagLib } from "taglib-wasm"
+import type { TagLib } from 'taglib-wasm'
 
-let instance: TagLib | null = null
-let initPromise: Promise<TagLib> | null = null
+let loading: Promise<TagLib> | null = null
 
-export async function getTagLib(): Promise<TagLib> {
-  if (instance) return instance
-  if (!initPromise) {
-    initPromise = TagLib.initialize().then((inst) => {
-      instance = inst
-      return inst
+/**
+ * The tag library, loaded by the first file read or write. It is a large
+ * WebAssembly download that only WebDAV work needs, so nothing may request it
+ * at boot. A failed load (no connection) is forgotten, so the next caller
+ * tries again instead of inheriting the failure for the whole session.
+ */
+export function getTagLib(): Promise<TagLib> {
+  loading ??= import('taglib-wasm')
+    .then(({ TagLib }) => TagLib.initialize())
+    .catch((err: unknown) => {
+      loading = null
+      throw err
     })
-  }
-  return initPromise
+  return loading
 }

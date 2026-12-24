@@ -18,7 +18,6 @@
   import { playbackManager } from './lib/playbackManager'
   import { audioManager } from './lib/audioManager'
   import { engine } from './lib/engineFacade'
-  import { getTagLib } from './lib/taglibSingleton'
   import { initNetworkMode, effectiveLowData } from './lib/networkMode'
   import { ensureFormatProbe } from './lib/formatProbe'
   import { installGlobalDebugCatches } from './lib/debugLog'
@@ -269,7 +268,6 @@
         console.warn('[offline] init failed:', err)
       })
 
-    getTagLib()
     await playbackManager.init()
 
     // EQ → engine LAST: the manager's init engaged the native engine and the

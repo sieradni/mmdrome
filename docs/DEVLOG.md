@@ -3068,3 +3068,7 @@ A native offline download could consume two retry attempts for one physical fail
 **What shipped.** The worker now owns the app shell and nothing else. `scripts/swManifest.mjs` (a Vite plugin) writes the build's file list and a content-derived version into `sw.js`; install is atomic, and refuses an `index.html` that does not reference this build's entry script (a CDN can publish the two out of order). Cleanup matches on the shell name prefix, so an unknown cache is kept by construction rather than by remembering to list it. One previous shell is retained because a page opened before the update still lazy-loads old chunks the host no longer serves. Navigation is network-first with a 3 s limit; `/assets/` is cache-first because the names are content hashes. The precache dropped the 818 KB and 260 KB icons, which only the installer needs.
 
 **Not verified.** Safari and an installed iOS PWA. The specs run Chromium.
+
+## 2026-12-23 — The tag library loads when a file is read, not at boot
+
+`App.svelte` called `getTagLib()` on every start, so a user without WebDAV downloaded 684 KB of WebAssembly (229 KB compressed) for nothing. The three real callers already await it. The package is now a dynamic import too, which moved 38 KB out of the main chunk, and a failed load is no longer cached: the old singleton kept the rejected promise, so one offline start disabled every tag read and write until a reload. Pinned by `tests/taglibSingleton.test.ts` and the network assertion in `tests/e2e/smoke.spec.ts`.
