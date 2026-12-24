@@ -128,7 +128,7 @@ test('queue: a fling followed by immediate close-and-reopen stays clean', async 
   const n = Math.min(await addButtons.count(), 50)
   for (let i = 0; i < n; i++) await addButtons.nth(i).click()
 
-  await page.locator('div.ui-island[role="button"]').first().click()
+  await page.getByTestId('mini-player').click()
   await page.getByRole('button', { name: 'Open queue' }).click()
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })
   await page.waitForTimeout(600)

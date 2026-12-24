@@ -29,7 +29,7 @@ const rows = (page: Page) => page.locator('main [data-track-id]')
 const menu = (page: Page) => page.getByRole('menu', { name: 'Track actions' })
 
 async function openQueue(page: Page): Promise<void> {
-  await page.locator('div.ui-island[role="button"]').first().click()
+  await page.getByTestId('mini-player').click()
   await page.getByRole('button', { name: 'Open queue' }).click()
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })
 }

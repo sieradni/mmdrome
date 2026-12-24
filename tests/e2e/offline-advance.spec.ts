@@ -25,7 +25,7 @@ import { openSettingsSection } from './libraryHarness'
  *
  * Note on the transport click: the app renders a SECOND "Next track" button
  * inside the (closed, off-screen) NowPlaying overlay BEFORE the mini bar in
- * the DOM, so the mini-bar button is scoped via its `div[role=button]`
+ * the DOM, so the mini-bar button is scoped via its `mini-player`
  * ancestor (a naive `.first()` clicks into the overlay's backdrop instead).
  */
 
@@ -241,7 +241,7 @@ async function bootAndPlay(page: Page, preloadCount: number): Promise<void> {
  *  (which renders earlier in the DOM and swallows plain `.first()` clicks). */
 function miniNext(page: Page) {
   return page
-    .locator('div[role="button"]', { has: page.getByRole('button', { name: 'Next track' }) })
+    .getByTestId('mini-player')
     .getByRole('button', { name: 'Next track' })
 }
 

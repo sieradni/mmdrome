@@ -3095,3 +3095,16 @@ The boot awaited the whole Navidrome load before starting playback, although the
 - `fetchText` times out on 30 s of *silence*, over the whole body. A total limit would have cut off a large page on a slow link.
 
 The review also proposed a shorter ping timeout. It is still 30 s on purpose: nothing waits for it any more, nothing retries after it, and a server waking from sleep would be declared unreachable for the whole session.
+
+## 2026-12-23c — One navigation stack: Back, Escape, focus
+
+Screens were independent booleans in `App.svelte` plus private state in three views, and none of it was in the browser history: Back from the queue, an album or a settings section left the app. Escape did nothing on the player, 24 of 45 Tab stops with the player open were behind it, and Enter on the mini player's Pause button paused *and* opened the player.
+
+- `src/lib/navigationCore.ts` (pure): the stack of pages and layers. It starts at Songs, so Back from any tab goes there before leaving the app.
+- `src/lib/navigation.ts`: the store is the truth and changes at once; history follows. **Every history entry carries the whole stack it stands for**, so Back, Forward and entries from before a reload need no other bookkeeping. `history.go` is asynchronous: a change made while one is under way waits for it (`traversing`), and `sync` then applies the difference. Do not call `history.*` anywhere else.
+- The open album, artist and settings section belong to navigation and reach the views as props. A tab still reopens what was open when the user left it for another tab; going Back out of it forgets it, and pressing the current tab goes to its first page.
+- Back first puts away a menu, popover, dialog or selection (`dismissOverlay` in `App.svelte`); the declined move is undone by the same `sync`.
+- What a layer covers is `inert`. Focus moves into a layer when it opens and back to what opened it when it closes.
+- The mini player is a plain container with one real button stretched over it; the transport buttons are siblings. **Specs select it by `data-testid="mini-player"`**, not by its markup.
+
+A reload still starts at Songs. Restoring a deeper screen would reopen a player with no track in it.

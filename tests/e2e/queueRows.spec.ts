@@ -54,7 +54,7 @@ async function bootBig(page: Page): Promise<void> {
 }
 
 async function openQueue(page: Page): Promise<void> {
-  await page.locator('div.ui-island[role="button"]').first().click()
+  await page.getByTestId('mini-player').click()
   await page.getByRole('button', { name: 'Open queue' }).click()
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })
   await page.waitForTimeout(600)
@@ -67,7 +67,7 @@ function homeMiniTitle(page: Page): Promise<string> {
   return page.evaluate(() => {
     const island = document.querySelector('main + generic, body') // fallback
     void island
-    const buttons = document.querySelectorAll('div.ui-island[role="button"]')
+    const buttons = document.querySelectorAll('[data-testid="mini-player"]')
     const el = buttons[0]
     // The mini-bar title is a <p class="truncate ..."> (App.svelte); keep
     // the same text shape for the equality assertion.
@@ -243,7 +243,7 @@ test('the empty island navigates to Now Playing', async ({ page }) => {
   // No playback: open the queue via the empty-state guard (the idle mini
   // tap opens the queue), then tap the pinned EMPTY island at the top of
   // the queue overlay ("Not playing").
-  await page.locator('div.ui-island[role="button"]').first().click()
+  await page.getByTestId('mini-player').click()
   await page.getByRole('button', { name: 'Open queue' }).click()
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })
   await page.waitForTimeout(400)

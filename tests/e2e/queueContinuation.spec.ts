@@ -11,7 +11,7 @@ test('shuffle plays every eligible song before recycling and keeps the active ro
     albumId: 'continuation-album', path: `Music/Test/Track ${i}.mp3`,
   })))
   await page.locator('[data-track-id]').first().click()
-  const mini = page.locator('div.ui-island[role="button"]').first()
+  const mini = page.getByTestId('mini-player')
   await expect(mini).toContainText('Continuation')
   await mini.click()
   await page.getByRole('button', { name: 'Toggle shuffle' }).click()
@@ -34,7 +34,7 @@ test('shuffle plays every eligible song before recycling and keeps the active ro
   })
   const first = await queueState()
   const heard = new Set([first.userQueue[first.activeIndex]])
-  const next = page.locator('div[role="button"]', { has: page.getByRole('button', { name: 'Next track' }) }).getByRole('button', { name: 'Next track' })
+  const next = page.getByTestId('mini-player').getByRole('button', { name: 'Next track' })
   for (let step = 0; step < size * 2; step++) {
     const before = await queueState()
     const target = before.autoQueue[0]

@@ -32,7 +32,7 @@ async function openQueue(page: Page): Promise<void> {
 /** Opens the queue from the ACTIVE mini-player bar (the idle `openQueue`
  *  helper taps the "Not playing" empty state instead). */
 async function openQueueFromMiniBar(page: Page): Promise<void> {
-  await page.locator('div.ui-island[role="button"]').first().click()
+  await page.getByTestId('mini-player').click()
   await page.getByRole('button', { name: 'Open queue' }).click()
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })
 }

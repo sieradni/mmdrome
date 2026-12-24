@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { library, metadataCache, autoQueueScope, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
-  import { saveViewState, restoreViewState } from '../lib/viewState'
+  import { restoreViewState } from '../lib/viewState'
+  import { navigate } from '../lib/navigation'
   import { ESTIMATED_ROW_H, computeWindow, endOffsetPx, scrollTopForIndex, startOffsetPx } from '../lib/virtualWindow'
   import { computeGridWindow, endGapPx, gridCellCssPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
@@ -27,7 +28,8 @@
   import { selection, syncSelectionOrder } from '../stores/selectionStore'
   import SelectionBar from '../components/SelectionBar.svelte'
 
-  let { searchQuery = '' }: { searchQuery?: string } = $props()
+  /** `openKey` is the `albumCore` key of the open album; navigation owns it. */
+  let { searchQuery = '', openKey }: { searchQuery?: string; openKey?: string } = $props()
 
   /** The active query's tokens — empty when not searching (plain render). */
   let searchTokens = $derived(parseSearchQuery(searchQuery))
@@ -40,8 +42,7 @@
 
   const viewName = 'albums'
 
-  /** `albumCore` key of the open album. */
-  let selectedKey = $state<string | null>(null)
+  let selectedKey = $derived(openKey ?? null)
   let detailsTrack: Track | null = $state(null)
 
   let emptyState = $derived(deriveLibraryEmptyState({
@@ -169,7 +170,7 @@
   // The open album left the library (rescan, server id migration): the grid is
   // the honest place to be. An empty library is one that has not loaded yet.
   $effect(() => {
-    if (selectedKey && $library.length > 0 && !selectedAlbum) selectedKey = null
+    if (selectedKey && $library.length > 0 && !selectedAlbum) navigate.drop({ at: 'albums', open: selectedKey })
   })
 
   let scrollContainer = $state<HTMLDivElement | null>(null)
@@ -260,13 +261,6 @@
     detailMachine.deriveNow()
   })
 
-  let ready = $state(false)
-
-  $effect(() => {
-    if (!ready) return
-    saveViewState(viewName, { selectedKey })
-  })
-
   let scrollRestorePending = $state(false)
 
   // Re-arm the scroll restore when the list branch remounts after a detail view
@@ -345,12 +339,7 @@
   }
 
   onMount(() => {
-    const saved = restoreViewState<{ selectedKey?: string | null }>(viewName)
-    if (saved) {
-      selectedKey = saved.selectedKey ?? null
-    }
-    ready = true
-    if (saved) scrollRestorePending = true
+    scrollRestorePending = restoreViewState(viewName) !== null
   })
 
 </script>
@@ -358,7 +347,7 @@
 {#if selectedKey}
   <div class="relative flex h-full flex-col">
     <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2">
-      <button onclick={() => selectedKey = null} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
+      <button onclick={navigate.back} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
         <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
       </button>
       <div class="min-w-0" use:contextMenuTrigger={{ onOpen: openSelectedAlbumMenu }}>
@@ -401,7 +390,7 @@
       <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
         {#each renderedGroups as group (group.key)}
           <button
-            onclick={() => selectedKey = group.key}
+            onclick={() => navigate.to({ at: 'albums', open: group.key })}
             data-album={group.album}
             data-album-key={group.key}
             class="group text-left transition-transform hover:scale-[1.02]"

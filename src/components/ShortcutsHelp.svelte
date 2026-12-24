@@ -51,7 +51,7 @@
     {
       title: 'Dialogs',
       rows: [
-        ['Esc', 'Close the dialog, menu, or clear the selection'],
+        ['Esc', 'Close the dialog, menu, player, queue or options sheet, or clear the selection'],
         ['Tab / Shift+Tab', 'Move between dialog controls (trapped inside)'],
         ['?', 'Open this shortcuts sheet'],
       ],

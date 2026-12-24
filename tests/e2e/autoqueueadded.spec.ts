@@ -81,7 +81,7 @@ async function autoOrder(page: Page): Promise<(string | null)[]> {
 /** Opens the queue overlay (idle or active island). */
 async function openQueueOverlay(page: Page): Promise<void> {
   if (!(await page.getByRole('button', { name: 'Close queue' }).isVisible().catch(() => false))) {
-    await page.locator('div.ui-island[role="button"]').first().click()
+    await page.getByTestId('mini-player').click()
     await page.getByRole('button', { name: 'Open queue' }).click()
   }
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })

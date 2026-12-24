@@ -28,7 +28,7 @@ const SONGS = ['song1', 'song2', 'song3', 'song4'].map((id, i) => ({
 
 async function openQueue(page: Page): Promise<void> {
   if (!(await page.getByRole('button', { name: 'Close queue' }).isVisible().catch(() => false))) {
-    await page.locator('div.ui-island[role="button"]').first().click()
+    await page.getByTestId('mini-player').click()
     await page.getByRole('button', { name: 'Open queue' }).click()
   }
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })

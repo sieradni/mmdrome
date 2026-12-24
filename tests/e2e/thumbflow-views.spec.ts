@@ -103,8 +103,8 @@ test('Queue view: a long queue scrolls with bounded arming and loads where it la
   for (let i = 0; i < n; i++) await addButtons.nth(i).click()
 
   // 'Open queue' lives in the Now Playing overlay — the path is mini player
-  // (div[role=button].ui-island) → Now Playing → Open queue.
-  await page.locator('div.ui-island[role="button"]').first().click()
+  // (mini-player) → Now Playing → Open queue.
+  await page.getByTestId('mini-player').click()
   await page.getByRole('button', { name: 'Open queue' }).click()
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })
   await page.waitForTimeout(600)

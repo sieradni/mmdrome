@@ -114,9 +114,8 @@ test('artists grid windows the same way', async ({ page }) => {
   expect(cells).toBeLessThanOrEqual(90)
   await scrollToGridBottom(page)
   await page.waitForTimeout(400)
-  // Artists sort alphabetically — the last cell is the alphabetically last
-  // artist ("Artist 99"), NOT the highest index.
-  await expect(page.locator('[data-artist]').last()).toHaveAttribute('data-artist', 'Artist 99')
+  // Names sort with their numbers read as numbers, so the highest is last.
+  await expect(page.locator('[data-artist]').last()).toHaveAttribute('data-artist', 'Artist 209')
 })
 
 test('album detail track list windows its rows', async ({ page }) => {
