@@ -4,14 +4,37 @@
  *
  * A new setting gets its own convolver and is faded in, so a change never
  * clicks. While a fade runs only the latest request waits, which also keeps a
- * slider drag from compiling more than about fifteen settings a second.
+ * slider drag from compiling more than about twenty settings a second.
  */
 
 import type { EqImpulse } from './eqCompile'
 
-/** A new convolver starts empty. This lets most of its response build up first. */
-const WARM_UP_SECONDS = 0.02
 const FADE_SECONDS = 0.03
+/** What a new response may still miss when its fade starts: about 1 dB for the worst tone. */
+const MISSING = 0.1
+/** Very narrow bass filters ring for seconds. A change must not take that long to be heard. */
+const LONGEST_BUILD_UP_SECONDS = 0.3
+
+/**
+ * A convolver starts empty. This is how long it plays unheard until it sounds
+ * like its setting. Without the wait, narrow bass filters would sag on every
+ * change, also when it is another filter that is dragged.
+ */
+export function buildUpSeconds({ channels, sampleRate }: EqImpulse): number {
+  const samples = channels.map((response) => {
+    const total = response.reduce((sum, v) => sum + Math.abs(v), 0)
+    const allowed = MISSING * Math.min(1, total)
+    // A delay moves the loudest sample, and has to pass before anything is heard.
+    const loudest = response.reduce((best, v, i) => (Math.abs(v) > Math.abs(response[best]) ? i : best), 0)
+    let end = response.length
+    for (let missing = 0; end > loudest; end--) {
+      missing += Math.abs(response[end - 1])
+      if (missing > allowed) break
+    }
+    return Math.min(end, loudest + LONGEST_BUILD_UP_SECONDS * sampleRate)
+  })
+  return Math.max(...samples) / sampleRate
+}
 
 /** From the input to the output, with its own fader. */
 interface Path {
@@ -63,7 +86,7 @@ export class WebEqNode {
       this.close(from)
       return
     }
-    const start = this.ctx.currentTime + WARM_UP_SECONDS
+    const start = this.ctx.currentTime + (impulse ? buildUpSeconds(impulse) : 0)
     const end = start + FADE_SECONDS
     // Both carry the same song, so a straight fade keeps the level steady.
     from.fader.gain.setValueAtTime(1, start)

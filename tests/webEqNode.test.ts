@@ -4,7 +4,7 @@
 
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { WebEqNode } from '../src/lib/eq/webEqNode'
+import { WebEqNode, buildUpSeconds } from '../src/lib/eq/webEqNode'
 import type { EqImpulse } from '../src/lib/eq/eqCompile'
 
 class FakeParam {
@@ -103,9 +103,9 @@ test('a change fades across and then lets go of the old response', (t) => {
   const { ctx, node, paths } = setup(null)
   node.set(() => impulse(7))
   assert.deepEqual(paths(), ['wire', 7])
-  assert.deepEqual([...ctx.convolvers[0].outputs][0].gain.events, ['0@1.02', '→1@1.05'])
-  ctx.currentTime = 1.06
-  mock.timers.tick(51)
+  assert.deepEqual([...ctx.convolvers[0].outputs][0].gain.events, ['0@1.00', '→1@1.03'])
+  ctx.currentTime = 1.04
+  mock.timers.tick(31)
   assert.deepEqual(paths(), [7])
 })
 
@@ -117,12 +117,12 @@ test('while a fade runs only the latest request waits, and only it is compiled',
   const ask = (n: number) => node.set(() => (made.push(n), impulse(n)))
   ;[2, 3, 4, 5].forEach(ask)
   assert.deepEqual(made, [2])
-  ctx.currentTime = 1.06
-  mock.timers.tick(51)
+  ctx.currentTime = 1.04
+  mock.timers.tick(31)
   assert.deepEqual(made, [2, 5])
   assert.deepEqual(paths(), [2, 5])
-  ctx.currentTime = 1.2
-  mock.timers.tick(80)
+  ctx.currentTime = 1.08
+  mock.timers.tick(31)
   assert.deepEqual(paths(), [5])
   assert.equal(node.impulse?.channels[0][0], 5)
 })
@@ -132,11 +132,24 @@ test('the old response stays until the audio clock has passed the fade', (t) => 
   t.after(() => mock.timers.reset())
   const { ctx, node, paths } = setup(impulse(1))
   node.set(() => null)
-  mock.timers.tick(60)
+  mock.timers.tick(40)
   assert.deepEqual(paths(), [1, 'wire'])
-  ctx.currentTime = 1.051
-  mock.timers.tick(60)
+  ctx.currentTime = 1.031
+  mock.timers.tick(40)
   assert.deepEqual(paths(), ['wire'])
+})
+
+test('a response is faded in once it has built up', () => {
+  const response = (samples: number, value: (i: number) => number): EqImpulse => ({
+    sampleRate: 1000,
+    channels: [Float32Array.from({ length: samples }, (_, i) => value(i))],
+  })
+  assert.equal(buildUpSeconds(response(4000, (i) => (i ? 0 : 1))), 0.001, 'a plain gain is there at once')
+  const ringing = buildUpSeconds(response(4000, (i) => 0.02 * 0.98 ** i))
+  assert.ok(Math.abs(ringing - 0.114) < 0.002, `${ringing}: a tenth of the ringing is left`)
+  assert.equal(buildUpSeconds(response(4000, (i) => 0.001 * 0.999 ** i)), 0.3, 'never longer than this')
+  assert.equal(buildUpSeconds(response(4000, (i) => (i === 500 ? 0.01 : 0))), 0.501, 'a delay has to pass, however quiet it is')
+  assert.equal(buildUpSeconds(response(4000, () => 0)), 0, 'silence is there at once')
 })
 
 test('a context that stands still switches at once', () => {
