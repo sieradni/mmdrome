@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, devices, type Page } from '@playwright/test'
 import { bootApp } from './boot'
 import { installNavidromeMock, seedMockCredentials } from './navidromeMock'
 
@@ -129,4 +129,65 @@ test('the keyboard can use the mini player transport without opening the player'
   await page.keyboard.press('Space')
   await expect(mini.getByRole('button', { name: 'Pause' })).toBeVisible()
   await expect(region(page, 'Player')).toBeHidden()
+})
+
+test('a song leads to its album and artist, and Back returns to where it was', async ({ page }) => {
+  await boot(page)
+  await page.locator('main [data-track-id="navidrome-mock-2"]').getByRole('button', { name: 'More options' }).click()
+  await page.getByRole('menuitem', { name: 'Go to album' }).click()
+  await expect(page.getByRole('heading', { name: 'Nightdrive' })).toBeVisible()
+  await expect(tab(page, 'Albums')).toHaveAttribute('aria-current', 'page')
+  await page.goBack()
+  await expect(tab(page, 'Songs')).toHaveAttribute('aria-current', 'page')
+
+  await play(page)
+  await page.getByTestId('mini-player').click()
+  await page.getByRole('button', { name: 'Go to artist The Orbitals' }).click()
+  await expect(page.getByRole('heading', { name: 'The Orbitals' })).toBeVisible()
+  await expect(region(page, 'Player')).toBeHidden()
+  await page.goBack()
+  await expect(region(page, 'Player')).toBeVisible()
+})
+
+test('the player rates and loves the playing song', async ({ page }) => {
+  await boot(page)
+  await play(page)
+  await page.getByTestId('mini-player').click()
+  const player = region(page, 'Player')
+  await player.getByRole('button', { name: 'Rate 4 stars' }).click()
+  await player.getByRole('button', { name: 'Loved' }).click()
+  await expect(player.getByRole('button', { name: 'Rate 4 stars' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(player.getByRole('button', { name: 'Loved' })).toHaveAttribute('aria-pressed', 'true')
+  // The same store every other rating control reads.
+  await player.getByTestId('now-playing-track').click({ button: 'right' })
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Remove from loved' })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await player.getByRole('button', { name: 'Rate 4 stars' }).click()
+  await expect(player.getByRole('button', { name: 'Rate 4 stars' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(player.getByRole('button', { name: 'Loved' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('the shortcuts button is shown only where there can be a keyboard', async ({ page, browser }) => {
+  await bootApp(page)
+  await expect(page.getByRole('button', { name: 'Keyboard shortcuts' })).toBeVisible()
+  const phone = await browser.newContext({ ...devices['Pixel 7'], baseURL: test.info().project.use.baseURL })
+  const phonePage = await phone.newPage()
+  await bootApp(phonePage)
+  await expect(phonePage.getByRole('button', { name: 'Downloads' })).toBeVisible()
+  await expect(phonePage.getByRole('button', { name: 'Keyboard shortcuts' })).toBeHidden()
+  await phone.close()
+})
+
+test('the player fits a small phone without its parts overlapping', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await boot(page)
+  await play(page)
+  await page.getByTestId('mini-player').click()
+  const player = region(page, 'Player')
+  const art = (await player.locator('.aspect-square').first().boundingBox())!
+  const loop = (await player.getByRole('button', { name: /Toggle loop/ }).boundingBox())!
+  const options = (await player.getByRole('button', { name: 'Options', exact: true }).boundingBox())!
+  expect(Math.abs(art.width - art.height)).toBeLessThan(1)
+  expect(art.y + art.height).toBeLessThanOrEqual(loop.y)
+  expect(options.y + options.height).toBeLessThanOrEqual(667)
 })

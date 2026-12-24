@@ -3,6 +3,8 @@ import {
   HOME, back, closeLayers, layersOf, openTab, pageOf, push, returnTo, sameScreen, sharedDepth, showLayer, withoutPage,
   type LayerName, type Page, type Screen, type Stack, type Tab,
 } from './navigationCore'
+import { albumKeyOf } from './albumCore'
+import type { Track } from '../stores/appState'
 import { restoreViewState, restoreViewStateSession, saveViewState, saveViewStateSession } from './viewState'
 
 type HistoryLike = Pick<History, 'pushState' | 'replaceState' | 'go'>
@@ -141,4 +143,10 @@ export const navigate = {
   layer: (at: LayerName) => move((s) => showLayer(s, at)),
   closeLayers: () => move(closeLayers),
   drop: (page: Page) => move((s) => withoutPage(s, page)),
+}
+
+/** Open the page a song belongs to. */
+export const goTo = {
+  album: (track: Track) => navigate.to({ at: 'albums', open: albumKeyOf(track) }),
+  artist: (track: Track) => navigate.to({ at: 'artists', open: track.artist }),
 }

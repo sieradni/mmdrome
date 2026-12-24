@@ -3108,3 +3108,10 @@ Screens were independent booleans in `App.svelte` plus private state in three vi
 - The mini player is a plain container with one real button stretched over it; the transport buttons are siblings. **Specs select it by `data-testid="mini-player"`**, not by its markup.
 
 A reload still starts at Songs. Restoring a deeper screen would reopen a player with no track in it.
+
+## 2026-12-23d — Songs lead to their album and artist; the player rates and loves
+
+- "Go to album" and "Go to artist" in every single-song menu (`contextMenuCore` + `ContextMenuHost`, C12), and the artist and album lines on Now Playing are links. The page already on screen is not offered. They open on top of the current screen, so Back returns to the player or queue they were pressed in.
+- `TrackFeedback.svelte`: five stars and a heart on Now Playing, through `commitFeedback` (D6). Whole stars only; the sheets keep the slider for the steps between. The four copies of the star arithmetic are now `src/lib/stars.ts`.
+- The Now Playing artwork is sized by the space it has in **both** directions. Sized by width alone it covered the loop and volume row on a 375×667 screen.
+- The idle player says "3 songs in queue" instead of "Track 0 of 3 in queue", and the keyboard-shortcuts button is hidden on touch-only devices.

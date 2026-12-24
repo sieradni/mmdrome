@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { starSegments } from '../lib/stars'
   import { currentTrack, metadataCache } from '../stores/appState'
   import { commitFeedback } from '../lib/feedbackService'
   import TrackDetailPanel from '../components/TrackDetailPanel.svelte'
@@ -42,18 +43,6 @@
     dragging = false
     dragCommitted = false
     commit()
-  }
-
-  function starSegments(r: number): ('full' | 'half' | 'empty')[] {
-    const sv = Math.min(5, r / 20)
-    const segs: ('full' | 'half' | 'empty')[] = []
-    for (let i = 0; i < 5; i++) {
-      const v = Math.max(0, Math.min(1, sv - i))
-      if (v >= 0.75) segs.push('full')
-      else if (v >= 0.25) segs.push('half')
-      else segs.push('empty')
-    }
-    return segs
   }
 
   function toggleLoved() {

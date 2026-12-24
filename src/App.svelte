@@ -9,7 +9,7 @@
   import { ensureTagProbeAfterRestore, tagProbeState } from './lib/metadataScanner'
   import { deriveActivityStatus } from './lib/activityStatus'
   import { isHelperInput, shouldOpenShortcuts } from './lib/keyboardHelp'
-  import { currentLayers, currentPage, initNavigation, navigate } from './lib/navigation'
+  import { currentLayers, currentPage, goTo, initNavigation, navigate } from './lib/navigation'
   import type { Tab } from './lib/navigationCore'
   import { clearSelection, selection } from './stores/selectionStore'
   import { tooltip } from './lib/tooltip'
@@ -49,6 +49,7 @@
   import { closeContextMenu, contextMenuRequest, openContextMenu } from './lib/contextMenuStore'
   import EngineUnavailableBanner from './components/EngineUnavailableBanner.svelte'
   import SeekBar from './components/SeekBar.svelte'
+  import TrackFeedback from './components/TrackFeedback.svelte'
   import BufferSpinner from './components/BufferSpinner.svelte'
   import PreloadSegments, { type PreloadSegment } from './components/PreloadSegments.svelte'
   import AppSlider from './components/AppSlider.svelte'
@@ -605,7 +606,7 @@
   let sliderMax = $derived($effectiveDuration > 0 ? $effectiveDuration : 1)
 
   let queueSize = $derived($queue.userQueue.length)
-  let queuePosition = $derived($queue.activeIndex >= 0 ? $queue.activeIndex + 1 : 0)
+  let queueCount = $derived(queueSize === 1 ? '1 song in queue' : `${queueSize} songs in queue`)
 
   /** Mini-player progress % (the island's bottom rail). Clamped to [0,100]. */
   let railPct = $derived(
@@ -703,11 +704,13 @@
         >
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" /></svg>
         </button>
+        <!-- Not on touch-only devices, which have no keyboard to use them with.
+             `?` still opens the sheet when one is attached. -->
         <button
           type="button"
           use:tooltip
           onclick={openShortcuts}
-          class="rounded-full p-2 text-muted transition-colors hover:text-primary"
+          class="hidden rounded-full p-2 any-pointer-fine:block text-muted transition-colors hover:text-primary"
           aria-label="Keyboard shortcuts"
           aria-keyshortcuts="?"
           aria-haspopup="dialog"
@@ -803,7 +806,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <p class="truncate text-base font-medium text-primary">Not playing</p>
-          <p class="truncate text-sm text-muted">{queueSize > 0 ? `Track ${queuePosition} of ${queueSize} in queue` : 'Queue is empty'}</p>
+          <p class="truncate text-sm text-muted">{queueSize > 0 ? queueCount : 'Queue is empty'}</p>
         </div>
       {/if}
       </button>
@@ -877,8 +880,10 @@
         {/if}
         {#if isWide || !lyricsPaneMode}
           <div class="flex min-h-0 flex-1 items-center justify-center">
+            <!-- Square by its HEIGHT, limited by the space there is both ways:
+                 by width alone it covered the row below on a short screen. -->
             <div
-              class="relative aspect-square w-full max-w-sm overflow-hidden rounded-2xl bg-surface-hover shadow-2xl"
+              class="relative aspect-square h-[min(24rem,100%,calc(100vw-4rem))] overflow-hidden rounded-2xl bg-surface-hover shadow-2xl md:h-[min(24rem,100%,calc(50vw-3rem))]"
               use:contextMenuTrigger={{ onOpen: openCurrentTrackMenu }}
             >
               <LazyThumb track={$currentTrack} cssPx={384} surface="hero" wrapperClass="h-full w-full" />
@@ -994,12 +999,16 @@
 
       <!-- Track Info -->
       <div
-        class="w-full min-w-0 space-y-0.5 px-6 pt-2"
+        class="w-full min-w-0 px-6 pt-2"
         data-testid="now-playing-track"
         use:contextMenuTrigger={{ onOpen: openCurrentTrackMenu }}
       >
         <h2 class="truncate text-2xl font-bold text-primary">{$currentTrack.title}</h2>
-        <p class="truncate text-base text-muted">{$currentTrack.artist}</p>
+        <!-- Names, not controls: they read as text and brighten like every
+             other link in the app. Back returns to the player. -->
+        <button type="button" class="block max-w-full truncate py-0.5 text-left text-base text-muted transition-colors hover:text-primary" aria-label="Go to artist {$currentTrack.artist}" onclick={() => goTo.artist($currentTrack)}>{$currentTrack.artist}</button>
+        <button type="button" class="block max-w-full truncate py-0.5 text-left text-sm text-muted transition-colors hover:text-primary" aria-label="Go to album {$currentTrack.album}" onclick={() => goTo.album($currentTrack)}>{$currentTrack.album}</button>
+        <TrackFeedback track={$currentTrack} />
       </div>
 
       <!-- Seek Bar -->
@@ -1028,7 +1037,7 @@
         </div>
         <h2 class="text-xl font-bold text-primary">No track playing</h2>
         {#if queueSize > 0}
-          <p class="text-sm text-muted">Track {queuePosition} of {queueSize} in queue — press Play to start</p>
+          <p class="text-sm text-muted">{queueCount} — press Play to start</p>
         {:else}
           <p class="text-sm text-muted">Queue is empty — add songs to get started</p>
         {/if}

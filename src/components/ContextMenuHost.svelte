@@ -17,6 +17,9 @@
   import type { Track } from '../stores/appState'
   import { selection, clearSelection, startSelection } from '../stores/selectionStore'
   import { commitFeedback } from '../lib/feedbackService'
+  import { albumKeyOf } from '../lib/albumCore'
+  import { currentLayers, currentPage, goTo } from '../lib/navigation'
+  import { sameScreen, type Page } from '../lib/navigationCore'
   import { queueManager } from '../lib/queueManager'
   import { playbackManager } from '../lib/playbackManager'
   import { findEntryIndex } from '../lib/queueOccurrence'
@@ -133,11 +136,19 @@
         rating: meta?.rating ?? 0,
         queueRow: target.kind === 'queue' ? target.section : undefined,
         canShowDetails: Boolean(target.onDetails),
+        goTo: {
+          album: !isOnScreen({ at: 'albums', open: albumKeyOf(track) }),
+          artist: !isOnScreen({ at: 'artists', open: track.artist }),
+        },
         showSelect: true,
         offlineState: $offlineRows[track.trackId]?.state ?? 'none',
       }),
     }
   })
+
+  function isOnScreen(page: Page): boolean {
+    return $currentLayers.length === 0 && sameScreen($currentPage, page)
+  }
 
   function select(id: string): void {
     const req = request
@@ -215,6 +226,14 @@
     }
     if (id === 'details') {
       target.onDetails?.()
+      return
+    }
+    if (id === 'goToAlbum') {
+      goTo.album(track)
+      return
+    }
+    if (id === 'goToArtist') {
+      goTo.artist(track)
       return
     }
     if (id === 'love') {
