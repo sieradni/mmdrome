@@ -222,6 +222,46 @@ test('navidromeSongToTrack reads the album artist and disc under the names Navid
   assert.equal(navidromeSongToTrack({ ...song, displayAlbumArtist: '' }).albumArtist, undefined)
 })
 
+test('navidromeSongToTrack reads the credits under the names Navidrome sends', () => {
+  const song = { id: 'a', title: 'S', artist: 'A', album: 'AL', duration: 180 }
+  const credit = (role: string, name: string, subRole?: string) => ({ role, subRole, artist: { id: name, name } })
+  const t = navidromeSongToTrack({
+    ...song,
+    displayComposer: 'Ann Composer • Bo Composer',
+    contributors: [
+      credit('performer', 'Pia Player', 'guitar'),
+      credit('composer', 'Ann Composer'),
+      credit('lyricist', 'Lou Lyricist'),
+      credit('performer', 'Pia Player', 'vocals'),
+      credit('producer', 'Pat Producer'),
+      credit('performer', 'Quin Player'),
+      credit('engineer', 'Eve Engineer'),
+      credit('producer', 'Ray Producer'),
+    ],
+  })
+  assert.equal(t.composer, 'Ann Composer • Bo Composer')
+  assert.equal(t.lyricist, 'Lou Lyricist')
+  assert.equal(t.producer, 'Pat Producer • Ray Producer')
+  assert.equal(t.performer, 'Pia Player • Quin Player', 'one name per person, not one per instrument')
+})
+
+test('navidromeSongToTrack: credits fall back to the plain names, and empty means absent', () => {
+  const song = { id: 'a', title: 'S', artist: 'A', album: 'AL', duration: 180 }
+  const old = { composer: 'C', lyricist: 'L', producer: 'P', performer: 'F' }
+  const credits = (over: Partial<Parameters<typeof navidromeSongToTrack>[0]>) => {
+    const { composer, lyricist, producer, performer } = navidromeSongToTrack({ ...song, ...over })
+    return { composer, lyricist, producer, performer }
+  }
+  assert.deepEqual(credits(old), old)
+  assert.deepEqual(credits({ ...old, displayComposer: '', contributors: [] }), old)
+  // Navidrome always sends both keys, empty when the file has no credits.
+  assert.deepEqual(credits({ displayComposer: '', contributors: [] }), {
+    composer: undefined, lyricist: undefined, producer: undefined, performer: undefined,
+  })
+  // A server that lists the composer only as a contributor.
+  assert.equal(credits({ contributors: [{ role: 'composer', artist: { id: '1', name: 'Only Here' } }] }).composer, 'Only Here')
+})
+
 test('navidromeSongToTrack leaves coverArtId undefined when the server omits it', () => {
   const t = navidromeSongToTrack({ id: 'abc123', title: 'S', artist: 'A', album: 'AL', duration: 180 })
   assert.equal(t.coverArtId, undefined)

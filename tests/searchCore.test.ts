@@ -17,6 +17,8 @@ import {
   trackMatchesQueryFast,
 } from '../src/lib/searchCore'
 import { foldMapForSearch } from '../src/lib/matchNormalize'
+import { emptyFilterRuleSet, matchesFilterRuleSet } from '../src/lib/filterCore'
+import { navidromeSongToTrack } from '../src/lib/navidromeApi'
 import type { Track } from '../src/stores/appState'
 
 const track = (over: Partial<Track> = {}): Track => ({
@@ -119,6 +121,28 @@ test('trackMatchesQuery: every role credit the server reports is searchable', ()
   assert.equal(trackMatchesQuery(track({ performer: 'PSYQUI' }), parseSearchQuery('psyqui')), true)
   assert.equal(trackMatchesQuery(track({ composer: 'PSYQUI' }), parseSearchQuery('psyqui')), true)
   assert.equal(trackMatchesQuery(track(), parseSearchQuery('psyqui')), false)
+})
+
+test('a song is found by the credits Navidrome sends, without any file tags', () => {
+  const t = navidromeSongToTrack({
+    id: 'a', title: 'Song', artist: 'Singer', album: 'Album', duration: 100,
+    displayComposer: 'Yoko Kanno',
+    contributors: [
+      { role: 'composer', artist: { id: '1', name: 'Yoko Kanno' } },
+      { role: 'lyricist', artist: { id: '2', name: 'Tim Jensen' } },
+    ],
+  })
+  assert.equal(trackMatchesQueryFast(t, parseSearchQuery('kanno')), true)
+  assert.equal(trackMatchesQueryFast(t, parseSearchQuery('song jensen')), true)
+  assert.equal(trackMatchesQueryFast(t, parseSearchQuery('uematsu')), false)
+
+  const byComposer = (query: string) => matchesFilterRuleSet(
+    t,
+    { ...emptyFilterRuleSet(), clauses: [{ id: 'c', kind: 'text', field: 'composer', query }] },
+    { ratingOf: () => 0, lovedOf: () => false },
+  )
+  assert.equal(byComposer('kanno'), true)
+  assert.equal(byComposer('jensen'), false, 'the lyricist is not the composer')
 })
 
 test('trackMatchesQuery: the file-metadata extras text is a searchable field (weight 1)', () => {
