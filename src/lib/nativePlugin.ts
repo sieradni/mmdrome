@@ -33,18 +33,13 @@ export interface NativeTrackSnapshot {
   seekCapability?: SeekCapability
 }
 
-export interface NativeFilterSnapshot {
-  type: 'peaking' | 'lowshelf' | 'highshelf' | 'lowpass' | 'highpass' | 'bandpass' | 'notch'
-  frequency: number
-  gain: number
-  q: number
-  enabled: boolean
-  /** Curve kind of the band ('graphic' = interpolated curve point).
-   *  Informational on the bridge today: native maps filters by order onto
-   *  its fixed 24-band node, so a graphic point's gain lands on its band —
-   *  the documented, honest approximation (plan §0.4). Swift ignores the
-   *  field until a native hybrid path exists. */
-  curve?: 'parametric' | 'graphic'
+/** The equalizer compiled for one sample rate. */
+export interface NativeEqResponse {
+  sampleRate: number
+  /** How many channels its `EqImpulse` has: 1, 2 or 4. */
+  paths: number
+  /** The channels one after another: 32-bit floats as base64. */
+  data: string
 }
 
 export interface NativeEngineState {
@@ -91,7 +86,6 @@ interface BackgroundAudioPlugin {
   setTapeMode(options: { enabled: boolean }): Promise<void>
   setSnapTolerance(options: { semitones: number }): Promise<void>
   setReplayGainMode(options: { mode: 'off' | 'track' | 'album' }): Promise<void>
-  setPreampDb(options: { db: number }): Promise<void>
   setMasterVolume(options: { volume: number }): Promise<void>
   setCrossfade(options: {
     duration: number
@@ -106,7 +100,10 @@ interface BackgroundAudioPlugin {
   setSeekEpochs(options: { mode: 'auto' | 'off' }): Promise<void>
   setPreloadCount(options: { count: number }): Promise<void>
   setSleepTimer(options: { active: boolean; mode: 'minutes' | 'endOfTrack'; minutes: number }): Promise<void>
-  setEq(options: { filters: NativeFilterSnapshot[]; bypassed: boolean }): Promise<void>
+  /** What the equalizer does from now on, for each sample rate the engine may
+   *  run at; none = the sound is not changed. Answers with the rate in use.
+   *  Only `nativeEqSender` calls this. */
+  setEq(options: { responses: NativeEqResponse[] }): Promise<{ sampleRate: number }>
   getState(): Promise<NativeEngineState>
   getDebugState(): Promise<Record<string, unknown>>
   /** Structured engine events newer than `sinceSeq` (the caller's
@@ -173,6 +170,8 @@ interface BackgroundAudioPlugin {
   addListener(eventName: 'ended', listenerFunc: () => void): Promise<PluginListenerHandle>
   addListener(eventName: 'error', listenerFunc: (data: { message: string; recovery?: 'stop' }) => void): Promise<PluginListenerHandle>
   addListener(eventName: 'sleepTimerFired', listenerFunc: () => void): Promise<PluginListenerHandle>
+  /** The engine was rebuilt and now runs the equalizer at another rate. */
+  addListener(eventName: 'eqSampleRate', listenerFunc: (data: { sampleRate: number }) => void): Promise<PluginListenerHandle>
   addListener(
     eventName: 'networkStateChanged',
     listenerFunc: (data: { isExpensive: boolean; isConstrained: boolean; isOnline?: boolean }) => void

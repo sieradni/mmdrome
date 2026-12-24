@@ -645,15 +645,8 @@ class AudioManager {
     this._eq?.set(() => this._makeEqImpulse())
   }
 
-  /** An equalizer that cannot be built must not take the music down with it. */
   private _makeEqImpulse(): EqImpulse | null {
-    if (!this._ctx || !this._eqMake) return null
-    try {
-      return this._eqMake(this._ctx.sampleRate)
-    } catch (err) {
-      dbgDanger('engine', `EQ could not be built, playing without it: ${err instanceof Error ? err.message : String(err)}`)
-      return null
-    }
+    return this._ctx && this._eqMake ? this._eqMake(this._ctx.sampleRate) : null
   }
 
   setReplayGainMode(mode: 'off' | 'track' | 'album'): void {

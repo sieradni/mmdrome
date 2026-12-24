@@ -17,7 +17,7 @@
     findPresetById,
   } from '../lib/eq/eqStore'
   import { parseEqText } from '../lib/eq/eqParser'
-  import { hasCurveStack, resolveAppliedEq } from '../lib/eq/eqEffective'
+  import { WEB_EQ_PLATFORM, hasCurveStack, resolveAppliedEq } from '../lib/eq/eqEffective'
   import { BUILTIN_PRESETS, mergeFiltersIntoDefaultGrid } from '../lib/eq/builtInPresets'
   import {
     insertBandAt,
@@ -90,7 +90,7 @@
    *  honor (a disabled band, a band past the platform's limit, a curve this
    *  platform has no convolver for) is described from here rather than
    *  re-derived per surface. */
-  const applied = $derived(resolveAppliedEq(eqState, engine.eqPlatform, $eqBypassed))
+  const applied = $derived(resolveAppliedEq(eqState, WEB_EQ_PLATFORM, $eqBypassed))
   /** The imported curve stack IS the sound on this platform (web). */
   const curveStack = $derived(applied.path === 'curve')
   /** The state HAS a curve stack but this platform cannot render it. */
@@ -545,7 +545,7 @@
          named here rather than left as a control that looks in effect. -->
     {#if applied.overLimit > 0}
       <p class="rounded-lg bg-amber-500/10 px-3 py-2 text-[10px] leading-relaxed text-amber-300/90 ring-1 ring-amber-500/20">
-        This device runs at most {engine.eqPlatform.maxBands} bands. {applied.overLimit}
+        This device runs at most {WEB_EQ_PLATFORM.maxBands} bands. {applied.overLimit}
         {applied.overLimit === 1 ? 'band is' : 'bands are'} beyond that and
         {applied.overLimit === 1 ? 'is' : 'are'} marked off.
       </p>
@@ -610,7 +610,7 @@
           title="Add a band — you pick the frequency (tapping the graph also adds a band at that spot)"
           disabled={$eqBypassed || curveStack}
         >+ Add Band</button>
-        {#if engine.eqPlatform.appliesCurves}
+        {#if WEB_EQ_PLATFORM.appliesCurves}
           <!-- Curve kinds are a web concept: iOS has no convolver, so every
                band is a parametric band and this control would do nothing. -->
           <button
@@ -621,7 +621,7 @@
           >{anyGraphic ? 'All Parametric' : 'All Graphic'}</button>
         {/if}
       </div>
-      {#if anyGraphic && engine.eqPlatform.appliesCurves}
+      {#if anyGraphic && WEB_EQ_PLATFORM.appliesCurves}
         <span class="text-[10px] text-muted/60" title="■ = graphic point the curve passes through; ● = parametric band with its own peak">■ graphic · ● parametric</span>
       {/if}
     </div>
@@ -740,7 +740,7 @@
       <!-- Curve kind: the two explicit choices with descriptions. Web only —
            iOS applies every band as a biquad, so the choice would be a
            control with no effect. -->
-      {#if engine.eqPlatform.appliesCurves}
+      {#if WEB_EQ_PLATFORM.appliesCurves}
         <div class="space-y-1.5">
           <span class="text-[10px] text-muted">Curve type</span>
           <button

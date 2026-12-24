@@ -1,5 +1,7 @@
 import { derived } from 'svelte/store'
 import { engine } from '../engineFacade'
+import { legacyConfig } from './eqLegacy'
+import { settingImpulse } from './eqSound'
 import { eqBypassed, workingEq } from './eqStore'
 
 /**
@@ -31,7 +33,10 @@ let stop: (() => void) | null = null
  *  EQ session is restored. */
 export function startEqEngineSync(): () => void {
   if (stop) return stop
-  const unsubscribe = engineEq.subscribe(({ state, bypassed }) => engine.applyEq(state, bypassed))
+  const unsubscribe = engineEq.subscribe(({ state, bypassed }) => {
+    const setting = legacyConfig(state)
+    engine.applyEq((sampleRate) => (bypassed ? null : settingImpulse(setting, sampleRate, false)))
+  })
   stop = () => {
     unsubscribe()
     stop = null

@@ -1,19 +1,13 @@
 import { Capacitor } from '@capacitor/core'
+import { writable } from 'svelte/store'
 import { audioManager } from './audioManager'
-import { BackgroundAudio, type NativeFilterSnapshot } from './nativePlugin'
+import { dbgDanger } from './debugLog'
+import { BackgroundAudio } from './nativePlugin'
 import { playbackSpeed, pitchOctaves, tapeMode, snapTolerance, masterGain } from '../stores/appState'
 import { snapPitchToSemitone } from './playbackCore/pitchSnap'
 import { mapBinsToBandsInto } from './eq/spectrumCore'
-import {
-  resolveAppliedEq,
-  NATIVE_EQ_PLATFORM,
-  WEB_EQ_PLATFORM,
-  type AppliedEq,
-  type EqPlatform,
-} from './eq/eqEffective'
-import type { EqPreset } from './eq/eqTypes'
-import { legacyConfig } from './eq/eqLegacy'
-import { settingImpulse } from './eq/eqSound'
+import type { EqImpulse } from './eq/eqCompile'
+import { NativeEqSender } from './eq/nativeEqSender'
 
 /**
  * Engine facade shared by views (EQ, pitch/speed, volume) and the playback
@@ -29,19 +23,12 @@ class EngineFacade {
   private _tapeMode = false
   private _snapTolerance = 0.15
   private _volume = 1
-  /** The last EQ applied to THIS engine — what a new transition is diffed
-   *  against (live band writes vs a full re-materialization, and whether the
-   *  preamp even moved on the native bridge). */
-  private _applied: { state: EqPreset; applied: AppliedEq } | null = null
+  private _nativeEq: NativeEqSender | null = null
+  /** The sample rate the equalizer runs at. 48 kHz until an engine has told. */
+  readonly sampleRate = writable(48000)
 
   get isNative(): boolean {
     return Capacitor.isNativePlatform()
-  }
-
-  /** What this platform's EQ can do (band limit, curve support) — the view
-   *  reads it so its controls describe the same projection the push applies. */
-  get eqPlatform(): EqPlatform {
-    return this.isNative ? NATIVE_EQ_PLATFORM : WEB_EQ_PLATFORM
   }
 
   get speed(): number {
@@ -175,25 +162,36 @@ class EngineFacade {
 
   /**
    * THE engine-facing EQ write — the only one. `eqEngineSync` calls it for every
-   * transition of the EQ session (a slider edit, preset switch, import, Reset
-   * All, preset deletion) and every bypass flip, so a state change cannot
-   * forget to reach the audio.
+   * change of the equalizer, so a change cannot forget to reach the audio.
    *
-   * The web engine gets one response for the whole setting. Native still takes
-   * the bands (`resolveAppliedEq`: disabled bands skipped, iOS's band cap).
+   * Both engines play one impulse response. They ask for it with the sample
+   * rate they run at; null leaves the sound as it is.
    */
-  applyEq(state: EqPreset, bypassed: boolean): void {
-    const applied = resolveAppliedEq(state, this.eqPlatform, bypassed)
-    const previous = this._applied
-    this._applied = { state, applied }
-
+  applyEq(make: (sampleRate: number) => EqImpulse | null): void {
+    const makeSafely = (sampleRate: number) => {
+      try {
+        return make(sampleRate)
+      } catch (err) {
+        // An equalizer that cannot be built must not take the music down with it.
+        dbgDanger('engine', `EQ could not be built, playing without it: ${err instanceof Error ? err.message : String(err)}`)
+        return null
+      }
+    }
     if (this.isNative) {
-      this._pushNativeEq(applied, bypassed, previous?.applied.preampDb !== applied.preampDb)
+      this._nativeEqSender().set(makeSafely)
       return
     }
+    audioManager.setEq((sampleRate) => {
+      this.sampleRate.set(sampleRate)
+      return makeSafely(sampleRate)
+    })
+  }
 
-    const setting = legacyConfig(state)
-    audioManager.setEq((sampleRate) => (bypassed ? null : settingImpulse(setting, sampleRate, false)))
+  private _nativeEqSender(): NativeEqSender {
+    if (this._nativeEq) return this._nativeEq
+    const sender = new NativeEqSender(BackgroundAudio, (sampleRate) => this.sampleRate.set(sampleRate))
+    BackgroundAudio.addListener('eqSampleRate', ({ sampleRate }) => sender.setRate(sampleRate)).catch(() => {})
+    return (this._nativeEq = sender)
   }
 
   /**
@@ -231,24 +229,6 @@ class EngineFacade {
   }
 
   private _binScratch = new Float32Array(1024)
-
-  private _pushNativeEq(applied: AppliedEq, bypassed: boolean, pushPreamp: boolean): void {
-    // Only the bands the engine can run are sent: the same projection the view
-    // renders from, so nothing past the platform's limit is silently dropped
-    // by the Swift side.
-    const filters: NativeFilterSnapshot[] = applied.filters.map((f) => ({
-      type: f.type,
-      frequency: f.frequency,
-      gain: f.gain,
-      q: f.q,
-      enabled: f.enabled,
-      curve: f.curve,
-    }))
-    BackgroundAudio.setEq({ filters, bypassed }).catch(() => {})
-    // The preamp rides its own bridge method; a drag only moved a band, and a
-    // second IPC per pointermove is pure latency.
-    if (pushPreamp) BackgroundAudio.setPreampDb({ db: applied.preampDb }).catch(() => {})
-  }
 }
 
 export const engine = new EngineFacade()
