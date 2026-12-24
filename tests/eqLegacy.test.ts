@@ -3,11 +3,12 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { legacySetting, readLegacyPreset, type LegacyPreset } from '../src/lib/eq/eqLegacy'
+import { legacySetting, migrateLegacy, readLegacyPreset, type LegacyPreset } from '../src/lib/eq/eqLegacy'
+import { isEdited, NEW_SESSION } from '../src/lib/eq/eqSession'
 import { settingOps } from '../src/lib/eq/eqSound'
 import { responseDb } from '../src/lib/eq/eqResponse'
 import { BAND_FREQUENCIES } from '../src/lib/eq/eqBands'
-import type { EqPreset } from '../src/lib/eq/eqModel'
+import { BUILTIN_PRESETS, type EqPreset } from '../src/lib/eq/eqModel'
 
 type Filter = LegacyPreset['filters'][number]
 
@@ -83,6 +84,50 @@ test('an untouched built-in preset stays a preset, a changed one keeps its sound
   assert.deepEqual([untouched.mode, untouched.id], ['bands', 'bass_boost'])
   assert.equal(legacySetting(boost({ preampDb: 0 })).mode, 'config')
   assert.equal(legacySetting(boost({ filters: boost().filters.map((f, i) => (i ? f : { ...f, gain: 7 })) })).mode, 'config')
+})
+
+const BASS = BUILTIN_PRESETS[1]
+const bassBoost = (more: Partial<LegacyPreset> = {}) =>
+  preset({ id: BASS.id, name: BASS.name, preampDb: -3, filters: BAND_FREQUENCIES.map((f, i) => peak(f, BASS.gains[i])), ...more })
+const mine = preset({ preampDb: -5, filters: [peak(100, 4)] })
+const NOTHING = { presets: [], state: undefined, activeId: undefined }
+
+test('without old rows the equalizer starts flat', () => {
+  assert.deepEqual(migrateLegacy(NOTHING), { presets: [], session: NEW_SESSION })
+})
+
+test('an untouched built-in preset stays picked in the Bands mode', () => {
+  for (const state of [bassBoost(), undefined]) {
+    const { session } = migrateLegacy({ ...NOTHING, state, activeId: BASS.id })
+    assert.deepEqual([session.mode, session.bands.state, session.config], ['bands', BASS, NEW_SESSION.config])
+  }
+})
+
+test('an edited built-in preset opens as a config that is not saved, with the preset one tab away', () => {
+  const { session } = migrateLegacy({ ...NOTHING, state: bassBoost({ preampDb: 0 }), activeId: BASS.id })
+  assert.equal(session.mode, 'config')
+  assert.deepEqual([session.config.state.id, session.config.state.name], ['', 'Bass Boost (edited)'])
+  assert.equal(session.bands.state, BASS)
+})
+
+test('a saved preset stays picked, and what was edited on it stays an edit', () => {
+  const clean = migrateLegacy({ presets: [mine], state: mine, activeId: 'user_1' })
+  assert.equal(clean.session.config.base, clean.presets[0])
+  assert.equal(isEdited(clean.session.config), false)
+  const { session, presets } = migrateLegacy({ presets: [mine], state: { ...mine, preampDb: -1 }, activeId: 'user_1' })
+  assert.equal(session.config.base, presets[0])
+  assert.equal(isEdited(session.config), true)
+  assert.match(textOf(session.config.state), /^Preamp: -1 dB/)
+  assert.equal(migrateLegacy({ presets: [mine], state: undefined, activeId: 'user_1' }).session.config.state.name, 'Mine')
+})
+
+test('an import that was never saved stays loaded', () => {
+  const imported = { ...mine, id: 'imported', name: 'Imported' }
+  for (const activeId of ['imported', undefined, 'user_gone']) {
+    const { session } = migrateLegacy({ presets: [], state: imported, activeId })
+    assert.deepEqual([session.mode, session.config.base.id, session.config.state.name], ['config', '', 'Imported'])
+    assert.match(textOf(session.config.state), /^Preamp: -5 dB/)
+  }
 })
 
 test('a damaged row is read as far as possible or not at all', () => {

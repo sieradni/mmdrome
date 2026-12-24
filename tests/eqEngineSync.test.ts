@@ -13,143 +13,132 @@ import assert from 'node:assert/strict'
 import { get } from 'svelte/store'
 import { db } from '../src/lib/db'
 import { audioManager } from '../src/lib/audioManager'
-import {
-  applyPreset,
-  cancelPendingWorkingCommit,
-  deleteUserPreset,
-  editWorkingEq,
-  eqBypassed,
-  initEqStore,
-  resetWorkingEq,
-  userPresets,
-  workingEq,
-} from '../src/lib/eq/eqStore'
 import { startEqEngineSync } from '../src/lib/eq/eqEngineSync'
 import { BAND_FREQUENCIES } from '../src/lib/eq/eqBands'
 import type { EqImpulse } from '../src/lib/eq/eqCompile'
+import { BUILTIN_PRESETS, FLAT_PRESET, textConfig } from '../src/lib/eq/eqModel'
+import { NEW_SESSION } from '../src/lib/eq/eqSession'
 import { describeImpulse } from '../src/lib/eq/eqSound'
-import { startSession } from '../src/lib/eq/eqSession'
-import { BUILTIN_PRESETS } from '../src/lib/eq/builtInPresets'
-import { calculateTotalResponse } from '../src/lib/eq/eqResponseCalculator'
-import type { EqPreset } from '../src/lib/eq/eqTypes'
+import {
+  applyEq,
+  deleteEqPreset,
+  editEq,
+  eqBypassed,
+  eqHeadroom,
+  eqSession,
+  flushEqSession,
+  openEqMode,
+  resetEq,
+  savedPresets,
+  saveEqAs,
+} from '../src/lib/eq/eqStore'
 
-// Dexie is patched once per table prototype (the shape eqStore.test.ts uses):
-// a `put`/`get`/`delete` map, and the preset scan's filter().toArray().
-const rows = new Map<string, unknown>()
-Object.getPrototypeOf(db.userSettings).get = (async function (this: { name: string }, key: string) {
-  if (this.name === 'playQueue') return undefined
-  const value = rows.get(key)
-  return value === undefined ? undefined : { key, value }
-}) as never
-Object.getPrototypeOf(db.userSettings).put = (async (entry: { key: string; value: unknown }) => {
-  rows.set(entry.key, entry.value)
-}) as never
-Object.getPrototypeOf(db.userSettings).delete = (async (key: string) => {
-  rows.delete(key)
-}) as never
-Object.getPrototypeOf(db.userSettings).filter = (() => ({ toArray: async () => [] })) as never
+const table = Object.getPrototypeOf(db.userSettings)
+table.put = async () => {}
+table.delete = async () => {}
 
-/** The response the engine was last asked to play, measured at the ten bands. */
+/** What the engine was asked to play, and how many times it was asked. */
 let make: (sampleRate: number) => EqImpulse | null = () => null
+let asked = 0
 audioManager.setEq = (next) => {
   make = next
+  asked++
 }
 const played = () => describeImpulse(make(48000))
 
-function assertPlays(expected: (frequency: number) => number, note?: string): void {
+function assertPlays(levels: number[], note?: string): void {
   const now = played()
   assert.ok(now.on, note)
   BAND_FREQUENCIES.forEach((f, i) => {
-    assert.ok(Math.abs(now.left[i] - expected(f)) < 0.15, `${note ?? ''} ${f} Hz: ${now.left[i]}, not ${expected(f)}`)
+    assert.ok(Math.abs(now.left[i] - levels[i]) < 0.1, `${note ?? ''} ${f} Hz: ${now.left[i]}, not ${levels[i]}`)
   })
 }
 
-/** What the old bands add up to: the curve the screen draws. */
-const drawn = (preset: EqPreset) => {
-  const curve = calculateTotalResponse(preset.preampDb, preset.filters, 2001)
-  return (frequency: number) => curve.find((p) => p.frequency >= frequency * 0.999)!.gainDb
-}
+const [, BASS, TREBLE] = BUILTIN_PRESETS
+/** Headroom takes the 6 dB both presets raise. */
+const lowered = (gains: number[]) => gains.map((g) => g - 6)
+const LOUDER = textConfig('', 'Pasted config', 'Preamp: -4 dB\n')
+const everywhere = (db: number) => BAND_FREQUENCIES.map(() => db)
 
-/** A fresh flat session + a started sync, torn down by the caller. */
-function bootEq(): () => void {
-  cancelPendingWorkingCommit()
-  userPresets.set([])
+/** A flat session and a started sync, for one test. */
+function boot(): () => void {
+  flushEqSession()
+  savedPresets.set([])
   eqBypassed.set(false)
-  workingEq.set(startSession(BUILTIN_PRESETS[0]))
+  eqHeadroom.set(true)
+  eqSession.set(NEW_SESSION)
   return startEqEngineSync()
 }
 
-const FLAT = BUILTIN_PRESETS[0]
-const BASS = BUILTIN_PRESETS.find((p) => p.id === 'bass_boost')!
-const V_SHAPE = BUILTIN_PRESETS.find((p) => p.id === 'v_shape')!
-const IMPORTED: EqPreset = {
-  id: 'imported',
-  name: 'Imported',
-  mode: 'parametric',
-  preampDb: -5,
-  filters: [
-    { type: 'peaking', frequency: 500, gain: 4, q: 1, enabled: true },
-    { type: 'peaking', frequency: 4000, gain: -6, q: 1, enabled: true },
-  ],
-}
+test('the restored setting reaches the engine at the start', (t) => {
+  flushEqSession()
+  eqHeadroom.set(true)
+  eqSession.set({ ...NEW_SESSION, bands: { base: BASS, state: BASS } })
+  t.after(startEqEngineSync())
+  assertPlays(lowered(BASS.gains))
+})
 
-test('a preset switch reaches the engine', async (t) => {
-  t.after(bootEq())
+test('a preset switch reaches the engine', (t) => {
+  t.after(boot())
   assert.deepEqual(played(), { on: false }, 'a flat setting needs no equalizer')
-  await applyPreset('bass_boost')
-  assertPlays(drawn(BASS))
-  await applyPreset('v_shape')
-  assertPlays(drawn(V_SHAPE))
+  void applyEq(BASS)
+  assertPlays(lowered(BASS.gains))
+  void applyEq(TREBLE)
+  assertPlays(lowered(TREBLE.gains))
 })
 
-test('an edit reaches the engine at once', async (t) => {
-  t.after(bootEq())
-  await applyPreset('bass_boost')
-  editWorkingEq((st) => {
-    st.filters[2].gain = 5
-    st.preampDb = -1
-    return st
-  })
-  assertPlays(drawn(get(workingEq).state))
+test('an edit and its reset reach the engine at once', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  void editEq({ ...BASS, gains: everywhere(-3) })
+  assertPlays(everywhere(-3))
+  void resetEq()
+  assertPlays(lowered(BASS.gains))
 })
 
-test('an import reaches the engine, its curve included', async (t) => {
-  t.after(bootEq())
-  await resetWorkingEq(IMPORTED)
-  assertPlays(drawn(IMPORTED))
-  const curve = [{ frequency: 62, gainDb: 6 }, { frequency: 8000, gainDb: -6 }]
-  await resetWorkingEq({ ...IMPORTED, mode: 'graphic', graphicEqCurves: [curve] })
-  const line = (f: number) => 6 - 12 * Math.min(1, Math.max(0, Math.log(f / 62) / Math.log(8000 / 62)))
-  assertPlays((f) => line(f) - 5)
+test('the open mode is the one that is heard', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  void applyEq(LOUDER)
+  assertPlays(everywhere(-4))
+  void openEqMode('bands')
+  assertPlays(lowered(BASS.gains))
+  void openEqMode('config')
+  assertPlays(everywhere(-4))
 })
 
-test('Reset All and deleting the active preset both reach the engine', async (t) => {
-  t.after(bootEq())
-  await resetWorkingEq(IMPORTED)
-  await resetWorkingEq(FLAT)
-  assert.deepEqual(played(), { on: false })
-
-  userPresets.set([{ ...IMPORTED, id: 'user_mine', name: 'Mine' }])
-  await applyPreset('user_mine')
-  assertPlays(drawn(IMPORTED))
-  await deleteUserPreset('user_mine')
-  assert.equal(get(workingEq).base.id, 'flat', 'the session fell back to flat')
+test('deleting the open preset reaches the engine', async (t) => {
+  t.after(boot())
+  void applyEq(LOUDER)
+  await saveEqAs('config', 'Mine')
+  assertPlays(everywhere(-4))
+  await deleteEqPreset(get(savedPresets)[0].id)
   assert.deepEqual(played(), { on: false })
 })
 
-test('bypass takes the whole equalizer out, preamp included', async (t) => {
-  t.after(bootEq())
-  await applyPreset('bass_boost')
+test('the switch takes the whole equalizer out, headroom only its own part', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
   eqBypassed.set(true)
   assert.deepEqual(played(), { on: false })
   eqBypassed.set(false)
-  assertPlays(drawn(BASS))
+  assertPlays(lowered(BASS.gains))
+  eqHeadroom.set(false)
+  assertPlays(BASS.gains)
 })
 
-test('a first start without any saved row plays flat', async (t) => {
-  rows.clear()
-  t.after(bootEq())
-  await initEqStore()
-  assert.equal(get(workingEq).base.id, FLAT.id)
+test('a new name for the same setting leaves the engine alone', async (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  const before = asked
+  await saveEqAs('bands', 'Copy')
+  void applyEq(BASS)
+  assert.equal(asked, before)
+})
+
+test('a flat setting takes the equalizer out again', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  void applyEq(FLAT_PRESET)
   assert.deepEqual(played(), { on: false })
 })

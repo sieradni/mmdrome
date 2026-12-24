@@ -14,9 +14,11 @@ import {
   setFilterWidth,
   setGraphicGain,
   setLeadingNumber,
+  shownWidth,
   switchLine,
 } from '../src/lib/eq/apoLineEdit'
 import { readApoLine } from '../src/lib/eq/apoLine'
+import { filterCoefficients } from '../src/lib/eq/eqBiquad'
 
 test('switching off and on gives the exact text back', () => {
   for (const line of [
@@ -51,6 +53,13 @@ test('only the number that changed is rewritten', () => {
   assert.equal(setFilterWidth(line, 2.25), line.replace('5,41', '2,25'))
 })
 
+test('a decimal comma stays when a drag passes a whole number', () => {
+  const line = 'Filter: ON PK Fc 100 Hz Gain 3,5 dB Q 1'
+  assert.equal(setFilterGain(line, 5), line.replace('3,5', '5,0'))
+  assert.equal(setFilterGain(setFilterGain(line, 5), 5.5), line.replace('3,5', '5,5'))
+  assert.equal(setGraphicGain(setGraphicGain('GraphicEQ: 25 0; 40 -2,5', 1, -3), 1, -3.5), 'GraphicEQ: 25 0; 40 -3,5')
+})
+
 test('a frequency is never written so that it reads as thousands', () => {
   const line = 'Filter: ON PK Fc 100 Hz Gain 3 dB Q 1'
   for (const hz of [1.25, 31.255, 99.999, 1234.5678, 12.5, 20000, 1.2345]) {
@@ -72,6 +81,23 @@ test('a bare LS keeps its centre when it gets a Q', () => {
   assert.equal(line, 'Filter: ON LSC Fc 300 Hz Gain 5 dB Q 0.7')
   const { command } = readApoLine(line)
   assert.ok(command?.kind === 'filter' && !command.corner)
+})
+
+test('a shelf without a width shows the Q that sounds the same', () => {
+  for (const line of ['Filter: ON LSC Fc 300 Hz Gain 5 dB', 'Filter: ON HS Fc 3000 Hz Gain -9 dB']) {
+    const filterOf = (text: string) => {
+      const { command } = readApoLine(text)
+      return command?.kind === 'filter' ? command : assert.fail(text)
+    }
+    const { by, value } = shownWidth(filterOf(line))
+    assert.equal(by, 'q')
+    const [before, after] = [line, setFilterWidth(line, value)].map((text) => {
+      const made = filterCoefficients(filterOf(text), 48000)
+      return typeof made === 'string' ? assert.fail(made) : [...made.b, ...made.a]
+    })
+    // As close as the three decimals of a written Q allow.
+    after.forEach((x, i) => assert.ok(Math.abs(x - before[i]) < 5e-4, `${line} ${i}: ${x}, not ${before[i]}`))
+  }
 })
 
 test('a new shape writes a whole line that is valid', () => {

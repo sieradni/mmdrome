@@ -49,6 +49,7 @@ export interface ApoOptions {
   device?: string
 }
 
+const ONE_DEVICE = 'This config names one device, so its lines apply everywhere here.'
 const MAX_DELAY_SECONDS = 1
 /** Far beyond any real config. Stops files that include each other over and over. */
 const MAX_STEPS = 2000
@@ -141,12 +142,15 @@ class StageRun {
   private readonly stage: string
   private readonly device: string | null
   private readonly sampleRate: number
+  /** The config names no other device. */
+  private readonly oneDevice: boolean
 
-  constructor(files: EqFile[], stage: string, device: string | null, sampleRate: number) {
+  constructor(files: EqFile[], stage: string, device: string | null, sampleRate: number, oneDevice: boolean) {
     this.files = files
     this.stage = stage
     this.device = device
     this.sampleRate = sampleRate
+    this.oneDevice = oneDevice
   }
 
   /** `stageOn` carries into an included file, and what it does there stays there. */
@@ -181,7 +185,9 @@ class StageRun {
 
       if (command?.kind === 'device') {
         deviceOn = matchesDevice(command.pattern, this.device)
-        return settle(deviceOn ? applied() : idle('For another device.'))
+        if (!deviceOn) return settle(idle('For another device.'))
+        const named = !deviceNames(command.pattern).some(isAll)
+        return settle(applied(this.oneDevice && named ? ONE_DEVICE : undefined))
       }
       if (!deviceOn) return settle(idle('For another device.'))
       if (command?.kind === 'unsupported') {
@@ -318,7 +324,7 @@ export function runApoConfig(files: EqFile[], { sampleRate, device }: ApoOptions
   const devices = listDevices(files)
   const chosen = devices.length === 1 ? devices[0] : (devices.find((d) => d === device) ?? null)
   const runs = (hasStages(files) ? ['pre-mix', 'post-mix'] : ['post-mix']).map((stage) => {
-    const run = new StageRun(files, stage, chosen, sampleRate)
+    const run = new StageRun(files, stage, chosen, sampleRate, devices.length === 1)
     if (files.length) run.runFile(0, '', stage === 'post-mix')
     return run
   })

@@ -4,10 +4,11 @@
  * a preset, now one of the Bands mode.
  */
 
-import { newFilterLine, setFilterFrequency, setFilterGain, setFilterShape, setFilterWidth, switchLine, writeFrequency, writeGain } from './apoLineEdit'
 import type { FilterShape } from './apoLine'
+import { graphicLine, newFilterLine, setFilterFrequency, setFilterGain, setFilterShape, setFilterWidth, switchLine, writeGain } from './apoLineEdit'
 import { BAND_FREQUENCIES } from './eqBands'
-import { BUILTIN_PRESETS, textConfig, type BandsPreset, type ConfigPreset } from './eqModel'
+import { BUILTIN_PRESETS, FLAT_PRESET, textConfig, type BandsPreset, type ConfigPreset } from './eqModel'
+import { NEW_SESSION, startDraft, withPreset, type EqSession } from './eqSession'
 import type { EqPoint } from './eqTypes'
 
 interface LegacyFilter {
@@ -82,11 +83,6 @@ function untouchedBuiltin(preset: LegacyPreset): BandsPreset | null {
   return same ? builtin : null
 }
 
-function graphicLine(points: EqPoint[]): string {
-  const sorted = [...points].sort((a, b) => a.frequency - b.frequency)
-  return `GraphicEQ: ${sorted.map((p) => `${writeFrequency(p.frequency)} ${writeGain(p.gainDb)}`).join('; ')}`
-}
-
 function filterLine({ type, frequency, gain, q, enabled }: LegacyFilter): string {
   let line = setFilterShape(newFilterLine(frequency), SHAPES[type])
   line = setFilterWidth(setFilterGain(setFilterFrequency(line, frequency), gain), q)
@@ -115,4 +111,34 @@ export function legacyConfig(preset: LegacyPreset): ConfigPreset {
 
 export function legacySetting(preset: LegacyPreset): BandsPreset | ConfigPreset {
   return untouchedBuiltin(preset) ?? legacyConfig(preset)
+}
+
+/** The rows of the old equalizer, as they are in the database. */
+export interface LegacyRows {
+  presets: unknown[]
+  /** What was playing, edits included. */
+  state: unknown
+  /** The preset it was based on. */
+  activeId: unknown
+}
+
+export function migrateLegacy(rows: LegacyRows): { presets: ConfigPreset[]; session: EqSession } {
+  const presets = rows.presets.map(readLegacyPreset).filter((p) => p !== null).map(legacyConfig)
+  const state = readLegacyPreset(rows.state)
+  const baseId = typeof rows.activeId === 'string' ? rows.activeId : state?.id
+  const saved = presets.find((p) => p.id === baseId)
+  const builtin = BUILTIN_PRESETS.find((p) => p.id === baseId)
+  if (!state) return { presets, session: withPreset(NEW_SESSION, saved ?? builtin ?? FLAT_PRESET) }
+
+  if (saved) {
+    const config = { base: saved, state: { ...legacyConfig(state), id: saved.id, name: saved.name } }
+    return { presets, session: { ...NEW_SESSION, mode: 'config', config } }
+  }
+  if (!builtin) {
+    return { presets, session: withPreset(NEW_SESSION, { ...legacyConfig(state), id: '' }) }
+  }
+  // Its edits are separate filters, which only a config can hold.
+  const bands = { ...NEW_SESSION, bands: startDraft(builtin) }
+  const edited = { ...legacyConfig(state), id: '', name: `${builtin.name} (edited)` }
+  return { presets, session: untouchedBuiltin({ ...state, id: builtin.id }) ? bands : withPreset(bands, edited) }
 }

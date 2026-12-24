@@ -2,6 +2,8 @@
 
 import { writeFrequency, writeWidth } from './apoLineEdit'
 import { filterHasGain, type ApoCommand, type CopyTerm, type FilterShape, type FilterWidth } from './apoLine'
+import type { ApoProgram, ApoRow } from './apoProgram'
+import type { CurveDot } from './eqGraph'
 
 export const SHAPE_NAMES: Record<FilterShape, string> = {
   peak: 'Peak',
@@ -70,6 +72,48 @@ function termText({ channel, factor }: CopyTerm): string {
   const number = Number(factor.toFixed(3))
   if (channel === null) return `${number}`
   return number === 1 ? channel : `${number}*${channel}`
+}
+
+const sideOf = ({ channels }: ApoRow) => (channels[0] === 1 ? 1 : 0)
+
+/** The point of a filter on the curve. Only a filter that is heard has one. */
+export function filterDot(row: ApoRow): CurveDot | null {
+  const { command, state, channels } = row
+  if (state !== 'applied' || command?.kind !== 'filter' || !channels.length) return null
+  const { name, value } = describeCommand(command)
+  const db = filterHasGain(command.shape) ? command.gainDb : null
+  return { key: row.key, hz: command.fc, db, side: sideOf(row), label: `${name}  ${value}`.trim() }
+}
+
+/** The points of a `GraphicEQ` line. Their frequencies are fixed. */
+export function pointDots(row: ApoRow): CurveDot[] {
+  if (row.command?.kind !== 'graphic') return []
+  return row.command.points.map(({ frequency, gainDb }, i) => ({
+    key: `${i}`,
+    hz: frequency,
+    db: gainDb,
+    side: sideOf(row),
+    fixed: true,
+    label: `${formatHz(frequency)}  ${formatDb(gainDb)}`,
+  }))
+}
+
+const lines = (count: number) => `${count} ${count === 1 ? 'line' : 'lines'}`
+
+/** Whether all of a config is heard, in one sentence. */
+export function describeProgram({ rows, devices, device }: ApoProgram): { complete: boolean; text: string } {
+  const count = (state: ApoRow['state']) => rows.filter((row) => row.state === state).length
+  const [applied, off, idle, problems] = [count('applied'), count('off'), count('idle'), count('problem')]
+  if (problems) {
+    return { complete: false, text: `${lines(problems)} cannot be applied.` }
+  }
+  if (devices.length > 1 && !device) {
+    return { complete: false, text: `This config has settings for ${devices.length} devices. Choose yours.` }
+  }
+  if (!applied && !off && !idle) return { complete: false, text: 'There is no equalizer setting in this text.' }
+  if (!off && !idle) return { complete: true, text: 'Every line is applied.' }
+  const rest = [off && `${off} off`, idle && `${idle} not used here`].filter(Boolean).join(', ')
+  return { complete: true, text: `${lines(applied)} applied, ${rest}.` }
 }
 
 /** Without the long id Windows gives a device. */

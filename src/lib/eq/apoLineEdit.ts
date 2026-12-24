@@ -12,7 +12,9 @@ import {
   splitApoLine,
   type ApoFilter,
   type FilterShape,
+  type FilterWidth,
 } from './apoLine'
+import type { EqPoint } from './eqTypes'
 
 /** Numbers as they are written into a config. */
 const written = (value: number, decimals: number) => String(Number(value.toFixed(decimals)) || 0)
@@ -43,10 +45,13 @@ function filterSpan(text: string, field: keyof typeof FILTER_NUMBERS): Span | nu
   return { start: from, end: from + match[2].length }
 }
 
+/** A whole number keeps its comma as well, or the next step of a drag would be written with a point. */
+const withComma = (value: string) => (value.includes('.') ? value.replace('.', ',') : `${value},0`)
+
 /** Write a number the way the one it replaces was written. */
 function putNumber(text: string, span: Span, value: string): string {
   const comma = text.slice(span.start, span.end).includes(',')
-  return replaceSpan(text, span, comma ? value.replace('.', ',') : value)
+  return replaceSpan(text, span, comma ? withComma(value) : value)
 }
 
 function filterOf(text: string): ApoFilter | null {
@@ -72,6 +77,13 @@ export function setFilterFrequency(text: string, hz: number): string {
 export function setFilterGain(text: string, db: number): string {
   const span = filterSpan(text, 'gain')
   return span ? putNumber(text, span, writeGain(db)) : text
+}
+
+/** The width `setFilterWidth` changes: the one on the line, or the Q that sounds like the default. */
+export function shownWidth({ width, gainDb }: ApoFilter): Pick<FilterWidth, 'by' | 'value'> {
+  if (width.given || width.by === 'q') return width
+  const a = 10 ** (gainDb / 40)
+  return { by: 'q', value: 1 / Math.sqrt((a + 1 / a) * (12 / width.value - 1) + 2) }
 }
 
 /** Changes the Q, bandwidth or slope the line uses, or gives it a Q. */
@@ -134,6 +146,12 @@ function filterText(shape: FilterShape, hz: number, db: number, state = 'ON'): s
 
 export const newFilterLine = (hz = 1000) => `Filter: ${filterText('peak', hz, 0)}`
 
+/** A `GraphicEQ` line through these points. */
+export function graphicLine(points: EqPoint[]): string {
+  const sorted = [...points].sort((a, b) => a.frequency - b.frequency)
+  return `GraphicEQ: ${sorted.map((p) => `${writeFrequency(p.frequency)} ${writeGain(p.gainDb)}`).join('; ')}`
+}
+
 /** The one number of a `Preamp` or `Delay` line. */
 export function setLeadingNumber(text: string, value: number): string {
   const start = valueStart(text)
@@ -155,7 +173,7 @@ export function setGraphicGain(text: string, index: number, db: number): string 
   if (!gain) return text
   // One point in the line makes every comma a separator.
   const comma = !value.includes('.') && value.includes(',')
-  const number = comma ? writeGain(db).replace('.', ',') : writeGain(db)
+  const number = comma ? withComma(writeGain(db)) : writeGain(db)
   return replaceSpan(text, { start: start + gain.start, end: start + gain.end }, number)
 }
 

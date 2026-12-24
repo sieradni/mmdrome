@@ -78,7 +78,8 @@ test('a missing file is named, and a file cannot include itself', () => {
 })
 
 test('one device applies to everything here', () => {
-  const { device, devices, ops } = run('Preamp: -1 dB\nDevice: Headphones Realtek(R) Audio {3588}\nPreamp: -2 dB')
+  const { device, devices, ops, rows } = run('Preamp: -1 dB\nDevice: Headphones Realtek(R) Audio {3588}\nPreamp: -2 dB')
+  assert.equal(rows[1].message, 'This config names one device, so its lines apply everywhere here.')
   assert.deepEqual([devices, device, ops.length], [['Headphones Realtek(R) Audio {3588}'], 'Headphones Realtek(R) Audio {3588}', 2])
 })
 
