@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.12.7",
-      "versionDate": "2026-12-19T07:18:54.126Z",
-      "versionDescription": "Honest empty, cancelled, and source-error library states; improved transport, loop, push, and navigation accessibility; occurrence-keyed preload segments; native offline failures counted once.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.12.7/mmdrome.ipa",
+      "version": "1.13.0",
+      "versionDate": "2026-12-24T01:10:38.597Z",
+      "versionDescription": "Albums play in disc and track order, and albums that share a name are no longer merged. Your library shows straight away at startup and refreshes in the background. Songs link to their album and artist, and you can rate and love the playing song from the player. The player artwork no longer covers the controls on small phones. In the web app, Back closes the top screen, the app opens without a connection after one visit, and downloads survive updates.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.13.0/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.13.0",
+          "buildVersion": "109",
+          "date": "2026-12-24T01:10:38.597Z",
+          "localizedDescription": "Albums play in disc and track order, and albums that share a name are no longer merged. Your library shows straight away at startup and refreshes in the background. Songs link to their album and artist, and you can rate and love the playing song from the player. The player artwork no longer covers the controls on small phones. In the web app, Back closes the top screen, the app opens without a connection after one visit, and downloads survive updates.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.13.0/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.12.7",
           "buildVersion": "108",
@@ -989,6 +997,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.13.0",
+      "identifier": "ios-v1.13.0",
+      "appID": "com.mmdrome.player",
+      "caption": "Albums play in disc and track order, and albums that share a name are no longer merged. Your library shows straight away at startup and refr",
+      "date": "2026-12-24T01:10:38.597Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.12.7",
       "identifier": "ios-v1.12.7",
       "appID": "com.mmdrome.player",
@@ -1021,15 +1038,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Offline playback no longer walks dead rows, and a rating made offline is never lost: it is saved on the device and synced when the server is",
       "date": "2026-12-12T08:02:36.178Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.12.3",
-      "identifier": "ios-v1.12.3",
-      "appID": "com.mmdrome.player",
-      "caption": "A song that was preloaded before the app closed now still plays after a relaunch with no connection, and a stale cached file is dropped inst",
-      "date": "2026-12-12T06:16:39.896Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
