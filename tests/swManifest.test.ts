@@ -1,0 +1,52 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { entryScript, injectBuild, selectShellFiles } from '../scripts/swManifest.mjs'
+
+const ASSETS = [
+  'App-B3.js',
+  'App-CR.css',
+  'index-DQ.js',
+  'index-Dv.css',
+  'taglib-web-Cg.wasm',
+  'taglib-wrapper-XD.js',
+  'fira-code-latin-400-normal-DG.woff2',
+  'space-grotesk-latin-ext-wght-normal-D9.woff2',
+  'space-grotesk-latin-wght-normal-Bh.woff2',
+]
+
+test('the shell is every script and stylesheet plus the default font, without the tag library', () => {
+  const files = selectShellFiles(ASSETS)
+  for (const needed of ['index.html', 'manifest.webmanifest', 'soundtouch-processor.js', 'eq-processor.js']) {
+    assert.ok(files.includes(needed), needed)
+  }
+  assert.deepEqual(
+    files.filter((f) => f.startsWith('assets/')),
+    [
+      'assets/App-B3.js',
+      'assets/App-CR.css',
+      'assets/index-DQ.js',
+      'assets/index-Dv.css',
+      'assets/space-grotesk-latin-wght-normal-Bh.woff2',
+    ],
+  )
+})
+
+test('a build whose default font was renamed fails instead of shipping an unstyled offline shell', () => {
+  assert.throws(() => selectShellFiles(ASSETS.filter((name) => !name.includes('latin-wght'))), /default font/)
+})
+
+test('the entry script is read from the built page, whatever the base path', () => {
+  assert.equal(entryScript('<script type="module" crossorigin src="/mmdrome/assets/index-DQ.js"></script>'), 'assets/index-DQ.js')
+  assert.equal(entryScript('<script type="module" crossorigin src="./assets/index-DQ.js"></script>'), 'assets/index-DQ.js')
+  assert.throws(() => entryScript('<html></html>'), /entry script/)
+})
+
+test('the real worker source carries exactly one replaceable build line', () => {
+  const source = readFileSync('public/sw.js', 'utf8')
+  const build = { version: 'abc', entry: 'assets/$&.js', files: ['index.html'] }
+  const out = injectBuild(source, build)
+  assert.ok(out.includes(`const BUILD = ${JSON.stringify(build)}`))
+  assert.ok(!out.includes("version: 'dev'"))
+  assert.throws(() => injectBuild('self.x = 1', build), /BUILD line/)
+})

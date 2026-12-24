@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { readFileSync } from 'fs'
 import { execSync } from 'child_process'
+import { serviceWorkerManifest } from './scripts/swManifest.mjs'
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'))
 let commitHash = 'unknown'
@@ -13,7 +14,7 @@ try {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [svelte(), tailwindcss()],
+  plugins: [svelte(), tailwindcss(), serviceWorkerManifest()],
   // Web deploy uses '/mmdrome/' (gh-pages); native builds pass VITE_BASE=./ for file/webview loading
   base: process.env.VITE_BASE ?? '/mmdrome/',
   resolve: {
