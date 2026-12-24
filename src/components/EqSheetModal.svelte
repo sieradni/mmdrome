@@ -18,18 +18,20 @@
     title: string
     onclose: () => void
     children: Snippet
+    /** Buttons that stay in reach while the rest scrolls. */
+    footer?: Snippet
   }
 
-  let { open, title, onclose, children }: Props = $props()
+  let { open, title, onclose, children, footer }: Props = $props()
 </script>
 
 {#if open}
   <ModalShell {onclose} ariaLabel={title}>
-    <div class="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
-      <span class="text-sm font-semibold text-primary">{title}</span>
+    <div class="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+      <span class="min-w-0 truncate text-sm font-semibold text-primary">{title}</span>
       <button
         onclick={onclose}
-        class="rounded-full p-1.5 text-muted transition-colors hover:text-primary"
+        class="shrink-0 rounded-full p-1.5 text-muted transition-colors hover:text-primary"
         aria-label="Close"
       >
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6l-12 12" /></svg>
@@ -38,5 +40,8 @@
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
       {@render children()}
     </div>
+    {#if footer}
+      <div class="flex shrink-0 items-center gap-2 border-t border-white/10 px-4 py-3">{@render footer()}</div>
+    {/if}
   </ModalShell>
 {/if}

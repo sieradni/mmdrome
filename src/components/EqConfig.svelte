@@ -300,12 +300,12 @@
             />
             <button type="button" data-eq-edit onclick={() => edit(row)} class="flex min-h-12 min-w-0 flex-1 flex-col justify-center py-1.5 text-left">
               <span class="flex w-full items-center gap-3">
-                <span class="min-w-0 flex-1 truncate text-sm {row.state === 'applied' ? 'text-primary' : 'text-muted'}">{words.name}</span>
-                <span class="max-w-[60%] shrink-0 truncate whitespace-pre text-xs tabular-nums text-muted">
-                  {row.state === 'idle' ? row.message : [sideName(row), words.value].filter(Boolean).join('  ')}
+                <span class="min-w-24 flex-1 truncate text-sm {row.state === 'applied' ? 'text-primary' : 'text-muted'}">{words.name}</span>
+                <span class="min-w-0 truncate whitespace-pre text-xs tabular-nums text-muted">
+                  {[sideName(row), words.value].filter(Boolean).join('  ')}
                 </span>
               </span>
-              {#if row.message && row.state !== 'idle'}
+              {#if row.message}
                 <span class="text-xs {row.state === 'problem' ? 'text-amber-300' : 'text-muted'}">{row.message}</span>
               {/if}
             </button>

@@ -48,6 +48,9 @@
   const dots = $derived(command?.kind === 'graphic' ? pointDots(row) : [filterDot(row)].filter((d) => d !== null))
   const drawn = $derived(command?.kind === 'filter' || command?.kind === 'graphic' || command?.kind === 'preamp')
 
+  /** Characters that fit in one line of the text field on a phone. */
+  const PHONE_LINE = 30
+
   const tenths = (value: number) => Math.round(value * 10) / 10
   const hundredths = (value: number) => Math.round(value * 100) / 100
 
@@ -148,7 +151,7 @@
       <EqTextField
         value={text}
         label="Text of this line"
-        rows={command?.kind === 'graphic' ? 4 : 2}
+        rows={Math.min(5, Math.max(2, Math.ceil(text.length / PHONE_LINE)))}
         invalid={row.state === 'problem'}
         onapply={(typed) => onchange(typed.replace(/[\r\n]+/g, ' '))}
       />
@@ -156,15 +159,13 @@
         <p role="status" class="pt-1.5 text-xs {row.state === 'problem' ? 'text-amber-300' : 'text-muted'}">{row.message}</p>
       {/if}
     </div>
-
-    <!-- Always in reach: what is above can be taller than a phone. -->
-    <div class="sticky bottom-0 -mx-4 -mb-3.5 flex items-center gap-2 border-t border-white/10 bg-surface px-4 py-3">
-      <button type="button" onclick={ondelete} class="btn-quiet btn-md -ml-4 text-red-400!">Delete line</button>
-      <span class="flex-1"></span>
-      {#if text !== before}
-        <button type="button" onclick={() => onchange(before)} class="btn-secondary btn-md">Undo</button>
-      {/if}
-      <button type="button" onclick={onclose} class="btn-primary btn-md">Done</button>
-    </div>
   </div>
+  {#snippet footer()}
+    <button type="button" onclick={ondelete} class="btn-quiet btn-md -ml-4 text-red-400!">Delete line</button>
+    <span class="flex-1"></span>
+    {#if text !== before}
+      <button type="button" onclick={() => onchange(before)} class="btn-secondary btn-md">Undo</button>
+    {/if}
+    <button type="button" onclick={onclose} class="btn-primary btn-md">Done</button>
+  {/snippet}
 </EqSheetModal>
