@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { entryScript, injectBuild, onlineOnlyChunks, selectShellFiles } from '../scripts/swManifest.mjs'
+import { entryScript, injectBuild, missingShellFiles, onlineOnlyChunks, selectShellFiles } from '../scripts/swManifest.mjs'
 
 const ASSETS = [
   'App-B3.js',
@@ -60,4 +60,18 @@ test('the real worker source carries exactly one replaceable build line', () => 
   assert.ok(out.includes(`const BUILD = ${JSON.stringify(build)}`))
   assert.ok(!out.includes("version: 'dev'"))
   assert.throws(() => injectBuild('self.x = 1', build), /BUILD line/)
+})
+
+test('a deployed site is checked for every file its offline shell installs', async () => {
+  const worker = injectBuild(readFileSync('public/sw.js', 'utf8'), { version: 'abc', entry: 'assets/a.js', files: ['index.html', 'assets/__b.js'] })
+  const site = (absent: string[]) => async (url: string) => ({
+    ok: !absent.some((file) => url.endsWith(file)),
+    text: async () => worker,
+  })
+  assert.deepEqual(await missingShellFiles('https://host/app/', site([])), [])
+  // GitHub Pages under Jekyll: a leading underscore is a 404 (1.13.0).
+  assert.deepEqual(await missingShellFiles('https://host/app/', site(['__b.js'])), ['assets/__b.js'])
+  assert.deepEqual(await missingShellFiles('https://host/app/', site(['sw.js'])), ['sw.js'])
+  const unbuilt = async () => ({ ok: true, text: async () => readFileSync('public/sw.js', 'utf8').replace(/^const BUILD.*$/m, '') })
+  assert.deepEqual(await missingShellFiles('https://host/app/', unbuilt), ['sw.js'], 'an unreadable list is never a pass')
 })

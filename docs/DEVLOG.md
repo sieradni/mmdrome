@@ -3124,6 +3124,22 @@ A reload still starts at Songs. Restoring a deeper screen would reopen a player 
 - Dropped: the "active field-reliability register" paragraph, which still called shipped work open. The register itself is in `docs/plans/`, and `docs/README.md` states its status.
 - `tests/knowledgeBase.test.ts` checks the core's size, that the table lists exactly the rules each file holds, that no number is used twice, and that no rule points at a line number.
 
+## 2026-12-23f — Composer, lyricist, producer and performer come from the server
+
+`navidromeSongToTrack` read `composer`, `lyricist`, `producer` and `performer`, names Navidrome has never sent, so those Track fields were empty and searching by composer only worked for songs whose file tags had been read. This is the gap the album-artist fix above left open.
+
+**What the server sends**, read from its source at 0.55.0 and 0.66.0 (`OpenSubsonicChild` and `Contributor` in `server/subsonic/responses/responses.go`, `osChildFromMediaFile` in `server/subsonic/helpers.go`, roles in `model/participants.go`): `displayComposer`, one string joined with " • ", and `contributors[]`, rows of `{role, subRole, artist: {id, name}}`. Roles are lowercase: `composer`, `lyricist`, `producer`, `performer`, and also `conductor`, `arranger`, `director`, `engineer`, `mixer`, `remixer`, `djmixer`. The song's artist and album artist are left out of the list. 0.54.5 sent neither field.
+
+**Mapping.** The new names win and the plain ones stay as a fallback for other servers. A performer has one row per instrument, so names are deduplicated and the instrument (`subRole`) is dropped: a search for "guitar" should not return every song with a guitarist. The composer can still carry a sub-role, because the server builds that string itself. The other roles are not mapped; no Track field, search or filter uses them.
+
+**No refresh is needed.** The library cache stores the raw `search3` payload and maps it on every start, so a cache written by 0.55 or later already holds both fields. A cache from an older server is replaced on the first connect after the upgrade by the server-version gate (D14).
+
+## 2026-12-24 — The 1.13.0 web app did not work offline on GitHub Pages
+
+- Pages runs a branch deployment through Jekyll, which leaves out files whose names start with an underscore. `assets/__vite-browser-external-*.js` answered 404, the service worker installs its shell complete or not at all, so it never installed. Downloads were not touched and the app worked online. The browser tests missed it because their server serves every file.
+- `deploy-web.mjs` now publishes `.nojekyll`. `verify-surfaces.mjs`, the last gate of a release, now also asks the live site for every file in the worker's own list (`missingShellFiles`) and fails naming the ones that are missing.
+- The iOS app has no service worker and was not affected.
+
 ## 2026-12-24 — The equalizer has two modes and one engine
 
 The old equalizer was one editor for two jobs, on four engines that did not agree. An imported Equalizer APO file lost filters: one with 15 peaks and a `GraphicEQ` line played up to 8 dB off. iOS stopped at 24 bands and had no curves. The ten sliders overlapped, so +5 dB on the screen was +9.9 dB in the ear. The [plan](plans/2026-12-23-equalizer-two-modes.md) has the design; the rules are G1–G13 and E14.

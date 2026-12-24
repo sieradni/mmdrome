@@ -58,6 +58,23 @@ export function injectBuild(source, build) {
   return source.replace(MARKER, () => `const BUILD = ${JSON.stringify(build)}`)
 }
 
+/**
+ * The shell files a deployed site fails to serve. The worker installs all of
+ * them or nothing, so any entry here means the site does not work offline.
+ * @param {string} base the site's URL, ending in a slash
+ * @param {(url: string) => Promise<{ ok: boolean, text(): Promise<string> }>} get
+ * @returns {Promise<string[]>}
+ */
+export async function missingShellFiles(base, get) {
+  const worker = await get(new URL('sw.js', base).href)
+  if (!worker.ok) return ['sw.js']
+  const line = MARKER.exec(await worker.text())?.[0]
+  const files = line ? JSON.parse(line.slice('const BUILD = '.length)).files : []
+  if (files.length === 0) return ['sw.js']
+  const served = await Promise.all(files.map(async (/** @type {string} */ file) => (await get(new URL(file, base).href)).ok))
+  return files.filter((/** @type {string} */ _, /** @type {number} */ i) => !served[i])
+}
+
 /** @param {string} outDir @param {string[]} [excluded] */
 export function writeServiceWorker(outDir, excluded) {
   const worker = join(outDir, 'sw.js')
