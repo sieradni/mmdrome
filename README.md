@@ -6,8 +6,7 @@ A self-hosted, mobile-first music player PWA. Streams from a Navidrome server vi
 
 - **Navidrome integration** — browse and stream your music library
 - **Custom audio engine** — gapless playback, crossfading (up to 15s), ReplayGain (track/album), independent pitch and speed control via Web Audio API + SoundTouch
-- **10-band graphic equalizer** — custom modifiable EQ presets stored locally
-- **EQ Import** — Supports autoEQ parametric and GraphicEQ(EqualizerAPO).
+- **Equalizer** — ten bands with presets, or an [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) / AutoEq config: paste it or pick its files. The same config sounds the same in the browser and on iOS ([what is supported](#equalizer))
 - **iOS background audio** — handoff mechanism with media session controls, position polling, and EQ/filter bypass
 - **Queue system** — user queue + auto-queue, shuffle, loop-one/loop-all, album/artist scoping
 - **WebDAV metadata writing** — edit ratings, loved status, and comments back to your audio files via taglib-wasm
@@ -54,14 +53,31 @@ Each iOS release is built in CI from an `ios-vX.Y.Z` tag as an unsigned IPA atta
 
 ## Architecture
 
-The app is a client-side SPA. Music streams directly from Navidrome to the browser. Persistent data (settings, EQ profiles, queue, metadata cache) lives in IndexedDB via Dexie. The audio engine uses dual HTMLAudioElement instances for gapless playback, routed through Web Audio API nodes (gain, SoundTouch worklet, EQ biquad filters) to the destination.
+The app is a client-side SPA. Music streams directly from Navidrome to the browser. Persistent data (settings, EQ profiles, queue, metadata cache) lives in IndexedDB via Dexie. The audio engine uses dual HTMLAudioElement instances for gapless playback, routed through Web Audio API nodes (gain, SoundTouch worklet, a convolver for the equalizer) to the destination.
+
+## Equalizer
+
+Open it from Settings → Playback, or from the options of Now Playing.
+
+**Bands** has ten sliders from 31 Hz to 16 kHz, with presets of your own. The line through the knobs is what you hear.
+
+**Config** takes an [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) config, which is also what AutoEq gives you. Paste the text, or pick `config.txt` together with the files it includes. Every line gets a switch and says if it cannot be used, and why. Drag the points on the curve or tap a line to change it; the text stays yours and can be copied out again.
+
+| Command | |
+|---------|---|
+| `Preamp`, `Filter` (all types), `GraphicEQ`, `Convolution` (WAV) | supported |
+| `Channel`, `Copy`, `Delay` | supported, for stereo |
+| `Include`, `Device`, `Stage`, `If`, `Eval` and `` `expressions` `` | supported |
+| `VSTPlugin`, `LoudnessCorrection`, values from the Windows registry | not supported |
+
+**Headroom** lowers the level by as much as the curve rises above 0 dB, so that boosts do not distort. Switch it off for the exact level of Equalizer APO.
 
 ## Background Playback
 
 iOS suspends Web Audio API and worklets when the app goes to the background. mmdrome handles this with a dedicated background HTMLAudioElement (`_bgEl`) that takes over when the page visibility changes:
 
 - On `visibilitychange` to hidden, the active element's position and source are transferred to `_bgEl`. Volume becomes the iOS hardware volume (Web Audio `GainNode` preamp is bypassed).
-- SoundTouch pitch/speed shifting and the EQ biquad filter chain are unavailable in background mode. Only `playbackRate` is applied directly to `_bgEl`.
+- SoundTouch pitch/speed shifting and the equalizer are unavailable in background mode. Only `playbackRate` is applied directly to `_bgEl`.
 - Position polling runs every 250ms while in background mode because `timeupdate` events can stall on iOS.
 - Media session actions (play, pause, seek, next/prev track) are routed to `_bgEl` when in background mode.
 - On return to foreground, `_bgEl` is paused and the Web Audio context is resumed. Effects (EQ, SoundTouch) are reapplied.
@@ -82,7 +98,7 @@ WebDAV is optional and lets mmdrome read and write audio metadata (rating, loved
 
 - **Navidrome only.** Only Subsonic-compatible servers (Navidrome specifically) are supported. No direct filesystem playback, no other Subsonic implementations have been tested.
 - **Web Audio API dependency.** Audio processing (EQ, SoundTouch, crossfading, ReplayGain) requires Web Audio API. If the AudioContext fails to resume, playback falls back to the raw HTMLAudioElement without effects.
-- **iOS background mode bypasses effects.** Pitch/speed shifting and EQ are unavailable while the app is backgrounded on iOS.
+- **The installed web app on iOS loses its effects in the background.** Pitch/speed shifting and the equalizer stop there, because iOS suspends Web Audio. The SideStore app keeps them.
 - **No gapless for different-codec tracks.** Gapless playback crossfades between tracks regardless of codec, but seamless sample-accurate gapless (no crossfade) is not supported across format boundaries.
 - **Offline playback needs the songs on the device.** The service worker (`public/sw.js`) keeps the app itself available offline. Songs play offline only if you downloaded them or they were already preloaded; cover art is left to the browser's own cache.
 - **Single user.** No multi-user support. One Navidrome account per instance.

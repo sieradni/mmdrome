@@ -1195,9 +1195,9 @@ export class PlaybackManager {
     await this._am.ensureWebAudioReady()
 
     // No EQ work here: eqEngineSync is the one path that applies the EQ, and
-    // the web graph restores its stored config, preamp and bypass when it is
-    // (re)built — a second, differently-shaped application per track load was
-    // the divergence this replaced.
+    // the web graph starts with the setting it was last given when it is
+    // (re)built — a second application per track load was the divergence this
+    // replaced.
     this._am.setMasterVolume(get(masterGain))
 
     this._am.finishCrossfade()

@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 /** Unhashed files the app needs to start and play. */
-const STATIC_FILES = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'soundtouch-processor.js', 'eq-processor.js']
+const STATIC_FILES = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'soundtouch-processor.js']
 
 /** The default typeface (`appearance.ts`). Every other face is cached the
  *  first time it is actually displayed. */

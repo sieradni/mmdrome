@@ -399,7 +399,7 @@
       // just the raw events it was derived from.
       streamVerify: getLastStreamVerifyBundle(),
       // Web-only (null on native): the engine's decision inputs — ctx state,
-      // element error, crossfade/fade state, EQ branch — the getDebugState
+      // element error, crossfade/fade state, EQ levels — the getDebugState
       // parity so a web dump verifies the same assumptions a native one does.
       engineDebug: readEngineDebug(),
       thumbnails: getThumbDebug(),
@@ -863,7 +863,7 @@
                 <div>active: {engineDebug.activeElement} src:{String(engineDebug.activeSrc)} paused:{String(engineDebug.activePaused)} ended:{String(engineDebug.activeEnded)}</div>
                 <div>time: {engineDebug.activeTime} / {engineDebug.activeDuration} rs:{engineDebug.activeReadyState}{engineDebug.mediaError ? ` ⚠ ${engineDebug.mediaError}` : ''}</div>
                 <div>fade: dur:{engineDebug.crossfadeDuration} armed:{String(engineDebug.transitionArmed)} inFlight:{String(engineDebug.fadeInFlight)} target:{String(engineDebug.nextTrackArmed)} seekSup:{String(engineDebug.seekSuppressed)}</div>
-                <div>eq: {engineDebug.convolverActive ? 'convolver' : engineDebug.eqProcessorReady ? 'worklet' : 'biquad'} bands:{engineDebug.eqBandCount} bypass:{String(engineDebug.eqBypassed)} graphic:{String(engineDebug.graphicEqMode)}</div>
+                <div class="break-words">eq: {engineDebug.eq ? JSON.stringify(engineDebug.eq) : 'no graph'}</div>
                 <div>st: live:{String(engineDebug.soundTouchLive)} fallback:{String(engineDebug.soundTouchFallback)} speed:{engineDebug.speed} pitch:{engineDebug.pitchOctaves} tape:{String(engineDebug.tapeMode)}</div>
                 <div>rg: {engineDebug.replayGainMode} latency: {engineDebug.pipelineLatency}s</div>
               </div>

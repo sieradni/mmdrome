@@ -1,8 +1,7 @@
 // Pins the pure spectrum model (2026-09-15): the log band ladder, the
 // energy-conserving bin→band aggregation (max over overlapped bins,
 // nearest-covered inheritance for sub-binwidth lows), the dB→level
-// normalization window, the asymmetric attack/release smoothing, and the
-// view-window slicing the graph overlay renders from. Mirrors
+// normalization window, and the asymmetric attack/release smoothing. Mirrors
 // BackgroundAudioCore/SpectrumBands.swift — keep both sides aligned.
 
 import { test } from 'node:test'
@@ -18,7 +17,6 @@ import {
   dbToLevel,
   smoothBand,
   smoothBands,
-  visibleBands,
 } from '../src/lib/eq/spectrumCore'
 
 test('spectrumBandEdges: log-spaced, monotonic, exact endpoints, count+1 entries', () => {
@@ -129,22 +127,4 @@ test('smoothBands: elementwise, length-safe', () => {
   const out = smoothBands(held, target, 0.016)
   assert.equal(out.length, 2)
   assert.ok(out[0] > 0.2 && out[1] > 0.9)
-})
-
-test('visibleBands: slices to the view window with clamped anchor edges', () => {
-  const edges = spectrumBandEdges()
-  // Full view: everything visible.
-  const full = visibleBands(new Array(48).fill(0.5), edges, 20, 20000)
-  assert.equal(full.levels.length, 48)
-  // Zoomed to 200–2000: only the bands inside.
-  const zoom = visibleBands(new Array(48).fill(0.5), edges, 200, 2000)
-  assert.ok(zoom.levels.length > 0 && zoom.levels.length < 48)
-  assert.ok(zoom.startEdgeHz >= 200 && zoom.endEdgeHz <= 2000)
-  assert.ok(zoom.levels.every((v) => v === 0.5))
-  // A window between band edges still yields the overlapping bands.
-  const mid = visibleBands(new Array(48).fill(0.5), edges, 300, 400)
-  assert.ok(mid.levels.length >= 1)
-  // No overlap → empty.
-  const none = visibleBands(new Array(48).fill(0.5), edges, 30000, 40000)
-  assert.deepEqual(none.levels, [])
 })

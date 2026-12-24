@@ -3,6 +3,7 @@ import AVFoundation
 import Accelerate
 import UIKit
 import BackgroundAudioCore
+import EqConvolver
 import StreamFileSupport
 
 // MARK: - Shared models
@@ -81,22 +82,6 @@ public struct NativeTrack {
     }
 }
 
-public struct NativeFilterConfig {
-    public let type: String
-    public let frequency: Double
-    public let gain: Double
-    public let q: Double
-    public let enabled: Bool
-
-    public init(from dict: [String: Any]) {
-        self.type = dict["type"] as? String ?? "peaking"
-        self.frequency = dict["frequency"] as? Double ?? 1000
-        self.gain = dict["gain"] as? Double ?? 0
-        self.q = dict["q"] as? Double ?? 0.7071067811865476
-        self.enabled = dict["enabled"] as? Bool ?? true
-    }
-}
-
 public enum NativeLoopMode: String {
     case none = "none"
     case one = "one"
@@ -144,6 +129,8 @@ public final class NativeAudioEngine: NSObject {
     /// mirrors the clear onto `SessionController` so its edge guard cannot
     /// swallow the NEXT genuine `.began`.
     public var onStaleInterruptionCleared: (() -> Void)?
+    /// A rebuild connected the equalizer at another sample rate than before.
+    public var onEqSampleRateChanged: ((Double) -> Void)?
     // (loader hook wired in setup, below)
 
     // MARK: - Nodes
@@ -161,7 +148,10 @@ public final class NativeAudioEngine: NSObject {
     private var mixer = AVAudioMixerNode()
     private var timePitch = AVAudioUnitTimePitch()
     private var varispeed = AVAudioUnitVarispeed()
-    private var eq = AVAudioUnitEQ(numberOfBands: 24)
+    /// Plays the impulse response JS compiles from the equalizer's settings.
+    /// Nil when the system does not make the unit: the graph then goes past it.
+    private var eq: AVAudioUnit? = EqConvolverUnit.makeNode()
+    /// The master volume.
     private var preamp = AVAudioMixerNode()
 
     // ── Spectrum tap (2026-09-15) ────────────────────────────────────────
@@ -618,12 +608,13 @@ public final class NativeAudioEngine: NSObject {
     private var tapeMode = false
     private var snapTolerance: Double = 0.15
     private var replayGainMode = "off"
-    private var preampDb: Double = 0
     private var masterVolume: Double = 1
-    /// The last EQ config pushed from JS, replayed after a rebuild (fresh
-    /// AVAudioUnitEQ bands start flat). 2026-10-04.
-    private var lastFilters: [NativeFilterConfig] = []
-    private var lastFiltersBypassed = false
+    /// The equalizer setting, compiled for each sample rate the graph may run
+    /// at. Empty: the sound is left as it is. Kept because a rebuild makes a
+    /// new unit, possibly at another rate and while no JS is running.
+    private var eqResponses: [EqResponse] = []
+    /// What the equalizer is connected with.
+    private var eqSampleRate: Double = 0
     /// JS `iosAudioMixing` setting ('exclusive' | 'mix'), mirrored by the
     /// `setAudioMixing` bridge alongside `SessionController`. Read here (not
     /// hardcoded) so an engine restart keeps the user's sharing choice.
@@ -712,7 +703,6 @@ public final class NativeAudioEngine: NSObject {
         engine.attach(mixer)
         engine.attach(timePitch)
         engine.attach(varispeed)
-        engine.attach(eq)
         engine.attach(preamp)
         // The spectrum tap MUST be attached before engine.connect touches it —
         // connecting an unattached node throws at graph build (the 1.2.13
@@ -727,7 +717,19 @@ public final class NativeAudioEngine: NSObject {
         engine.connect(gainB, to: mixer, format: nil)
         engine.connect(mixer, to: timePitch, format: nil)
         engine.connect(timePitch, to: varispeed, format: nil)
-        engine.connect(varispeed, to: eq, format: nil)
+        // Both connections of the equalizer get the format that arrives here.
+        // With `nil` the second one would take the unit's own default, and it
+        // refuses to start with two different sample rates.
+        let eqFormat = varispeed.outputFormat(forBus: 0)
+        eqSampleRate = eqFormat.sampleRate
+        if let eq {
+            engine.attach(eq)
+            engine.connect(varispeed, to: eq, format: eqFormat)
+            engine.connect(eq, to: preamp, format: eqFormat)
+        } else {
+            engine.connect(varispeed, to: preamp, format: eqFormat)
+            eventAdd(.danger, "engine", "the equalizer's audio unit could not be made — playing without it")
+        }
         // Spectrum tap is IN-LINE: preamp → tap → mainMixer. A mixer with an
         // input but NO output connection is a dead-end render branch, and a
         // dead-end in the graph makes engine.start() FAIL on device — which
@@ -735,7 +737,6 @@ public final class NativeAudioEngine: NSObject {
         // player.play() on a stopped engine raises an NSException (1.2.14
         // play crash). An in-line mixer is pass-through (unity gain, like
         // gainA/gainB) so the tap cannot color the audio.
-        engine.connect(eq, to: preamp, format: nil)
         engine.connect(preamp, to: spectrumTap, format: nil)
         engine.connect(spectrumTap, to: engine.mainMixerNode, format: nil)
 
@@ -746,7 +747,6 @@ public final class NativeAudioEngine: NSObject {
         timePitch.pitch = 0.0
         timePitch.rate = 1.0
         varispeed.rate = 1.0
-        for band in eq.bands { band.bypass = true }
 
         // Watch for the engine's configuration changing underneath us (route /
         // format change, media-services churn). Registered per engine
@@ -1111,8 +1111,8 @@ public final class NativeAudioEngine: NSObject {
         // authoritative set) — and stop first, so no node is detached while it
         // is still rendering. `mainMixerNode` is engine-owned and not detached.
         let attached = engine.attachedNodes
-        let nodes: [AVAudioNode] = [playerA, playerB, gainA, gainB, mixer, timePitch, varispeed, eq, preamp, spectrumTap]
-        for node in nodes where attached.contains(node) {
+        let nodes: [AVAudioNode?] = [playerA, playerB, gainA, gainB, mixer, timePitch, varispeed, eq, preamp, spectrumTap]
+        for case let node? in nodes where attached.contains(node) {
             engine.detach(node)
         }
 
@@ -1125,7 +1125,7 @@ public final class NativeAudioEngine: NSObject {
         mixer = AVAudioMixerNode()
         timePitch = AVAudioUnitTimePitch()
         varispeed = AVAudioUnitVarispeed()
-        eq = AVAudioUnitEQ(numberOfBands: 24)
+        eq = EqConvolverUnit.makeNode()
         preamp = AVAudioMixerNode()
         spectrumTap = AVAudioMixerNode()
         // The tap lived on the old node; force a reinstall on the new one.
@@ -1133,12 +1133,14 @@ public final class NativeAudioEngine: NSObject {
         spectrumTapBuffer = []
         spectrumHasNewFrame = false
 
+        let previousEqSampleRate = eqSampleRate
         setupGraph()
         // The new units start neutral; restore the live session-level state.
         refreshPreamp()
         refreshPlaybackParams()
         refreshActiveGain()
-        applyFilters(lastFilters, bypassed: lastFiltersBypassed)
+        loadEqResponse()
+        if eqSampleRate != previousEqSampleRate { onEqSampleRateChanged?(eqSampleRate) }
 
         // Reconstructing a paused graph must not activate audio ownership or
         // start output. A later deliberate Play uses the normal guarded start.
@@ -1900,11 +1902,6 @@ public final class NativeAudioEngine: NSObject {
         refreshActiveGain()
     }
 
-    public func setPreampDb(_ db: Double) {
-        preampDb = max(-12, min(12, db))
-        refreshPreamp()
-    }
-
     public func setMasterVolume(_ volume: Double) {
         masterVolume = max(0, min(2, volume))
         refreshPreamp()
@@ -2484,28 +2481,29 @@ public final class NativeAudioEngine: NSObject {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    public func applyFilters(_ filters: [NativeFilterConfig], bypassed: Bool) {
-        // Remember the last pushed config: a rebuild creates fresh
-        // AVAudioUnitEQ bands, and without replaying this the user's EQ would
-        // silently reset to flat (2026-10-04).
-        lastFilters = filters
-        lastFiltersBypassed = bypassed
-        let bands = eq.bands
-        for band in bands { band.bypass = true }
+    /// Play this equalizer setting from now on; none leaves the sound as it is.
+    /// Returns the sample rate in use: only a response made for it is played.
+    public func setEq(_ responses: [EqResponse]) -> Double {
+        eqResponses = responses
+        loadEqResponse()
+        return eqSampleRate
+    }
 
-        let active = filters.filter { $0.enabled && !bypassed }.prefix(bands.count)
-        for (i, cfg) in active.enumerated() {
-            let band = bands[i]
-            band.filterType = Self.mapFilterType(cfg.type)
-            band.frequency = Float(max(20, min(20000, cfg.frequency)))
-            band.gain = Float(max(-12, min(12, cfg.gain)))
-            band.bandwidth = Float(1.0 / max(cfg.q, 0.05))
-            band.bypass = false
+    private func loadEqResponse() {
+        guard let unit = eq?.auAudioUnit as? EqConvolverUnit else { return }
+        if let response = eqResponses.made(for: eqSampleRate) {
+            if unit.load(response: response.samples, paths: response.paths) { return }
+            eventAdd(.danger, "engine", "the equalizer refused a response (\(response.samples.count) bytes, \(response.paths) paths)")
+        } else if !eqResponses.isEmpty {
+            eventAdd(.danger, "engine", "no equalizer response for \(eqSampleRate) Hz — playing without it until JS sends one")
         }
-        // Bypass is the WHOLE EQ: the preamp belongs to it (the web chain
-        // routes around its EQ preamp node), so the two platforms apply the
-        // same thing — the UI shows a preamp of 0 dB while bypassed.
-        refreshPreamp()
+        unit.load(response: Data(), paths: 0)
+    }
+
+    /// The web engine reports the same fields (`describeImpulse`).
+    private var eqDebugState: [String: Any] {
+        if eq != nil, let response = eqResponses.made(for: eqSampleRate) { return response.debugState() }
+        return ["on": false, "unit": eq != nil, "sampleRate": eqSampleRate, "responses": eqResponses.count]
     }
 
     // MARK: - State
@@ -2594,7 +2592,7 @@ public final class NativeAudioEngine: NSObject {
             "preampVolume": preamp.outputVolume,
             "masterVolume": masterVolume,
             "lastLaunchCrash": lastLaunchCrash ?? "none",
-            "preampDb": preampDb,
+            "eq": eqDebugState,
             "hasLocalURL": hasLocal,
             "computedDurations": computedDurations.count,
             "waitingAtTrackEnd": waitingAtTrackEnd,
@@ -4658,11 +4656,7 @@ public final class NativeAudioEngine: NSObject {
     }
 
     private func refreshPreamp() {
-        // A bypassed EQ applies no preamp either (web parity: the EQ preamp
-        // node is routed around). `lastFiltersBypassed` is pushed by setEq.
-        let db = lastFiltersBypassed ? 0 : preampDb
-        let linear = pow(10.0, db / 20.0)
-        preamp.outputVolume = Float(linear * masterVolume)
+        preamp.outputVolume = Float(masterVolume)
     }
 
     private func stopPlayback() {
@@ -5147,18 +5141,6 @@ public final class NativeAudioEngine: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self, deferredGeneration == self.prefetchGeneration else { return }
             self.prefetchUpcoming(from: deferredFrom)
-        }
-    }
-
-    private static func mapFilterType(_ type: String) -> AVAudioUnitEQFilterType {
-        switch type {
-        case "lowshelf": return .lowShelf
-        case "highshelf": return .highShelf
-        case "lowpass": return .lowPass
-        case "highpass": return .highPass
-        case "bandpass": return .bandPass
-        case "notch": return .bandStop
-        default: return .parametric
         }
     }
 }

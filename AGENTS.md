@@ -9,10 +9,10 @@ This file is loaded into every session, so it holds only what every task needs. 
 | Area | Read | Rules |
 |------|------|-------|
 | Web playback, crossfade, retry, low data mode, transcoding | [web-audio](docs/knowledge/web-audio.md) | A1 A2 A4–A8 A10 A12 A13 A23 |
-| Swift engine, bridge, lock screen, streaming on iOS | [native-audio](docs/knowledge/native-audio.md) | A3 A13b A15–A17 E1–E4 E7–E10 E12 E13 |
+| Swift engine, bridge, lock screen, streaming on iOS | [native-audio](docs/knowledge/native-audio.md) | A3 A13b A15–A17 E1–E4 E7–E10 E12–E14 |
 | Downloads, preloading, playing with no connection, service worker | [offline](docs/knowledge/offline.md) | A14 A18–A22 A24 |
 | Queue, auto queue, shuffle, drag and drop | [queue](docs/knowledge/queue.md) | B1–B8 |
-| Equalizer and sliders | [equalizer](docs/knowledge/equalizer.md) | |
+| Equalizer and sliders | [equalizer](docs/knowledge/equalizer.md) | G1–G13 |
 | Songs, albums, artists, filters, search, covers, virtual lists | [library-views](docs/knowledge/library-views.md) | C3 C5 C11 C13 D18 |
 | Navigation, menus, dialogs, selection, visual design, accessibility | [interface](docs/knowledge/interface.md) | C4 C7 C8 C12 C14 E6 |
 | Settings, IndexedDB, startup, credentials | [storage-and-security](docs/knowledge/storage-and-security.md) | C1 C2 C6 C9 C10 C15 |

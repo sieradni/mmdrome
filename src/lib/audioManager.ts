@@ -1,10 +1,7 @@
 import { SoundTouchNode } from '@soundtouchjs/audio-worklet'
-import { computeBiquadCoefficients } from './eq/eqResponseCalculator'
-import { createGraphicEqAudioBuffer } from './eq/graphicEqEngine'
-import { hasGraphicBands, bandsToCurvePoints } from './eq/eqCurveTopology'
-import { DEFAULT_EQ_Q } from './eq/eqTypes'
-import type { EqFilterConfig } from './eq/eqTypes'
-import type { EqPoint } from './eq/eqTypes'
+import type { EqImpulse } from './eq/eqCompile'
+import { describeImpulse } from './eq/eqSound'
+import { WebEqNode } from './eq/webEqNode'
 import { get } from 'svelte/store'
 import { currentTrack } from '../stores/appState'
 import { dbg, dbgAlways, dbgDanger } from './debugLog'
@@ -15,7 +12,6 @@ import {
   shouldPauseOldElement,
 } from './playbackCore/crossfadePolicy'
 
-const EQ_FREQUENCIES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 const WORKLET_CACHE_BUST = '1' // increment when public/*-processor.js files change
 
 function clamp(value: number, min: number, max: number): number {
@@ -45,20 +41,15 @@ class AudioManager {
   /** True once the SoundTouch node is connected into a running graph (pullable). */
   private _stNodeLive = false
   private _snapTolerance = 0.15
-  private _eqBypassed = false
-  private _eqFilters: BiquadFilterNode[] = []
-  private _eqFilterConfigs: EqFilterConfig[] = []
-  private _eqWorkletNode: AudioWorkletNode | null = null
-  private _eqProcessorReady = false
-  private _convolverNode: ConvolverNode | null = null
-  private _graphicEqMode = false
-  private _graphicEqCurves: EqPoint[][] = []
+  /** The equalizer: a setting asked for before the graph exists is kept here
+   *  and heard from the first sample. */
+  private _eqMake: ((sampleRate: number) => EqImpulse | null) | null = null
+  private _eq: WebEqNode | null = null
+  /** The master volume. */
   private _preamp: GainNode | null = null
-  /** Spectrum tap (parallel AnalyserNode — see _reconnectChain). */
+  /** Spectrum tap: a parallel branch behind the master volume. */
   private _spectrumAnalyser: AnalyserNode | null = null
   private _spectrumBuffer: Float32Array<ArrayBuffer> | null = null
-  private _eqPreamp: GainNode | null = null
-  private _eqPreampDb = 0
   private _activeElement: 'a' | 'b' = 'a'
   private _crossfadeDuration = 0
   private _crossfadeCurve: 'exponential' | 'linear' | 'sigmoid' = 'sigmoid'
@@ -87,7 +78,7 @@ class AudioManager {
   onSnapToleranceChange: ((tolerance: number) => void) | null = null
   private _isIOS: boolean
   private _webAudioFailed = false
-  /** Estimated latency of the WebAudio processing pipeline (SoundTouch + EQ + output buffer).
+  /** Estimated latency of the WebAudio processing pipeline (SoundTouch + output buffer).
    *  Used to compensate when transitioning between WebAudio and raw element playback
    *  on iOS to prevent audible sync jumps. Populated in ensureWebAudioReady(). */
   private _pipelineLatency = 0
@@ -153,7 +144,6 @@ class AudioManager {
   get pitchOctaves(): number { return this._pitchOctaves }
   get tapeMode(): boolean { return this._tapeMode }
   get snapTolerance(): number { return this._snapTolerance }
-  get eqBypassed(): boolean { return this._eqBypassed }
   get preamp(): GainNode | null { return this._preamp }
 
   /**
@@ -173,10 +163,6 @@ class AudioManager {
     out.set(buf.subarray(0, n))
     return { binHz: ctx.sampleRate / an.fftSize }
   }
-  get preampDb(): number { return this._eqPreampDb }
-  get eqFilterConfigs(): EqFilterConfig[] { return this._eqFilterConfigs }
-  get graphicEqMode(): boolean { return this._graphicEqMode }
-  get graphicEqCurves(): EqPoint[][] { return this._graphicEqCurves }
 
   setSnapTolerance(value: number): void {
     const clamped = Math.min(0.5, Math.max(0, value))
@@ -323,25 +309,9 @@ class AudioManager {
       nextTrackArmed: Boolean(this._nextTrackUrl),
       nextTrackDuration: this._nextTrackDuration,
       seekSuppressed: this._seekSuppressed,
-      // EQ surface: which path is live (worklet/biquad/convolver), so a
-      // "EQ sounds wrong" report shows the branch without reading code.
-      eqProcessorReady: this._eqProcessorReady,
-      eqBypassed: this._eqBypassed,
-      eqBandCount: this._eqFilterConfigs.length,
-      // The applied config itself, not just its size: an "EQ sounds wrong"
-      // report can be read against the numbers the engine actually holds
-      // (the same projection the graph draws — eqEffective).
-      eqPreampDb: this._eqPreampDb,
-      eqBands: this._eqFilterConfigs.map((c) => ({
-        type: c.type,
-        frequency: c.frequency,
-        gain: c.gain,
-        q: c.q,
-        enabled: c.enabled,
-        curve: c.curve ?? 'parametric',
-      })),
-      graphicEqMode: this._graphicEqMode,
-      convolverActive: this._shouldUseConvolverPath(),
+      // The response the engine holds, measured at the ten band frequencies: an
+      // "EQ sounds wrong" report can be read against what is really played.
+      eq: this._eq ? describeImpulse(this._eq.impulse) : null,
       soundTouchLive: this._stNodeLive,
       soundTouchFallback: this._soundTouch !== null && !(this._soundTouch instanceof SoundTouchNode),
       speed: this._speed,
@@ -408,11 +378,10 @@ class AudioManager {
 
       this._preamp = this._ctx.createGain()
       this._preamp.gain.value = 1
-      this._eqPreamp = this._ctx.createGain()
-      // The EQ preamp is restored from the recorded value — the EQ config (and
-      // its preamp) can be pushed before this graph exists, and a rebuilt graph
-      // must not silently play at 0 dB while the sliders show −5.
-      this._eqPreamp.gain.value = Math.pow(10, this._eqPreampDb / 20)
+      this._eq = new WebEqNode(this._ctx, this._makeEqImpulse())
+      this._soundTouch.connect(this._eq.input)
+      this._eq.output.connect(this._preamp)
+      this._preamp.connect(this._ctx.destination)
 
       // Spectrum tap: a PARALLEL branch off the preamp into an AnalyserNode
       // (the only Web Audio node that reads without consuming). The main
@@ -425,42 +394,9 @@ class AudioManager {
         this._spectrumAnalyser.minDecibels = -100
         this._spectrumAnalyser.maxDecibels = -10
         this._spectrumBuffer = new Float32Array(this._spectrumAnalyser.frequencyBinCount)
+        this._preamp.connect(this._spectrumAnalyser)
       } catch {
         this._spectrumAnalyser = null
-      }
-
-      try {
-        await this._ctx.audioWorklet.addModule(`eq-processor.js?v=${WORKLET_CACHE_BUST}`)
-        this._eqWorkletNode = new AudioWorkletNode(this._ctx, 'eq-processor')
-        this._eqProcessorReady = true
-      } catch {
-        dbgAlways('engine', 'EQ worklet unavailable — BiquadFilterNode fallback (stored configs preserved)')
-        this._eqProcessorReady = false
-      }
-
-      if (this._shouldUseConvolverPath() && this._eqFilterConfigs.length > 0) {
-        this._updateConvolverBuffer()
-        this._reconnectChain()
-      } else if (this._eqProcessorReady) {
-        this._reconnectChain()
-        this._sendEqConfigToWorklet()
-      } else {
-        // Biquad fallback (no worklet): rebuild from the stored configs when
-        // present — flexible-band EQs must not silently collapse to the
-        // flat 10-band default on engines without AudioWorklet support.
-        if (this._eqFilterConfigs.length > 0) {
-          this._eqFilters = this._eqFilterConfigs.map(cfg => {
-            const f = this._ctx!.createBiquadFilter()
-            f.type = cfg.type
-            f.frequency.value = cfg.frequency
-            f.gain.value = clamp(cfg.enabled ? cfg.gain : 0, -12, 12)
-            f.Q.value = cfg.q
-            return f
-          })
-        } else {
-          this._buildDefaultEq()
-        }
-        this._reconnectChain()
       }
 
       this._stNodeLive = true
@@ -469,7 +405,7 @@ class AudioManager {
 
       this._webAudioReady = true
       this._measurePipelineLatency()
-      dbgAlways('engine', `web audio ready (ctx=${this._ctx.state} sr=${this._ctx.sampleRate} latency=${this._pipelineLatency.toFixed(3)}s eq=${this._eqProcessorReady ? 'worklet' : 'biquad'}${this._shouldUseConvolverPath() ? '+convolver' : ''})`)
+      dbgAlways('engine', `web audio ready (ctx=${this._ctx.state} sr=${this._ctx.sampleRate} latency=${this._pipelineLatency.toFixed(3)}s eq=${this._eq.impulse ? 'on' : 'off'})`)
     } catch (err) {
       // The whole-graph fallback: playback continues via raw element audio
       // (no EQ/pitch/crossfade gains). This is the degrade the dump must show
@@ -498,10 +434,7 @@ class AudioManager {
     if (this._rgGainB) { try { this._rgGainB.disconnect() } catch {} }
     if (this._soundTouch) { try { this._soundTouch.disconnect() } catch {} }
     if (this._preamp) { try { this._preamp.disconnect() } catch {} }
-    if (this._eqPreamp) { try { this._eqPreamp.disconnect() } catch {} }
-    if (this._eqWorkletNode) { try { this._eqWorkletNode.disconnect() } catch {} }
-    if (this._convolverNode) { try { this._convolverNode.disconnect() } catch {} }
-    this._teardownFilters()
+    if (this._eq) { try { this._eq.dispose() } catch {} }
     if (this._ctx) { try { this._ctx.close() } catch {} }
     this._ctx = null
     this._sourceA = null
@@ -512,21 +445,14 @@ class AudioManager {
     this._rgGainB = null
     this._soundTouch = null
     this._preamp = null
-    this._eqPreamp = null
-    this._eqWorkletNode = null
-    this._convolverNode = null
-    this._graphicEqMode = false
-    this._graphicEqCurves = []
-    this._eqProcessorReady = false
-    this._eqFilters = []
-    this._eqFilterConfigs = []
+    this._eq = null
     this._webAudioReady = false
     this._webAudioFailed = true
   }
 
   /** Measure the WebAudio processing pipeline latency so we can compensate
    *  when transitioning to/from raw HTMLAudioElement playback on iOS.
-   *  The pipeline (SoundTouch worklet + EQ + output buffer) adds delay between
+   *  The pipeline (SoundTouch worklet + output buffer) adds delay between
    *  the element's decode position and what the user actually hears. */
   private _measurePipelineLatency(): void {
     if (!this._ctx) return
@@ -537,15 +463,15 @@ class AudioManager {
     if (typeof this._ctx.outputLatency === 'number' && this._ctx.outputLatency > 0) {
       latency += this._ctx.outputLatency
     }
-    // Fallback: empirically reasonable estimate for SoundTouch worklet + 10-band EQ
-    // on iOS. SoundTouch buffers ~1024 samples (~23ms at 44.1kHz), EQ adds group
-    // delay (~2-10ms per biquad stage), and the output device adds ~10-50ms.
+    // Fallback: empirically reasonable estimate for iOS. SoundTouch buffers
+    // ~1024 samples (~23ms at 44.1kHz), the output device adds ~10-50ms, and
+    // the equalizer adds nothing: its response starts at the first sample.
     if (latency === 0) latency = 0.15
     this._pipelineLatency = latency
   }
 
   /** Returns the time offset to apply when entering background mode.
-   *  Accounts for the WebAudio pipeline latency (SoundTouch + EQ + output buffer)
+   *  Accounts for the WebAudio pipeline latency (SoundTouch + output buffer)
    *  so the raw _bgEl starts at the position the user was audibly hearing. */
   getTransitionOffset(): number {
     return this._pipelineLatency
@@ -645,7 +571,7 @@ class AudioManager {
     // Conservative: treat the fresh node as live immediately (it starts
     // receiving audio as soon as it is connected to the running context).
     this._stNodeLive = true
-    this._reconnectChain()
+    if (this._eq) fresh.connect(this._eq.input)
   }
 
   cancelNextTrack(): void {
@@ -710,50 +636,17 @@ class AudioManager {
     dbg('crossfade', `retire old element (ended=${outgoing.ended})`)
   }
 
-  /** Live per-band frequency + gain (+ optional Q) update WITHOUT a chain
-   *  rebuild — the editable graph's drag affordance and the per-row Q
-   *  slider (a drag can move dozens of events per second;
-   *  disconnect/reconnect churn per event is audible garbage). The band
-   *  LIST (count/order) is untouched here — structural changes go through
-   *  applyFiltersConfig, which rebuilds the chain once. */
-  setEqBandParams(bandIndex: number, frequency: number, gainDb: number, q?: number): void {
-    const clampedGain = clamp(gainDb, -12, 12)
-    const clampedFreq = clamp(frequency, 20, 20000)
-
-    const filter = this._eqFilters[bandIndex]
-    if (filter) {
-      filter.frequency.value = clampedFreq
-      filter.gain.value = clampedGain
-      if (q !== undefined) filter.Q.value = clamp(q, 0.1, 12)
-    }
-
-    const config = this._eqFilterConfigs[bandIndex]
-    if (config) {
-      config.frequency = clampedFreq
-      config.gain = clampedGain
-      if (q !== undefined) config.q = clamp(q, 0.1, 12)
-    }
-
-    if (this._shouldUseConvolverPath()) {
-      this._updateConvolverBuffer()
-    } else if (this._eqProcessorReady) {
-      this._sendEqConfigToWorklet()
-    }
+  /**
+   * What the equalizer plays from now on. `make` gives the response for a
+   * sample rate, or null to leave the sound alone.
+   */
+  setEq(make: (sampleRate: number) => EqImpulse | null): void {
+    this._eqMake = make
+    this._eq?.set(() => this._makeEqImpulse())
   }
 
-  /** Bypass is STATE, not a graph operation: it is recorded even before the
-   *  graph exists (a boot-time push, or a persisted bypass restored on a cold
-   *  engine), because `_reconnectChain` reads it when the graph is built. The
-   *  old `!_webAudioReady` early return silently dropped that state and the
-   *  restored (or pre-graph) bypass never reached the audio. */
-  setEqBypass(enabled: boolean): void {
-    if (this._eqBypassed === enabled) return
-    this._eqBypassed = enabled
-    if (!this._webAudioReady) return
-    this._reconnectChain()
-    if (this._eqWorkletNode) {
-      this._eqWorkletNode.port.postMessage({ type: 'set-bypass', bypassed: this._eqBypassed })
-    }
+  private _makeEqImpulse(): EqImpulse | null {
+    return this._ctx && this._eqMake ? this._eqMake(this._ctx.sampleRate) : null
   }
 
   setReplayGainMode(mode: 'off' | 'track' | 'album'): void {
@@ -787,206 +680,9 @@ class AudioManager {
 
   }
 
-  applyGraphicEQ(configs: EqFilterConfig[], curves?: EqPoint[][]): void {
-    this._teardownFilters()
-    this._graphicEqMode = true
-    this._eqFilterConfigs = configs.map(c => ({ ...c }))
-    this._graphicEqCurves = curves ? curves.map(c => c.map(p => ({ ...p }))) : []
-
-    // EQ branch switch (convolver path owns the signal when graphic/import
-    // is in play) — a branch flip is a whole-chain rewiring, not a param
-    // tweak: rare enough to always record.
-    dbgAlways('engine', `EQ import/graphic mode — convolver path (${configs.filter(c => c.enabled).length} bands)`)
-    if (this._ctx) {
-      this._updateConvolverBuffer()
-      this._reconnectChain()
-    }
-  }
-
-  applyFiltersConfig(configs: EqFilterConfig[]): void {
-    this._teardownFilters()
-    this._graphicEqMode = false
-    this._graphicEqCurves = []
-    this._eqFilterConfigs = configs.map(c => ({ ...c }))
-
-    if (!this._ctx) return
-
-    // Hybrid EQ (any enabled graphic band — eqCurveTopology): the WHOLE EQ
-    // renders through the FFT-convolver path. It reproduces biquad
-    // responses accurately at 4096-tap resolution, and a convolver cannot
-    // be mixed with the biquad/worklet chain in one signal path — so the
-    // parametric bands contribute their gain as curve points instead of
-    // running as biquads. All-parametric configs keep the biquad/worklet
-    // path (cheaper, per-band live gain updates).
-    if (this._shouldUseConvolverPath()) {
-      dbgAlways('engine', `EQ convolver path (hybrid/graphic bands, ${configs.filter(c => c.enabled).length} enabled)`)
-      this._updateConvolverBuffer()
-      this._reconnectChain()
-      return
-    }
-
-    if (this._eqProcessorReady && this._eqWorkletNode) {
-      dbg('engine', `EQ worklet path (${configs.filter(c => c.enabled).length} enabled)`)
-      this._sendEqConfigToWorklet()
-      this._reconnectChain()
-      return
-    }
-
-    this._eqFilters = configs.map(cfg => {
-      const f = this._ctx!.createBiquadFilter()
-      f.type = cfg.type
-      f.frequency.value = cfg.frequency
-      f.gain.value = clamp(cfg.enabled ? cfg.gain : 0, -12, 12)
-      f.Q.value = cfg.q
-      return f
-    })
-
-    this._reconnectChain()
-  }
-
-  setPreampDb(db: number): void {
-    this._eqPreampDb = clamp(db, -12, 12)
-    if (this._eqPreamp) {
-      this._eqPreamp.gain.value = Math.pow(10, this._eqPreampDb / 20)
-    }
-  }
-
   setMasterVolume(linear: number): void {
     if (this._preamp) {
       this._preamp.gain.value = linear
-    }
-  }
-
-  private _sendEqConfigToWorklet(): void {
-    if (!this._eqWorkletNode || !this._ctx) return
-
-    const sampleRate = this._ctx.sampleRate
-    const coeffs = this._eqFilterConfigs
-      .filter(c => c.enabled)
-      .map(c => computeBiquadCoefficients(c.type, c.frequency, c.gain, c.q, sampleRate))
-
-    this._eqWorkletNode.port.postMessage({
-      type: 'set-coefficients',
-      coeffs,
-      bypassed: this._eqBypassed,
-    })
-  }
-
-  /** No-worklet fallback. Materializes the STORED configs as biquads when
-   *  any exist (this runs after applyFiltersConfig already recorded them —
-   *  overwriting with a flat 10-band grid silently collapsed a flexible-
-   *  band or imported parametric EQ to flat); a flat default grid only for
-   *  a cold engine with no EQ applied yet. */
-  private _buildDefaultEq(): void {
-    if (!this._ctx) return
-    const configs =
-      this._eqFilterConfigs.length > 0 ? this._eqFilterConfigs : EQ_FREQUENCIES.map(freq => ({
-        type: 'peaking' as const,
-        frequency: freq,
-        gain: 0,
-        q: DEFAULT_EQ_Q,
-        enabled: true,
-      }))
-    this._eqFilters = configs.map(cfg => {
-      const f = this._ctx!.createBiquadFilter()
-      f.type = cfg.type
-      f.frequency.value = cfg.frequency
-      f.gain.value = clamp(cfg.enabled ? cfg.gain : 0, -12, 12)
-      f.Q.value = cfg.q
-      return f
-    })
-  }
-
-  private _teardownFilters(): void {
-    for (const f of this._eqFilters) {
-      f.disconnect()
-    }
-    this._eqFilters = []
-  }
-
-  /** The EQ signal path decision: the graphic IMPORT mode OR any enabled
-   *  graphic-curve band routes through the FFT convolver (see
-   *  applyFiltersConfig). One predicate — every routing site reads it. */
-  private _shouldUseConvolverPath(): boolean {
-    return this._graphicEqMode || hasGraphicBands(this._eqFilterConfigs)
-  }
-
-  private _updateConvolverBuffer(): void {
-    if (!this._ctx) return
-    if (!this._convolverNode) {
-      this._convolverNode = this._ctx.createConvolver()
-      this._convolverNode.normalize = false
-    }
-    if (this._graphicEqCurves.length > 0) {
-      const buffer = createGraphicEqAudioBuffer(this._ctx, this._graphicEqCurves)
-      this._convolverNode.buffer = buffer
-    } else {
-      // Every enabled band as a curve point: graphic bands are literally
-      // curve points; parametric bands contribute their gain at their
-      // frequency (the 4096-tap convolver reproduces their biquad response
-      // accurately, including the interpolation between points).
-      const points = bandsToCurvePoints(this._eqFilterConfigs)
-      if (points.length > 0) {
-        const buffer = createGraphicEqAudioBuffer(this._ctx, [points])
-        this._convolverNode.buffer = buffer
-      } else {
-        this._convolverNode.buffer = null
-      }
-    }
-  }
-
-  private _reconnectChain(): void {
-    if (!this._soundTouch || !this._preamp || !this._eqPreamp || !this._ctx) return
-
-    this._soundTouch.disconnect()
-    this._eqPreamp.disconnect()
-    this._preamp.disconnect()
-    if (this._eqWorkletNode) { try { this._eqWorkletNode.disconnect() } catch {} }
-    if (this._convolverNode) { try { this._convolverNode.disconnect() } catch {} }
-
-    if (this._shouldUseConvolverPath() && this._convolverNode && this._convolverNode.buffer) {
-      if (this._eqBypassed || this._eqFilterConfigs.length === 0) {
-        this._soundTouch.connect(this._preamp)
-      } else {
-        this._soundTouch.connect(this._convolverNode)
-        this._convolverNode.connect(this._eqPreamp)
-      }
-    } else if (this._eqProcessorReady && this._eqWorkletNode) {
-      if (this._eqBypassed || this._eqFilterConfigs.length === 0) {
-        this._soundTouch.connect(this._preamp)
-      } else {
-        this._soundTouch.connect(this._eqWorkletNode)
-        this._eqWorkletNode.connect(this._eqPreamp)
-      }
-    } else if (this._eqBypassed || this._eqFilters.length === 0) {
-      this._soundTouch.connect(this._preamp)
-    } else {
-      // Only the ENABLED bands are wired in series. A disabled band cannot be
-      // neutralized by a gain of 0 — a low/highpass ignores gain — so leaving
-      // it in the chain would keep filtering while the UI draws it off (the
-      // worklet and convolver paths already skip disabled bands).
-      const live = this._eqFilters.filter(
-        (_, i) => this._eqFilterConfigs[i]?.enabled !== false
-      )
-      if (live.length === 0) {
-        // An EQ that is configured but has every band switched off is still
-        // ON: its preamp applies (the graph draws it), only the bands don't.
-        this._soundTouch.connect(this._eqPreamp)
-      } else {
-        this._soundTouch.connect(live[0])
-        for (let i = 0; i < live.length - 1; i++) {
-          live[i].connect(live[i + 1])
-        }
-        live[live.length - 1].connect(this._eqPreamp)
-      }
-    }
-
-    this._eqPreamp.connect(this._preamp)
-    this._preamp.connect(this._ctx.destination)
-    // The spectrum tap rides the preamp at every reconnect — a parallel
-    // AnalyserNode connection consumes nothing, so this is unconditional.
-    if (this._spectrumAnalyser) {
-      try { this._preamp.connect(this._spectrumAnalyser) } catch {}
     }
   }
 
