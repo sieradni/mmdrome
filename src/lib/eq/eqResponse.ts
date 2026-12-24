@@ -55,37 +55,62 @@ const toDb = (level: number) => (level > 0 ? Math.max(SILENCE_DB, 20 * Math.log1
 
 /** The curve of a finished impulse response: what an engine really plays. */
 export function measureImpulse(impulse: EqImpulse, frequencies: Float64Array): EqResponse {
-  const [left, right] = spectraPerSide(impulse).map((spectrum) =>
+  const [left, right] = sidesOf(impulse).map(({ size, re, im }) =>
     frequencies.map((f) => {
-      const at = (f / impulse.sampleRate) * spectrum.size
-      const k = Math.min(spectrum.size / 2 - 1, Math.floor(at))
+      const at = (f / impulse.sampleRate) * size
+      const k = Math.min(size / 2 - 1, Math.floor(at))
       const t = Math.min(1, at - k)
-      const re = spectrum.re[k] + t * (spectrum.re[k + 1] - spectrum.re[k])
-      const im = spectrum.im[k] + t * (spectrum.im[k + 1] - spectrum.im[k])
-      return toDb(Math.hypot(re, im))
+      return toDb(Math.hypot(re[k] + t * (re[k + 1] - re[k]), im[k] + t * (im[k + 1] - im[k])))
     })
   )
   return { left, right: right ?? left }
 }
 
-interface Spectrum {
+/** One output side in the frequency domain, up to half of `size`. */
+interface Side {
   size: number
+  /** For a sound that is the same on both inputs. */
   re: Float64Array
   im: Float64Array
+  /** The most that any sound can reach: both inputs at full level, adding up. */
+  most: Float64Array
 }
 
-/** Per output side, with both inputs added up. One entry when the sides are alike. */
-function spectraPerSide({ channels }: EqImpulse): Spectrum[] {
-  const perSide = channels.length === 4 ? [[0, 2], [1, 3]] : channels.map((_, i) => [i])
-  return perSide.map((inputs) => {
-    // Finer than the response is long, so that reading between two bins is exact enough.
-    const size = powerOfTwo(channels[0].length) * 4
-    const re = new Float64Array(size)
-    for (const i of inputs) channels[i].forEach((v, n) => (re[n] += v))
-    const im = new Float64Array(size)
-    fft(re, im)
-    return { size, re, im }
-  })
+const measured = new WeakMap<EqImpulse, Side[]>()
+
+/** One entry when both sides are alike. */
+function sidesOf(impulse: EqImpulse): Side[] {
+  const known = measured.get(impulse)
+  if (known) return known
+  const { channels } = impulse
+  const inputs = channels.length === 4 ? [[channels[0], channels[2]], [channels[1], channels[3]]] : channels.map((c) => [c])
+  const sides = inputs.map(([own, other]) => transformSide(own, other))
+  measured.set(impulse, sides)
+  return sides
+}
+
+function transformSide(own: Float32Array, other?: Float32Array): Side {
+  // Finer than the response is long, so that reading between two bins is exact enough.
+  const size = powerOfTwo(own.length) * 4
+  // Two real signals fit in one complex transform.
+  const x = new Float64Array(size)
+  const y = new Float64Array(size)
+  x.set(own)
+  if (other) y.set(other)
+  fft(x, y)
+  const half = size / 2 + 1
+  const [re, im, most] = [new Float64Array(half), new Float64Array(half), new Float64Array(half)]
+  for (let k = 0; k < half; k++) {
+    const m = (size - k) & (size - 1)
+    const ownRe = (x[k] + x[m]) / 2
+    const ownIm = (y[k] - y[m]) / 2
+    const otherRe = (y[k] + y[m]) / 2
+    const otherIm = (x[m] - x[k]) / 2
+    re[k] = ownRe + otherRe
+    im[k] = ownIm + otherIm
+    most[k] = Math.sqrt(ownRe ** 2 + ownIm ** 2) + Math.sqrt(otherRe ** 2 + otherIm ** 2)
+  }
+  return { size, re, im, most }
 }
 
 /**
@@ -140,16 +165,11 @@ function highest(level: (frequency: number) => number, places: number[]): number
 }
 
 function mixedPeakDb(impulse: EqImpulse): number {
-  const [ll, lr, rl, rr] = impulse.channels
-  const from = MIN_FREQUENCY / impulse.sampleRate
-  const to = MAX_FREQUENCY / impulse.sampleRate
   let peak = 0
-  for (const [a, b] of [[ll, rl], [lr, rr]]) {
-    const { size, re, im } = spectraPerSide({ sampleRate: impulse.sampleRate, channels: [a] })[0]
-    const other = spectraPerSide({ sampleRate: impulse.sampleRate, channels: [b] })[0]
-    for (let k = Math.ceil(from * size); k <= Math.min(size / 2, to * size); k++) {
-      peak = Math.max(peak, Math.hypot(re[k], im[k]) + Math.hypot(other.re[k], other.im[k]))
-    }
+  for (const { size, most } of sidesOf(impulse)) {
+    const binAt = (frequency: number) => (frequency / impulse.sampleRate) * size
+    const last = Math.min(size / 2, binAt(MAX_FREQUENCY))
+    for (let k = Math.ceil(binAt(MIN_FREQUENCY)); k <= last; k++) peak = Math.max(peak, most[k])
   }
   return toDb(peak)
 }

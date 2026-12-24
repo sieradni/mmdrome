@@ -167,17 +167,29 @@ function sharedCurve(curves: EqPoint[][], sampleRate: number): Float64Array {
   return impulse
 }
 
+/** The graph, the headroom and the engine ask for the same steps in one update. */
+const compiled = new WeakMap<EqOp[], EqImpulse>()
+
 /** The response that does all of `ops` and then changes the level by `gainDb`. */
 export function compileEq(ops: EqOp[], sampleRate: number, gainDb = 0): EqImpulse {
-  const length = impulseLength(ops, sampleRate)
-  const factor = 10 ** (gainDb / 20)
-  const finish = (signal: Float64Array | null) =>
-    signal ? Float32Array.from(signal, (v) => v * factor) : new Float32Array(length)
-
-  if (mixesChannels(ops)) {
-    const responses = [0, 1].flatMap((input) => run(ops, [input], sampleRate, length))
-    return { sampleRate, channels: responses.map(finish) }
+  let impulse = compiled.get(ops)
+  if (impulse?.sampleRate !== sampleRate) {
+    impulse = { sampleRate, channels: build(ops, sampleRate) }
+    compiled.set(ops, impulse)
   }
-  const [left, right] = run(ops, treatsSidesAlike(ops) ? [0] : [0, 1], sampleRate, length)
-  return { sampleRate, channels: (right ? [left, right] : [left]).map(finish) }
+  if (gainDb === 0) return impulse
+  const factor = 10 ** (gainDb / 20)
+  return { sampleRate, channels: impulse.channels.map((c) => c.map((v) => v * factor)) }
+}
+
+function build(ops: EqOp[], sampleRate: number): Float32Array<ArrayBuffer>[] {
+  const length = impulseLength(ops, sampleRate)
+  const finish = (signal: Float64Array | null) =>
+    signal ? Float32Array.from(signal) : new Float32Array(length)
+  if (mixesChannels(ops)) {
+    return [0, 1].flatMap((input) => run(ops, [input], sampleRate, length)).map(finish)
+  }
+  const alike = treatsSidesAlike(ops)
+  const [left, right] = run(ops, alike ? [0] : [0, 1], sampleRate, length)
+  return (alike ? [left] : [left, right]).map(finish)
 }
