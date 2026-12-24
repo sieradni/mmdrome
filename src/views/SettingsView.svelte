@@ -11,11 +11,13 @@ import {
   clampAutoQueueLength,
 } from '../stores/appState'
   import ClearableSearch from '../components/ClearableSearch.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { get } from 'svelte/store'
   import { Capacitor } from '@capacitor/core'
   import { settings, updateSetting, webdavConnection, navidromeConnection, navidromeLoadStatus, metadataScanState, library } from '../stores/appState'
   import { saveViewStateSession, restoreViewStateSession } from '../lib/viewState'
+  import { navigate } from '../lib/navigation'
+  import type { SettingsSection } from '../lib/navigationCore'
   import { appVersion, commitHash, buildTime } from '../lib/version'
   import { testWebdavConn, testNavidromeConn, loadLibraryFromNavidrome, cancelLongOperation } from '../lib/syncEngine'
   import { metadataCache } from '../stores/appState'
@@ -43,7 +45,6 @@ import {
   import { resetCredentials, authBaseKey } from '../lib/authHealth'
   import { getSetting } from '../lib/db'
   import { eqBypassed } from '../lib/eq/eqStore'
-  import { tick } from 'svelte'
   import type { SettingsMap } from '../stores/appState'
   import type { WebdavFileEntry } from '../lib/db'
   import { offlineStats, offlineStorage } from '../stores/offlineDownloads'
@@ -53,22 +54,20 @@ import {
   /** `oneqopen` opens the app's ONE Equalizer view (App owns that overlay
    *  state): the EQ lives behind a playing track's Options sheet, and Settings
    *  is the surface that exists with nothing loaded. */
-  let { oneqopen, ondownloads }: { oneqopen: () => void; ondownloads: () => void } = $props()
+  let { section, oneqopen, ondownloads }: { section?: SettingsSection; oneqopen: () => void; ondownloads: () => void } = $props()
 
   onMount(() => {
     void refreshOfflineStorage()
   })
 
-  type SettingsTab = 'sources' | 'scrobbling' | 'playback' | 'library' | 'appearance' | 'about'
+  const savedSettingsState = restoreViewStateSession<{ scrollTops?: Record<string, number> }>('settings')
 
-  const savedSettingsState = restoreViewStateSession<{ tab?: SettingsTab; scrollTops?: Record<string, number> }>('settings')
-
-  // `tab === null` is the LANDING page: the menu of sections. `null` is a
-  // session-restored value too (it was the persisted tab of the last visit).
-  let tab = $state<SettingsTab | null>(savedSettingsState?.tab ?? null)
+  // `tab === null` is the LANDING page: the menu of sections. Navigation owns
+  // which section is open and remembers it for the next visit.
+  let tab = $derived(section ?? null)
   let scrollTops = $state<Record<string, number>>({ sources: 0, scrobbling: 0, playback: 0, library: 0, appearance: 0, about: 0, ...(savedSettingsState?.scrollTops ?? {}) })
 
-  const tabs: { id: SettingsTab; label: string; icon: string; blurb: string }[] = [
+  const tabs: { id: SettingsSection; label: string; icon: string; blurb: string }[] = [
     { id: 'sources', label: 'Sources', icon: 'M19 4H5a2 2 0 00-2 2v12a2 2 0 002 2h14a2 2 0 002-2V6a2 2 0 00-2-2zm0 14H5V8h14v10zM7 10h4v2H7v-2zm0 4h10v2H7v-2z', blurb: 'Navidrome server & WebDAV files' },
     { id: 'scrobbling', label: 'Scrobbling', icon: 'M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm-1-13v5.59l3.95 3.95 1.41-1.41L13 11.17V7h-2z', blurb: 'Last.fm & ListenBrainz reporting' },
     { id: 'playback', label: 'Playback', icon: 'M8 5v14l11-7L8 5z', blurb: 'Quality, preloading, crossfade, data use' },
@@ -99,7 +98,7 @@ import {
     if (!restored || switching) return
     const st = scrollContainer?.scrollTop ?? 0
     if (tab && scrollTops[tab] !== st) scrollTops[tab] = st
-    saveViewStateSession('settings', { tab, scrollTops })
+    saveViewStateSession('settings', { scrollTops })
   })
 
   onMount(async () => {
@@ -108,26 +107,23 @@ import {
     restored = true
   })
 
-  function switchTab(t: SettingsTab) {
-    if (t === tab) return
-    // Leaving a section (including via the back button to the landing page)
-    // preserves that section's scroll position for the next visit.
-    if (scrollContainer && tab) scrollTops[tab] = scrollContainer.scrollTop
+  // A section opened or closed, from here or by Back: put its own scroll
+  // position back once its content is there.
+  let shownTab = $state(untrack(() => tab))
+  $effect.pre(() => {
+    const next = tab
+    if (next === untrack(() => shownTab)) return
+    shownTab = next
     switching = true
-    tab = t
     // A reset result/error belongs to the moment it happened — never carry it
     // into a later visit to the Library tab where it could be misread.
     resetResult = ''
     resetError = ''
     tick().then(() => {
-      if (scrollContainer) scrollContainer.scrollTop = t === null ? 0 : (scrollTops[t] ?? 0)
+      if (scrollContainer && next) scrollContainer.scrollTop = scrollTops[next] ?? 0
       switching = false
     })
-  }
-
-  function backToMenu() {
-    switchTab(null as unknown as SettingsTab)
-  }
+  })
 
   function onInput(field: 'webdavUrl' | 'webdavUser' | 'webdavToken' | 'navidromeUrl' | 'navidromeUser' | 'navidromePassword' | 'listenbrainzToken' | 'lastfmApiKey' | 'lastfmApiSecret') {
     return (e: Event) => {
@@ -1227,7 +1223,7 @@ import {
       <h2 class="text-sm font-medium uppercase tracking-wider text-muted">Settings</h2>
     {:else}
       <button
-        onclick={backToMenu}
+        onclick={() => navigate.returnTo({ at: 'settings' })}
         class="flex items-center gap-1.5 rounded-lg px-2 py-2.5 -ml-2 text-sm font-medium text-muted transition-colors hover:bg-white/5 hover:text-primary"
         aria-label="Back to settings menu"
       >
@@ -1243,7 +1239,7 @@ import {
       <div class="ui-island mx-3 mt-3 overflow-hidden">
         {#each tabs as t, i (t.id)}
           <button
-            onclick={() => switchTab(t.id)}
+            onclick={() => navigate.to({ at: 'settings', open: t.id })}
             class={"flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/5 " + (i > 0 ? 'border-t border-white/10 ' : '')}
             aria-label="Open {t.label} settings"
           >
@@ -2221,7 +2217,7 @@ import {
               <p class="text-sm text-red-400">{unresolvedError}</p>
               {#if unresolvedError === 'WebDAV credentials not configured'}
                 <button
-                  onclick={() => switchTab('sources')}
+                  onclick={() => navigate.to({ at: 'settings', open: 'sources' })}
                   class="btn-secondary btn-sm"
                 >Open Sources</button>
               {/if}

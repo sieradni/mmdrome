@@ -13,7 +13,7 @@ A self-hosted, mobile-first music player PWA. Streams from a Navidrome server vi
 - **WebDAV metadata writing** — edit ratings, loved status, and comments back to your audio files via taglib-wasm
 - **Direct scrobbling** — Last.fm (desktop auth flow) and ListenBrainz (user token) integration client-side: durable offline queue, now-playing, and outward heart sync — no server-side setup needed; Navidrome forwarding can stay off
 - **Fuzzy search** — search tracks, artists, albums; Japanese titles are searchable by romaji (type `tuyu` to find ツユ)
-- **PWA** — installable, works offline, service worker
+- **PWA** — installable; opens without a connection after one visit and plays the songs you downloaded
 
 ## Requirements
 
@@ -76,7 +76,7 @@ WebDAV is optional and lets mmdrome read and write audio metadata (rating, loved
 
 **Directory structure.** The WebDAV URL should point to the root of your music library (e.g., `https://example.com/remote.php/dav/files/user/`). The scanner does a recursive `PROPFIND /` to discover all files, then matches them to Navidrome tracks by comparing normalized artist + title from the filename. Files must have a path under the WebDAV root — the directory structure itself is not prescriptive beyond that.
 
-**Write safety.** Writes use a temp-file + rename pattern (PUT to `.<original>.tmp`, then MOVE over the original) with ETag-based conflict detection. If the file changed on disk between read and write, the PUT is rejected and the sync reports a conflict.
+**Write safety.** mmdrome uploads the changed file next to the original as `<original>.mmdrome-tmp`, checks that the original has not changed since it was read, and then renames the upload over it (MOVE). If the original did change, nothing is overwritten: mmdrome reads the new version and applies your edit to that, once, and reports a conflict if it changes again.
 
 ## Limitations
 
@@ -84,7 +84,7 @@ WebDAV is optional and lets mmdrome read and write audio metadata (rating, loved
 - **Web Audio API dependency.** Audio processing (EQ, SoundTouch, crossfading, ReplayGain) requires Web Audio API. If the AudioContext fails to resume, playback falls back to the raw HTMLAudioElement without effects.
 - **iOS background mode bypasses effects.** Pitch/speed shifting and EQ are unavailable while the app is backgrounded on iOS.
 - **No gapless for different-codec tracks.** Gapless playback crossfades between tracks regardless of codec, but seamless sample-accurate gapless (no crossfade) is not supported across format boundaries.
-- **Service worker limited.** The PWA service worker (`public/sw.js`) is a minimal cache-first strategy (static assets). Full offline support is limited to previously cached assets, not streamed audio. Cover art is intentionally not app-cached — the session-stable Subsonic salt lets the browser's HTTP cache do that job (with ETag revalidation).
+- **Offline playback needs the songs on the device.** The service worker (`public/sw.js`) keeps the app itself available offline. Songs play offline only if you downloaded them or they were already preloaded; cover art is left to the browser's own cache.
 - **Single user.** No multi-user support. One Navidrome account per instance.
 
 ## Tech Stack

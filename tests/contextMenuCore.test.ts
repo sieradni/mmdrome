@@ -353,3 +353,10 @@ test('submenu opens beside its parent, flips left at the edge, and stays on-scre
   })
   assert.equal(bottom.top, 492)
 })
+
+test('a song offers the pages it belongs to, next to its details', () => {
+  const menu = buildTrackMenu({ ...baseTrack, goTo: { album: true, artist: true } })
+  assert.deepEqual(ids(menu).slice(-4), ['menu-sep-details', 'goToAlbum', 'goToArtist', 'details'])
+  const onAlbum = ids(buildTrackMenu({ ...baseTrack, goTo: { album: false, artist: true } }))
+  assert.equal(onAlbum.includes('goToAlbum'), false, 'the page on screen is not offered')
+})

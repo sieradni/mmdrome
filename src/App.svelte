@@ -5,20 +5,21 @@
   import { initEqStore } from './lib/eq/eqStore'
   import { startEqEngineSync } from './lib/eq/eqEngineSync'
   import { sleepTimerManager } from './lib/sleepTimer'
-  import { loadLibraryFromNavidrome } from './lib/syncEngine'
+  import { loadLibraryFromNavidrome, showSavedLibrary } from './lib/syncEngine'
   import { ensureTagProbeAfterRestore, tagProbeState } from './lib/metadataScanner'
   import { deriveActivityStatus } from './lib/activityStatus'
-  import { shouldOpenShortcuts } from './lib/keyboardHelp'
+  import { isHelperInput, shouldOpenShortcuts } from './lib/keyboardHelp'
+  import { currentLayers, currentPage, goTo, initNavigation, navigate } from './lib/navigation'
+  import type { Tab } from './lib/navigationCore'
+  import { clearSelection, selection } from './stores/selectionStore'
   import { tooltip } from './lib/tooltip'
   import ActivityStrip from './components/ActivityStrip.svelte'
-  import { saveViewStateSession } from './lib/viewState'
   import { setCachedConfig } from './lib/navidromeApi'
   import { restoreLfmSession } from './lib/lastfmAuth'
   import { scrobbleFlushEngine } from './lib/scrobbleFlush'
   import { playbackManager } from './lib/playbackManager'
   import { audioManager } from './lib/audioManager'
   import { engine } from './lib/engineFacade'
-  import { getTagLib } from './lib/taglibSingleton'
   import { initNetworkMode, effectiveLowData } from './lib/networkMode'
   import { ensureFormatProbe } from './lib/formatProbe'
   import { installGlobalDebugCatches } from './lib/debugLog'
@@ -45,9 +46,10 @@
   import ShortcutsHelp from './components/ShortcutsHelp.svelte'
   import TrackDetailsModal from './components/TrackDetailsModal.svelte'
   import { contextMenuTrigger } from './lib/contextMenuTrigger'
-  import { openContextMenu } from './lib/contextMenuStore'
+  import { closeContextMenu, contextMenuRequest, openContextMenu } from './lib/contextMenuStore'
   import EngineUnavailableBanner from './components/EngineUnavailableBanner.svelte'
   import SeekBar from './components/SeekBar.svelte'
+  import TrackFeedback from './components/TrackFeedback.svelte'
   import BufferSpinner from './components/BufferSpinner.svelte'
   import PreloadSegments, { type PreloadSegment } from './components/PreloadSegments.svelte'
   import AppSlider from './components/AppSlider.svelte'
@@ -61,8 +63,12 @@
   import { loopToggleLabel } from './lib/loopLabel'
   import type { Track } from './stores/appState'
 
-  let nowPlayingOpen = $state(false)
-  let queueOpen = $state(false)
+  // Where the user is lives in `lib/navigation.ts`: every open and close below
+  // goes through it, so the system Back button does the same as ours.
+  let view = $derived($currentPage.at)
+  let topLayer = $derived($currentLayers.at(-1)?.at)
+  /** The options sheets sit on the player; the queue replaces it. */
+  let playerMounted = $derived(topLayer !== 'queue' && $currentLayers.some((l) => l.at === 'player'))
   /** Narrow-viewport Now Playing pane: artwork (false) vs lyrics (true).
    *  Reset per track when the new track has no lyrics (lyricsAvail). */
   let lyricsPaneMode = $state(false)
@@ -79,7 +85,6 @@
   $effect(() => {
     if (!hasLyrics) lyricsPaneMode = false
   })
-  let overlay: 'trackOptions' | 'pitchSpeed' | 'eq' | 'volume' | 'detail' | null = $state(null)
   /** The track a PLAYER-surface context menu is showing details for. Uses the
    *  same modal as a library row, so the player does not grow a second details
    *  surface. */
@@ -93,7 +98,6 @@
     const timer = setTimeout(() => { searchQueryDebounced = q }, 120)
     return () => clearTimeout(timer)
   })
-  let view = $state<'songs' | 'albums' | 'artists' | 'settings' | 'downloads'>('songs')
   let initError = $state('')
   /** The failure is the LOCAL STORAGE layer — the banner then explains it and
    *  offers the Reload recovery (2026-10-13). */
@@ -138,7 +142,69 @@
     }
   }
 
+  /** Ask the server for the current library, then start the background work
+   *  that must see its answer. Never rejects. */
+  async function refreshLibraryAtBoot(configured: boolean): Promise<void> {
+    if (configured) {
+      const s = $settings
+      setCachedConfig({ baseUrl: s.navidromeUrl!, username: s.navidromeUser!, password: s.navidromePassword! })
+      navidromeConnection.set({ connected: false, checking: true })
+      navidromeLoadStatus.set({ loading: true, loaded: 0, failed: 0 })
+      try {
+        // Shared pipeline: connect → library + metadata seeding → server
+        // lastScan → automatic incremental WebDAV scan when configured.
+        const result = await loadLibraryFromNavidrome()
+        navidromeConnection.set({ ...result.connection, checking: false })
+        navidromeLoadStatus.set({
+          loading: false,
+          loaded: result.loadResult.loaded,
+          failed: result.loadResult.failed,
+          error: result.loadResult.error,
+          cached: result.loadResult.cached,
+          cancelled: result.loadResult.cancelled,
+          failure: result.loadResult.failure,
+        })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        navidromeConnection.set({ connected: false, error: msg, checking: false })
+        navidromeLoadStatus.set({ loading: false, loaded: 0, failed: 0, error: msg })
+      }
+      // Codec capability probe for the chosen transcode format, using a real
+      // song id — a fake one would 404 and read as a decode failure. Verdicts
+      // persist; a failed probe falls back to mp3 and says so in Settings.
+      const probeTrack = $library.find((t) => t.trackId.startsWith('navidrome-'))
+      if (probeTrack) {
+        void ensureFormatProbe($settings.transcodeFormat ?? 'opus', probeTrack.trackId.replace(/^navidrome-/, '')).catch(() => {})
+      }
+    }
+
+    // Restore the tag-evidence cache. Online reconnect scans already own the
+    // lifecycle; the helper waits for that scan/tail and deduplicates through
+    // the probe mutex. Offline startup is intentionally a no-op.
+    if ($settings.webdavUrl && $settings.webdavUser && $settings.webdavToken
+        && navigator.onLine !== false && !get(effectiveLowData)) {
+      void ensureTagProbeAfterRestore().catch((err) => {
+        console.warn('[metadata] restore tag probe failed:', err)
+      })
+    }
+
+    // Offline downloads: verify stored bytes, reconcile against the library,
+    // sync native pins. A storage failure degrades to "no downloads".
+    void initOfflineDownloads()
+      .then(() => {
+        // SECOND, idempotent floor pass (2026-12-12): the reconcile above can
+        // still mark a `ready` row stale (library-missing) or failed (its bytes
+        // are gone), which the early boot trim could not know yet. Skipped once
+        // the user has started something: the press owns the queue from then on.
+        if (!get(currentTrack)) applyOfflineQueueFloorAtBoot()
+      })
+      .catch((err) => {
+        console.warn('[offline] init failed:', err)
+      })
+  }
+
   onMount(async () => {
+    initNavigation(dismissOverlay)
     checkDebugHud()
     // Lyrics/art split gate — keep in sync with the md: breakpoint (768px).
     const wideMq = window.matchMedia('(min-width: 768px)')
@@ -206,70 +272,19 @@
     // owns the flip + the one-kick-on-lift in the correct order.
     scrobbleFlushEngine.setAutoFlushEnabled(!get(effectiveLowData))
 
-    const s = $settings
-    if (s.navidromeUrl && s.navidromeUser && s.navidromePassword) {
-      setCachedConfig({ baseUrl: s.navidromeUrl, username: s.navidromeUser, password: s.navidromePassword })
-      navidromeConnection.set({ connected: false, checking: true })
-      navidromeLoadStatus.set({ loading: true, loaded: 0, failed: 0 })
-      try {
-        // Shared pipeline: connect → library + metadata seeding → server
-        // lastScan → automatic incremental WebDAV scan when configured.
-        const result = await loadLibraryFromNavidrome()
-        navidromeConnection.set({ ...result.connection, checking: false })
-        navidromeLoadStatus.set({
-          loading: false,
-          loaded: result.loadResult.loaded,
-          failed: result.loadResult.failed,
-          error: result.loadResult.error,
-          cached: result.loadResult.cached,
-          cancelled: result.loadResult.cancelled,
-          failure: result.loadResult.failure,
-        })
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        navidromeConnection.set({ connected: false, error: msg, checking: false })
-        navidromeLoadStatus.set({ loading: false, loaded: 0, failed: 0, error: msg })
-      }
-      // Fire-and-forget codec capability probe for the chosen transcode
-      // format (opus default), using a real song id — a fake one would 404
-      // and read as decode failure. Verdicts persist in the settings store;
-      // a failed probe auto-falls back to mp3 and surfaces a settings notice.
-      const probeTrack = get(library).find((t) => t.trackId.startsWith('navidrome-'))
-      if (probeTrack) {
-        void ensureFormatProbe($settings.transcodeFormat ?? 'opus', probeTrack.trackId.replace(/^navidrome-/, '')).catch(() => {})
-      }
-    }
+    // The library saved by the last load goes on screen first; the server is
+    // asked afterwards. Playback starts only once the library is there: the
+    // native reload reconcile PAUSES an engine that plays a track the library
+    // does not know. With nothing saved there is nothing to show or play, so
+    // the first load is waited for.
+    const configured = Boolean($settings.navidromeUrl && $settings.navidromeUser && $settings.navidromePassword)
+    const saved = configured && await showSavedLibrary().catch((err) => {
+      console.warn('[sync] could not read the saved library:', err)
+      return false
+    })
+    const refreshed = refreshLibraryAtBoot(configured)
+    if (!saved) await refreshed
 
-    // Restore the tag-evidence cache in the background when a library was
-    // recovered from local state. Online reconnect scans already own the
-    // lifecycle; the helper waits for that scan/tail and deduplicates through
-    // the probe mutex. Offline startup is intentionally a no-op.
-    if ($settings.webdavUrl && $settings.webdavUser && $settings.webdavToken
-        && (typeof navigator === 'undefined' || navigator.onLine !== false)
-        && !get(effectiveLowData)) {
-      void ensureTagProbeAfterRestore().catch((err) => {
-        console.warn('[metadata] restore tag probe failed:', err)
-      })
-    }
-
-    // Offline downloads (2026-12-07): mirror the table, verify stored bytes,
-    // reconcile against the freshly loaded library, sync native pins. Never
-    // blocks boot — a storage failure degrades to "no downloads".
-    void initOfflineDownloads()
-      .then(() => {
-        // SECOND, idempotent floor pass (2026-12-12): the reconcile above can
-        // still mark a `ready` row stale (library-missing) or failed (its bytes
-        // are gone), which the early boot trim could not know yet. A removed
-        // row after that point leaves a row that only LOOKS playable — exactly
-        // what the cold-boot floor exists to prevent. Skipped once the user has
-        // started something: the press owns the queue from then on.
-        if (!get(currentTrack)) applyOfflineQueueFloorAtBoot()
-      })
-      .catch((err) => {
-        console.warn('[offline] init failed:', err)
-      })
-
-    getTagLib()
     await playbackManager.init()
 
     // EQ → engine LAST: the manager's init engaged the native engine and the
@@ -285,78 +300,67 @@
     appReady = true
   })
 
-  function toggleNowPlaying() {
-    nowPlayingOpen = !nowPlayingOpen
-    if (nowPlayingOpen) { queueOpen = false; overlay = null }
+  /** Close the top layer. With no track the sheets underneath have nothing to
+   *  show, so everything closes. */
+  function closeLayer() {
+    if ($currentTrack || $currentLayers.length === 1) navigate.back()
+    else navigate.closeLayers()
   }
 
-  function openQueue() {
-    queueOpen = true; nowPlayingOpen = false; overlay = null
-  }
-
-  /** The queue's now-playing island opens the PLAYER (not the library): the
-   *  island always shows transport controls, so its identity area is the
-   *  player shortcut from this surface. */
-  function openPlayerFromQueue() {
-    queueOpen = false
-    overlay = null
-    nowPlayingOpen = true
-  }
-
-  function closeQueue() {
-    queueOpen = false
-    // The queue can stay open while the last track plays out; closing it must
-    // not land on an empty detail view — return to the library instead.
-    if ($currentTrack) nowPlayingOpen = true
-  }
-
-  function openTrackOptions() {
-    overlay = 'trackOptions'
-  }
-
-  function closeAll() {
-    nowPlayingOpen = false; overlay = null; queueOpen = false
-  }
-
-  function closeToNowPlaying() {
-    overlay = null
-    if ($currentTrack) nowPlayingOpen = true
-  }
-
-  function navigateTo(page: 'pitchSpeed' | 'eq' | 'volume' | 'detail' | 'settings') {
-    if (page === 'settings') {
-      view = 'settings'; closeAll()
-    } else if (page === 'eq') {
-      openEq('trackOptions')
-    } else {
-      overlay = page
+  /** Put away the topmost menu, popover, dialog or selection. Back does this
+   *  before it leaves a screen. */
+  function dismissOverlay(): boolean {
+    if ($contextMenuRequest) {
+      closeContextMenu()
+      return true
     }
+    if (volOpen || sleepOpen) {
+      volOpen = sleepOpen = false
+      return true
+    }
+    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1)
+    if (dialog) {
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+      return true
+    }
+    if ($selection.mode) {
+      clearSelection()
+      return true
+    }
+    return false
   }
 
-  /** Where the Equalizer returns when it closes. The EQ is ONE view reached from
-   *  two surfaces — the track-options sheet (a loaded track) and Settings (which
-   *  exists with nothing playing) — so the owner of the overlay state also owns
-   *  the back target, instead of each entry guessing. */
-  let eqReturnTo = $state<'trackOptions' | 'settings'>('trackOptions')
+  // Escape closes the layer on top. Menus, popovers, sliders and the selection
+  // bar mark the key as handled; a dialog has its own Escape.
+  $effect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || !topLayer) return
+      if (document.querySelector('dialog[open]')) return
+      if (event.target instanceof HTMLElement && isHelperInput(event.target)) return
+      event.preventDefault()
+      closeLayer()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
 
-  function openEq(from: 'trackOptions' | 'settings') {
-    eqReturnTo = from
-    overlay = 'eq'
-  }
-
-  function closeEq() {
-    // A track that ended while the EQ was open leaves no options sheet to
-    // return to; the library is the honest fallback.
-    overlay = eqReturnTo === 'trackOptions' && $currentTrack ? 'trackOptions' : null
-  }
-
-  /** The EQ's home button means the LIBRARY from either entry point (the label
-   *  says so) — closing alone would land back on Settings when that is what is
-   *  underneath. */
-  function closeEqToLibrary() {
-    view = 'songs'
-    closeAll()
-  }
+  // Focus follows the layers: into the one that opens, back to what opened it
+  // when it closes. What a layer covers is `inert`, so focus left behind would
+  // be nowhere.
+  const openers: (Element | null)[] = []
+  let layerDepth = 0
+  $effect.pre(() => {
+    const depth = $currentLayers.length
+    if (depth === layerDepth) return
+    const opening = depth > layerDepth
+    layerDepth = depth
+    if (opening) openers[depth - 1] = document.activeElement
+    void tick().then(() => {
+      const opener = opening ? null : openers[depth]
+      const target = opener?.isConnected ? opener : document.querySelector('[data-layer]:not([inert])')
+      if (target instanceof HTMLElement) target.focus({ preventScroll: true })
+    })
+  })
 
   function formatTime(sec: number): string {
     if (!isFinite(sec) || sec < 0) return '0:00'
@@ -442,6 +446,7 @@
     })
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        e.preventDefault()
         volOpen = false
         if (volTriggerEl?.isConnected) volTriggerEl.focus({ preventScroll: true })
         return
@@ -514,6 +519,7 @@
     })
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        e.preventDefault()
         sleepOpen = false
         if (sleepTriggerEl?.isConnected) sleepTriggerEl.focus({ preventScroll: true })
         return
@@ -600,7 +606,7 @@
   let sliderMax = $derived($effectiveDuration > 0 ? $effectiveDuration : 1)
 
   let queueSize = $derived($queue.userQueue.length)
-  let queuePosition = $derived($queue.activeIndex >= 0 ? $queue.activeIndex + 1 : 0)
+  let queueCount = $derived(queueSize === 1 ? '1 song in queue' : `${queueSize} songs in queue`)
 
   /** Mini-player progress % (the island's bottom rail). Clamped to [0,100]. */
   let railPct = $derived(
@@ -644,24 +650,17 @@
   )
 
   function openActivitySettings(targetTab: 'sources' | 'library') {
-    saveViewStateSession('settings', { tab: targetTab })
-    view = 'settings'
-    closeAll()
+    navigate.to({ at: 'settings' }, { at: 'settings', open: targetTab })
   }
 
-  const tabs: { id: typeof view; label: string; icon: string }[] = [
+  const sheetLabels = { trackOptions: 'Track options', pitchSpeed: 'Pitch and speed', eq: 'Equalizer', volume: 'Volume', detail: 'Track details' }
+
+  const tabs: { id: Tab; label: string; icon: string }[] = [
     { id: 'songs', label: 'Songs', icon: 'M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z' },
     { id: 'albums', label: 'Albums', icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z' },
     { id: 'artists', label: 'Artists', icon: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z' },
     { id: 'settings', label: 'Settings', icon: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z' },
   ]
-
-  function miniPlayerTap() {
-    if (nowPlayingOpen || overlay) { closeAll(); return }
-    // Always the expanded Now Playing view — its own empty state covers the
-    // idle case (and the detail view's queue button is the idle path in).
-    toggleNowPlaying()
-  }
 
   /**
    * Hold / right-click on a PLAYER surface (mini player, expanded Now Playing)
@@ -680,7 +679,7 @@
   }
 </script>
 
-<div class="flex h-dvh flex-col bg-background text-primary safe-area-top safe-area-x" data-app-ready={appReady || undefined}>
+<div class="flex h-dvh flex-col bg-background text-primary safe-area-top safe-area-x" data-app-ready={appReady || undefined} inert={topLayer !== undefined}>
   <!-- ─── Sticky Header ─── -->
   {#if view !== 'settings' && view !== 'downloads'}
     <header class="sticky top-0 z-30 flex flex-col bg-background">
@@ -698,18 +697,20 @@
         <button
           type="button"
           use:tooltip
-          onclick={() => { view = 'downloads'; closeAll() }}
+          onclick={() => navigate.to({ at: 'downloads' })}
           class="rounded-full p-2 text-muted transition-colors hover:text-primary"
           aria-label="Downloads"
           data-testid="open-downloads"
         >
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" /></svg>
         </button>
+        <!-- Not on touch-only devices, which have no keyboard to use them with.
+             `?` still opens the sheet when one is attached. -->
         <button
           type="button"
           use:tooltip
           onclick={openShortcuts}
-          class="rounded-full p-2 text-muted transition-colors hover:text-primary"
+          class="hidden rounded-full p-2 any-pointer-fine:block text-muted transition-colors hover:text-primary"
           aria-label="Keyboard shortcuts"
           aria-keyshortcuts="?"
           aria-haspopup="dialog"
@@ -751,13 +752,17 @@
   <main class="flex min-h-0 flex-1 flex-col overflow-hidden">  {#if view === 'songs'}
     <SongsView searchQuery={searchQueryDebounced} />
   {:else if view === 'albums'}
-      <AlbumsView searchQuery={searchQueryDebounced} />
+      <AlbumsView searchQuery={searchQueryDebounced} openKey={$currentPage.open} />
     {:else if view === 'artists'}
-      <ArtistsView searchQuery={searchQueryDebounced} />
+      <ArtistsView searchQuery={searchQueryDebounced} openArtist={$currentPage.open} />
     {:else if view === 'downloads'}
-      <DownloadsView onclose={() => { view = 'songs'; }} />
+      <DownloadsView onclose={navigate.back} />
     {:else if view === 'settings'}
-      <SettingsView oneqopen={() => openEq('settings')} ondownloads={() => { view = 'downloads' }} />
+      <SettingsView
+        section={$currentPage.at === 'settings' ? $currentPage.open : undefined}
+        oneqopen={() => navigate.layer('eq')}
+        ondownloads={() => navigate.to({ at: 'downloads' })}
+      />
     {/if}
   </main>
 
@@ -766,15 +771,16 @@
     <!-- Mini-player island: rounded card floating on a padded strip (matching
          the queue view's action island) instead of an edge-to-edge band. -->
     <div class="px-3 pb-2.5 pt-1">
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- The play target is one real button stretched over the island; the
+         transport buttons are its siblings above it. Nested in a button-role
+         container they were invalid, and pressing one with the keyboard also
+         opened the player. tabindex="-1" only lets the context menu return
+         focus here. -->
     <div
-      onclick={miniPlayerTap}
-      role="button"
-      tabindex="0"
       data-testid="mini-player"
-      onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') miniPlayerTap(); }}
+      tabindex="-1"
       use:contextMenuTrigger={{ onOpen: openCurrentTrackMenu, disabled: !$currentTrack }}
-      class="ui-island relative flex cursor-pointer items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-white/5"
+      class="ui-island relative flex items-center gap-3 overflow-hidden px-3 py-2.5 transition-colors hover:bg-white/5"
     >
       <!-- Progress: a 2px accent bar INSET at the island's bottom (user
            request: bottom, not top; not clipped by the rounded corners). -->
@@ -783,6 +789,11 @@
           <div class="h-full rounded-t-full bg-accent" style="width: {railPct}%;"></div>
         </div>
       {/if}
+      <button
+        type="button"
+        onclick={() => navigate.layer('player')}
+        class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md text-left after:absolute after:inset-0"
+      >
       {#if $currentTrack}
       <LazyThumb track={$currentTrack} cssPx={48} wrapperClass="h-12 w-12 flex-shrink-0 rounded-md" />
         <div class="min-w-0 flex-1">
@@ -795,21 +806,22 @@
         </div>
         <div class="min-w-0 flex-1">
           <p class="truncate text-base font-medium text-primary">Not playing</p>
-          <p class="truncate text-sm text-muted">{queueSize > 0 ? `Track ${queuePosition} of ${queueSize} in queue` : 'Queue is empty'}</p>
+          <p class="truncate text-sm text-muted">{queueSize > 0 ? queueCount : 'Queue is empty'}</p>
         </div>
       {/if}
-      <div class="flex flex-shrink-0 items-center gap-1">
-        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Previous track" onclick={(e) => { e.stopPropagation(); playbackManager.prev() }}>
+      </button>
+      <div class="relative flex flex-shrink-0 items-center gap-1">
+        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Previous track" onclick={() => playbackManager.prev()}>
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
         </button>
-        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2 text-black transition-transform hover:scale-105" aria-label={transportToggleLabel($playbackState)} onclick={(e) => { e.stopPropagation(); playbackManager.togglePlayPause() }}>
+        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2 text-black transition-transform hover:scale-105" aria-label={transportToggleLabel($playbackState)} onclick={() => playbackManager.togglePlayPause()}>
           {#if $playbackState === 'playing' || $playbackState === 'buffering'}
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
           {:else}
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           {/if}
         </button>
-        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Next track" onclick={(e) => { e.stopPropagation(); playbackManager.next() }}>
+        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Next track" onclick={() => playbackManager.next()}>
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z"/></svg>
         </button>
       </div>
@@ -819,7 +831,7 @@
     <nav class="flex bg-surface safe-area-bottom">
       {#each tabs as tab (tab.id)}
         <button
-          onclick={() => view = tab.id}
+          onclick={() => navigate.tab(tab.id)}
           class="flex flex-1 flex-col items-center gap-1 py-3 text-xs font-medium transition-colors hover:text-primary"
           class:text-accent={view === tab.id}
           class:text-muted={view !== tab.id}
@@ -837,17 +849,17 @@
 </div>
 
 <!-- ─── Full-Screen Now Playing Overlay ─── -->
-{#if nowPlayingOpen}
-  <div class="fixed inset-0 z-40 flex flex-col bg-background safe-area-full">
+{#if playerMounted}
+  <div class="fixed inset-0 z-40 flex flex-col bg-background outline-none safe-area-full" role="region" aria-label="Player" tabindex="-1" data-layer="player" inert={topLayer !== 'player'}>
     <!-- Header -->
     <div class="flex items-center justify-between px-4 py-1.5">
-      <button use:tooltip onclick={toggleNowPlaying} class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Close player">
+      <button use:tooltip onclick={closeLayer} class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Close player">
         <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
       </button>
       <div class="flex items-center gap-1">
         <span class="text-sm font-medium text-muted">Now Playing</span>
       </div>
-      <button use:tooltip onclick={openQueue} class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Open queue">
+      <button use:tooltip onclick={() => navigate.layer('queue')} class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Open queue">
         <svg class="h-7 w-7" viewBox="0 0 24 24" fill="currentColor"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg>
       </button>
     </div>
@@ -868,8 +880,10 @@
         {/if}
         {#if isWide || !lyricsPaneMode}
           <div class="flex min-h-0 flex-1 items-center justify-center">
+            <!-- Square by its HEIGHT, limited by the space there is both ways:
+                 by width alone it covered the row below on a short screen. -->
             <div
-              class="relative aspect-square w-full max-w-sm overflow-hidden rounded-2xl bg-surface-hover shadow-2xl"
+              class="relative aspect-square h-[min(24rem,100%,calc(100vw-4rem))] overflow-hidden rounded-2xl bg-surface-hover shadow-2xl md:h-[min(24rem,100%,calc(50vw-3rem))]"
               use:contextMenuTrigger={{ onOpen: openCurrentTrackMenu }}
             >
               <LazyThumb track={$currentTrack} cssPx={384} surface="hero" wrapperClass="h-full w-full" />
@@ -985,12 +999,16 @@
 
       <!-- Track Info -->
       <div
-        class="w-full min-w-0 space-y-0.5 px-6 pt-2"
+        class="w-full min-w-0 px-6 pt-2"
         data-testid="now-playing-track"
         use:contextMenuTrigger={{ onOpen: openCurrentTrackMenu }}
       >
         <h2 class="truncate text-2xl font-bold text-primary">{$currentTrack.title}</h2>
-        <p class="truncate text-base text-muted">{$currentTrack.artist}</p>
+        <!-- Names, not controls: they read as text and brighten like every
+             other link in the app. Back returns to the player. -->
+        <button type="button" class="block max-w-full truncate py-0.5 text-left text-base text-muted transition-colors hover:text-primary" aria-label="Go to artist {$currentTrack.artist}" onclick={() => goTo.artist($currentTrack)}>{$currentTrack.artist}</button>
+        <button type="button" class="block max-w-full truncate py-0.5 text-left text-sm text-muted transition-colors hover:text-primary" aria-label="Go to album {$currentTrack.album}" onclick={() => goTo.album($currentTrack)}>{$currentTrack.album}</button>
+        <TrackFeedback track={$currentTrack} />
       </div>
 
       <!-- Seek Bar -->
@@ -1019,7 +1037,7 @@
         </div>
         <h2 class="text-xl font-bold text-primary">No track playing</h2>
         {#if queueSize > 0}
-          <p class="text-sm text-muted">Track {queuePosition} of {queueSize} in queue — press Play to start</p>
+          <p class="text-sm text-muted">{queueCount} — press Play to start</p>
         {:else}
           <p class="text-sm text-muted">Queue is empty — add songs to get started</p>
         {/if}
@@ -1048,7 +1066,7 @@
       </button>
       <button
         use:tooltip
-        onclick={openTrackOptions}
+        onclick={() => navigate.layer('trackOptions')}
         disabled={!$currentTrack}
         class="rounded-full p-3 text-muted transition-colors disabled:cursor-not-allowed disabled:opacity-30 hover:text-primary"
         aria-label="Options"
@@ -1062,49 +1080,35 @@
 {/if}
 
 <!-- ─── Queue View ─── -->
-{#if queueOpen}
+{#if topLayer === 'queue'}
   <!-- Bottom inset NOT counted here: QueueView's action-island wrapper
        carries the single safe-area-bottom — a second one on the overlay
        double-counted the home-indicator inset on iOS, pushing the island
        ~2× the inset off the screen bottom (2026-09-11 iOS review). -->
-  <div class="fixed inset-0 z-40 flex flex-col bg-background safe-area-top safe-area-x">
-    <QueueView onclose={closeQueue} oncloseall={closeAll} onopenplayer={openPlayerFromQueue} />
+  <div class="fixed inset-0 z-40 flex flex-col bg-background outline-none safe-area-top safe-area-x" role="region" aria-label="Queue" tabindex="-1" data-layer="queue">
+    <QueueView onclose={closeLayer} oncloseall={navigate.closeLayers} onopenplayer={() => navigate.layer('player')} />
   </div>
 {/if}
 
-<!-- ─── Track Options Overlay ─── -->
-{#if overlay === 'trackOptions'}
-  <div class="fixed inset-0 z-50 flex flex-col bg-background safe-area-full">
-    <TrackOptionsView onclose={closeToNowPlaying} oncloseall={closeAll} onnavigate={navigateTo} />
-  </div>
-{/if}
-
-<!-- ─── Pitch & Speed Overlay ─── -->
-{#if overlay === 'pitchSpeed'}
-  <div class="fixed inset-0 z-50 flex flex-col bg-background safe-area-full">
-    <PitchSpeedView onback={() => overlay = 'trackOptions'} oncloseall={closeAll} />
-  </div>
-{/if}
-
-<!-- ─── EQ Overlay ─── -->
-{#if overlay === 'eq'}
-  <div class="fixed inset-0 z-50 flex flex-col bg-background safe-area-full">
-    <EQView onback={closeEq} oncloseall={closeEqToLibrary} />
-  </div>
-{/if}
-
-<!-- ─── Volume Overlay ─── -->
-{#if overlay === 'volume'}
-  <div class="fixed inset-0 z-50 flex flex-col bg-background safe-area-full">
-    <VolumeView onback={() => overlay = 'trackOptions'} oncloseall={closeAll} />
-  </div>
-{/if}
-
-<!-- ─── Detail Overlay ─── -->
-{#if overlay === 'detail'}
-  <div class="fixed inset-0 z-50 flex flex-col bg-background safe-area-full">
-    <DetailView onclose={toggleNowPlaying} oncloseall={closeAll} />
-  </div>
+<!-- ─── Options sheets (Track Options, Pitch & Speed, EQ, Volume, Detail) ─── -->
+{#if topLayer && topLayer !== 'player' && topLayer !== 'queue'}
+  {#key topLayer}
+    <div class="fixed inset-0 z-50 flex flex-col bg-background outline-none safe-area-full" role="region" aria-label={sheetLabels[topLayer]} tabindex="-1" data-layer={topLayer}>
+      {#if topLayer === 'trackOptions'}
+        <TrackOptionsView onclose={closeLayer} oncloseall={navigate.closeLayers} onnavigate={(to) => to === 'settings' ? navigate.to({ at: 'settings' }) : navigate.layer(to)} />
+      {:else if topLayer === 'pitchSpeed'}
+        <PitchSpeedView onback={closeLayer} oncloseall={navigate.closeLayers} />
+      {:else if topLayer === 'eq'}
+        <!-- Reached from Track Options and from Settings. Its X returns to
+             whichever opened it; its home button always means the library. -->
+        <EQView onback={closeLayer} oncloseall={() => navigate.tab('songs')} />
+      {:else if topLayer === 'volume'}
+        <VolumeView onback={closeLayer} oncloseall={navigate.closeLayers} />
+      {:else}
+        <DetailView onclose={closeLayer} oncloseall={navigate.closeLayers} />
+      {/if}
+    </div>
+  {/key}
 {/if}
 
 {#if playerDetailsTrack}

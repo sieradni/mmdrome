@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { library, metadataCache, autoQueueScope, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
-  import { saveViewState, restoreViewState } from '../lib/viewState'
+  import { restoreViewState } from '../lib/viewState'
+  import { navigate } from '../lib/navigation'
   import { ESTIMATED_ROW_H, computeWindow, endOffsetPx, scrollTopForIndex, startOffsetPx } from '../lib/virtualWindow'
   import { computeGridWindow, endGapPx, gridCellCssPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
@@ -10,6 +11,7 @@
   import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, trackMatchesQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
+  import { albumKeyOf, groupAlbums } from '../lib/albumCore'
   import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
 
   import { playbackManager } from '../lib/playbackManager'
@@ -26,7 +28,8 @@
   import { selection, syncSelectionOrder } from '../stores/selectionStore'
   import SelectionBar from '../components/SelectionBar.svelte'
 
-  let { searchQuery = '' }: { searchQuery?: string } = $props()
+  /** `openKey` is the `albumCore` key of the open album; navigation owns it. */
+  let { searchQuery = '', openKey }: { searchQuery?: string; openKey?: string } = $props()
 
   /** The active query's tokens — empty when not searching (plain render). */
   let searchTokens = $derived(parseSearchQuery(searchQuery))
@@ -39,7 +42,7 @@
 
   const viewName = 'albums'
 
-  let selectedAlbum = $state<string | null>(null)
+  let selectedKey = $derived(openKey ?? null)
   let detailsTrack: Track | null = $state(null)
 
   let emptyState = $derived(deriveLibraryEmptyState({
@@ -53,6 +56,7 @@
   }))
 
   type AlbumGroup = {
+    key: string
     album: string
     artist: string
     tracks: Track[]
@@ -73,38 +77,26 @@
     return $metadataCache.get(trackId)?.loved ?? false
   }
 
-  let albumGroups = $derived.by(() => {
-    const groups = new Map<string, Track[]>()
-    for (const track of $library) {
-      const key = track.album
-      if (!groups.has(key)) groups.set(key, [])
-      groups.get(key)!.push(track)
-    }
+  let albums = $derived(groupAlbums($library))
 
-    const result: AlbumGroup[] = []
-    for (const [album, tracks] of groups) {
-      let bestTrack = tracks[0]
+  let albumGroups = $derived.by(() => {
+    const tokens = searchTokens
+    // Group fields OR any contained track matches: searching a song title
+    // surfaces the album holding it.
+    const matching = tokens.length === 0 ? albums : albums.filter(
+      (g) =>
+        fieldsMatchQuery([g.album, g.artist], tokens) ||
+        g.tracks.some((t) => trackMatchesQuery(t, tokens, $metadataCache.get(t.trackId)?.searchText)),
+    )
+    return matching.map((g): AlbumGroup => {
+      let bestTrack = g.tracks[0]
       let bestRating = -1
-      for (const t of tracks) {
+      for (const t of g.tracks) {
         const r = getRating(t.trackId)
         if (r > bestRating) { bestRating = r; bestTrack = t }
       }
-      const sorted = [...tracks].sort((a, b) => (a.year ?? 0) - (b.year ?? 0) || a.title.localeCompare(b.title))
-      result.push({ album, artist: bestTrack.artist, tracks: sorted, thumbnailTrackId: bestTrack.trackId, rating: bestRating, ...makeGroupAggregates(sorted, getRating, getLoved, album) })
-    }
-    result.sort((a, b) => a.album.localeCompare(b.album))
-
-    const tokens = parseSearchQuery(searchQuery)
-    if (tokens.length > 0) {
-      // Group fields OR any contained track matches — searching a song title
-      // surfaces the album holding it.
-      return result.filter(
-        (g) =>
-          fieldsMatchQuery([g.album, g.artist], tokens) ||
-          g.tracks.some((t) => trackMatchesQuery(t, tokens, $metadataCache.get(t.trackId)?.searchText))
-      )
-    }
-    return result
+      return { ...g, thumbnailTrackId: bestTrack.trackId, rating: bestRating, ...makeGroupAggregates(g.tracks, getRating, getLoved, g.key) }
+    })
   })
 
   let visibleGroups = $derived(applyFilterSort(albumGroups, $libraryFilters, getRating, getLoved, (id) => $offlineAvailableIds.has(id)))
@@ -171,15 +163,21 @@
     return gridMachine.observeResize()
   })
 
-  let selectedTracks = $derived(
-    selectedAlbum ? albumGroups.find(g => g.album === selectedAlbum)?.tracks ?? [] : []
-  )
+  // From the full album list: a search narrows the grid, never the open album.
+  let selectedAlbum = $derived(selectedKey ? albums.find((g) => g.key === selectedKey) ?? null : null)
+  let selectedTracks = $derived(selectedAlbum?.tracks ?? [])
+
+  // The open album left the library (rescan, server id migration): the grid is
+  // the honest place to be. An empty library is one that has not loaded yet.
+  $effect(() => {
+    if (selectedKey && $library.length > 0 && !selectedAlbum) navigate.drop({ at: 'albums', open: selectedKey })
+  })
 
   let scrollContainer = $state<HTMLDivElement | null>(null)
   let detailScrollContainer = $state<HTMLDivElement | null>(null)
 
-  let currentAlbum = $derived($currentTrack?.album ?? null)
-  let canJumpList = $derived(currentAlbum ? visibleGroups.some((g) => g.album === currentAlbum) : false)
+  let currentKey = $derived($currentTrack ? albumKeyOf($currentTrack) : null)
+  let canJumpList = $derived(currentKey ? visibleGroups.some((g) => g.key === currentKey) : false)
   let canJumpDetail = $derived(
     $currentTrack ? selectedTracks.some((t) => t.trackId === $currentTrack.trackId) : false
   )
@@ -190,14 +188,14 @@
     // The grid jump IS a scrollTop write (the window derives around it); the
     // smooth-center pass below is polish. No limit-growth pre-step — the
     // target cell renders by derivation.
-    if (selectedAlbum) {
+    if (selectedKey) {
       const idx = selectedTracks.findIndex((t) => t.trackId === $currentTrack?.trackId)
       if (idx >= 0 && detailScrollContainer) {
         detailScrollContainer.scrollTop = scrollTopForIndex(idx, detailScrollContainer.clientHeight, detailRowH)
         detailMachine.deriveNow()
       }
     } else {
-      const idx = currentAlbum ? visibleGroups.findIndex((g) => g.album === currentAlbum) : -1
+      const idx = currentKey ? visibleGroups.findIndex((g) => g.key === currentKey) : -1
       if (idx >= 0 && scrollContainer) {
         scrollContainer.scrollTop = scrollTopForCell(idx, scrollContainer.clientHeight, { totalCells: visibleGroups.length, cols: gridCols, rowPx: gridRowPx, gridPadTop: 16 })
         gridMachine.deriveNow()
@@ -208,16 +206,16 @@
 
   $effect(() => {
     if (!jumpScrollPending) return
-    const inDetail = selectedAlbum !== null
+    const inDetail = selectedKey !== null
     const container = inDetail ? detailScrollContainer : scrollContainer
-    const id = inDetail ? $currentTrack?.trackId : currentAlbum
+    const id = inDetail ? $currentTrack?.trackId : currentKey
     if (!container || !id) {
       jumpScrollPending = false
       return
     }
     tick().then(() => {
       requestAnimationFrame(() => {
-        const el = container.querySelector(inDetail ? `[data-track-id="${CSS.escape(id)}"]` : `[data-album="${CSS.escape(id)}"]`)
+        const el = container.querySelector(inDetail ? `[data-track-id="${CSS.escape(id)}"]` : `[data-album-key="${CSS.escape(id)}"]`)
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
         jumpScrollPending = false
       })
@@ -236,7 +234,7 @@
   // ends a selection that belonged to it instead of leaving an invisible one
   // armed for the next surface.
   $effect(() => {
-    syncSelectionOrder('library', selectedAlbum ? selectedTracks.map((t) => t.trackId) : [])
+    syncSelectionOrder('library', selectedTracks.map((t) => t.trackId))
   })
 
   // Detail list rides the SAME machine (list compute + first-row measure).
@@ -263,20 +261,13 @@
     detailMachine.deriveNow()
   })
 
-  let ready = $state(false)
-
-  $effect(() => {
-    if (!ready) return
-    saveViewState(viewName, { selectedAlbum })
-  })
-
   let scrollRestorePending = $state(false)
 
   // Re-arm the scroll restore when the list branch remounts after a detail view
   // is closed (back button), otherwise the remounted list starts at the top.
   let wasInDetail = $state(false)
   $effect(() => {
-    if (selectedAlbum) {
+    if (selectedKey) {
       wasInDetail = true
     } else if (wasInDetail) {
       wasInDetail = false
@@ -291,7 +282,7 @@
   // scrollTop.
   $effect(() => {
     if (!scrollRestorePending) return
-    if (selectedAlbum) {
+    if (selectedKey) {
       if (!detailScrollContainer || selectedTracks.length === 0) return
       const saved = restoreViewState<{ detailScrollTop: number }>(viewName)
       if (saved?.detailScrollTop) detailMachine.armRestore(saved.detailScrollTop)
@@ -306,19 +297,21 @@
     }
   })
 
+  function scopeTo(group: { key: string; album: string }) {
+    autoQueueScope.set({ albumScope: { key: group.key, name: group.album } })
+  }
+
   function handlePlayFromAlbum(trackId: string) {
-    autoQueueScope.set({ albumScope: selectedAlbum ?? undefined, artistScope: undefined })
+    if (selectedAlbum) scopeTo(selectedAlbum)
     playbackManager.playTrackById(trackId)
   }
 
-  function playAll() {
-    const tracks = selectedTracks
-    if (tracks.length === 0) return
-    const trackIds = tracks.map((t) => t.trackId)
-    autoQueueScope.set({ albumScope: selectedAlbum ?? undefined, artistScope: undefined })
+  function playAlbum(group: { key: string; album: string; tracks: Track[] }) {
+    if (group.tracks.length === 0) return
+    scopeTo(group)
     // D12/G4: the import reports what it could resolve. Never start playback on
     // a deferral or an empty result — the previous queue keeps playing.
-    const report = queueManager.playAll(trackIds)
+    const report = queueManager.playAll(group.tracks.map((t) => t.trackId))
     if (report.deferred || report.accepted.length === 0) return
     playbackManager.playTrackAt(0)
   }
@@ -326,18 +319,13 @@
   /** Hold / right-click on an album CELL. "Play album" reuses the in-album
    *  Play All semantics (scope + validated import); the menu's other commands
    *  (play next / add to queue) run through the bulk queue reducers. */
-  function openAlbumMenu(group: AlbumGroup, position: { x: number; y: number }, trigger: HTMLElement) {
+  function openAlbumMenu(group: { key: string; album: string; tracks: Track[] }, position: { x: number; y: number }, trigger: HTMLElement) {
     openContextMenu({
       target: {
         kind: 'album',
         album: group.album,
         tracks: group.tracks,
-        onPlayAll: () => {
-          autoQueueScope.set({ albumScope: group.album, artistScope: undefined })
-          const report = queueManager.playAll(group.tracks.map((t) => t.trackId))
-          if (report.deferred || report.accepted.length === 0) return
-          void playbackManager.playTrackAt(0)
-        },
+        onPlayAll: () => playAlbum(group),
       },
       x: position.x,
       y: position.y,
@@ -345,40 +333,28 @@
     })
   }
 
-  /** The album DETAIL header is an album surface too: it opens the same menu
-   *  and reuses Play All's scope + validated import through playAll. */
+  /** The album DETAIL header is an album surface too: it opens the same menu. */
   function openSelectedAlbumMenu(position: { x: number; y: number }, trigger: HTMLElement) {
-    if (!selectedAlbum || selectedTracks.length === 0) return
-    openContextMenu({
-      target: { kind: 'album', album: selectedAlbum, tracks: selectedTracks, onPlayAll: playAll },
-      x: position.x,
-      y: position.y,
-      trigger,
-    })
+    if (selectedAlbum) openAlbumMenu(selectedAlbum, position, trigger)
   }
 
   onMount(() => {
-    const saved = restoreViewState<{ selectedAlbum: string | null }>(viewName)
-    if (saved) {
-      selectedAlbum = saved.selectedAlbum
-    }
-    ready = true
-    if (saved) scrollRestorePending = true
+    scrollRestorePending = restoreViewState(viewName) !== null
   })
 
 </script>
 
-{#if selectedAlbum}
+{#if selectedKey}
   <div class="relative flex h-full flex-col">
     <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2">
-      <button onclick={() => selectedAlbum = null} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
+      <button onclick={navigate.back} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
         <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
       </button>
-      <h2
-        class="truncate text-lg font-bold text-primary"
-        use:contextMenuTrigger={{ onOpen: openSelectedAlbumMenu }}
-      >{selectedAlbum}</h2>
-      <button onclick={playAll} class="ml-auto flex items-center gap-1.5 rounded-full bg-surface-hover px-4 py-1.5 text-sm font-medium text-primary transition-opacity hover:opacity-80" aria-label="Play all">
+      <div class="min-w-0" use:contextMenuTrigger={{ onOpen: openSelectedAlbumMenu }}>
+        <h2 class="truncate text-lg font-bold text-primary">{selectedAlbum?.album ?? ''}</h2>
+        <p class="truncate text-xs text-muted">{selectedAlbum?.artist ?? ''}</p>
+      </div>
+      <button onclick={() => { if (selectedAlbum) playAlbum(selectedAlbum) }} class="ml-auto flex flex-shrink-0 items-center gap-1.5 rounded-full bg-surface-hover px-4 py-1.5 text-sm font-medium text-primary transition-opacity hover:opacity-80" aria-label="Play all">
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
         Play All
       </button>
@@ -387,7 +363,7 @@
          onscroll={detailMachine.onScroll}>    <div class="px-4 pt-2 pb-1">
         <div style="height:{detailTopPad}px" aria-hidden="true"></div>
         {#each detailRows as track (track.trackId)}
-          <TrackRow {track} windowed playing={track.trackId === $currentTrack?.trackId} ondetails={() => detailsTrack = track} showAlbumArtist onplay={handlePlayFromAlbum} highlightTokens={searchTokens} />
+          <TrackRow {track} windowed playing={track.trackId === $currentTrack?.trackId} ondetails={() => detailsTrack = track} onplay={handlePlayFromAlbum} highlightTokens={searchTokens} />
         {/each}
         <div style="height:{detailBottomPad}px" aria-hidden="true"></div>
       </div>
@@ -412,10 +388,11 @@
          onscroll={gridMachine.onScroll}>
       <div style="height:{gridTopGap}px" aria-hidden="true"></div>
       <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-        {#each renderedGroups as group (group.album)}
+        {#each renderedGroups as group (group.key)}
           <button
-            onclick={() => selectedAlbum = group.album}
+            onclick={() => navigate.to({ at: 'albums', open: group.key })}
             data-album={group.album}
+            data-album-key={group.key}
             class="group text-left transition-transform hover:scale-[1.02]"
             use:contextMenuTrigger={{ onOpen: (position, trigger) => openAlbumMenu(group, position, trigger) }}
           >

@@ -10,6 +10,7 @@
     offlineStorage,
     offlineTransfers,
   } from '../stores/offlineDownloads'
+  import { groupDownloads } from '../lib/albumCore'
   import { formatBytes } from '../lib/offline/offlineCore'
   import type { OfflineRow } from '../lib/offline/types'
   import {
@@ -57,24 +58,15 @@
     }),
   )
   let activeRows = $derived(rows.filter((row) => row.state !== 'ready'))
-  let completedGroups = $derived.by(() => {
-    const groups = new Map<string, OfflineRow[]>()
-    for (const row of rows) {
-      if (row.state !== 'ready') continue
-      const key = row.album || 'Unknown album'
-      const list = groups.get(key)
-      if (list) list.push(row)
-      else groups.set(key, [row])
-    }
-    return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  })
+  let trackById = $derived(new Map($library.map((t) => [t.trackId, t])))
+  let completedGroups = $derived(groupDownloads(rows.filter((row) => row.state === 'ready'), (id) => trackById.get(id)))
 
   let transferFor = (trackId: string) => $offlineTransfers[trackId]
-  let trackFor = (trackId: string) => $library.find((t) => t.trackId === trackId)
+  let trackFor = (trackId: string) => trackById.get(trackId)
 
   /** Downloaded tracks still in the library, in the order this view shows them. */
   let playableOrder = $derived(
-    completedGroups.flatMap(([, albumRows]) => albumRows.map((row) => row.trackId)).filter((id) => trackFor(id) !== undefined),
+    completedGroups.flatMap((group) => group.tracks.map((row) => row.trackId)).filter((id) => trackFor(id) !== undefined),
   )
 
   function canPlay(row: OfflineRow): boolean {
@@ -292,10 +284,10 @@
         </ul>
       {/if}
 
-      {#each completedGroups as [album, albumRows] (album)}
-        <p class="mb-1 mt-4 text-[11px] font-semibold uppercase tracking-widest text-muted">{album}</p>
+      {#each completedGroups as group (group.key)}
+        <p class="mb-1 mt-4 truncate text-[11px] font-semibold uppercase tracking-widest text-muted">{group.album} · {group.artist}</p>
         <ul class="divide-y divide-white/5">
-          {#each albumRows as row (row.trackId)}
+          {#each group.tracks as row (row.trackId)}
             {@render downloadRow(row)}
           {/each}
         </ul>

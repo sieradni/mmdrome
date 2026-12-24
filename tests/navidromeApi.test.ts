@@ -212,6 +212,16 @@ test('navidromeSongToTrack captures the hash-suffixed coverArt id verbatim', () 
   assert.equal(t.coverArtId, 'mf-abc123_9f8e7d6c5b4a3210')
 })
 
+test('navidromeSongToTrack reads the album artist and disc under the names Navidrome sends', () => {
+  const song = { id: 'a', title: 'S', artist: 'Guest', album: 'AL', duration: 180, track: 4, discNumber: 2 }
+  const t = navidromeSongToTrack({ ...song, displayAlbumArtist: 'Main Artist' })
+  assert.equal(t.albumArtist, 'Main Artist')
+  assert.equal(t.discNumber, 2)
+  assert.equal(t.trackNumber, 4)
+  assert.equal(navidromeSongToTrack({ ...song, albumArtist: 'Older Server' }).albumArtist, 'Older Server')
+  assert.equal(navidromeSongToTrack({ ...song, displayAlbumArtist: '' }).albumArtist, undefined)
+})
+
 test('navidromeSongToTrack leaves coverArtId undefined when the server omits it', () => {
   const t = navidromeSongToTrack({ id: 'abc123', title: 'S', artist: 'A', album: 'AL', duration: 180 })
   assert.equal(t.coverArtId, undefined)

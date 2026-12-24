@@ -54,6 +54,9 @@ export interface NavidromeSong {
   albumId?: string
   created?: string
   albumArtist?: string
+  /** The OpenSubsonic name for the album artist, and the only one Navidrome
+   *  sends (server/subsonic/responses `OpenSubsonicChild`). */
+  displayAlbumArtist?: string
   composer?: string
   performer?: string
   lyricist?: string
@@ -252,10 +255,32 @@ function buildRepeatedUrl(baseUrl: string, endpoint: string, params: Record<stri
 
 const FETCH_TIMEOUT = 30000
 
-function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<Response> {
+/**
+ * GET with an INACTIVITY timeout that covers the whole response. A server that
+ * sends headers and then stalls is as dead as one that never answers, while a
+ * large page still arriving over a slow link is not: every chunk restarts the
+ * clock.
+ */
+export async function fetchText(url: string, timeoutMs = FETCH_TIMEOUT): Promise<{ res: Response; text: string }> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer))
+  const expire = () => controller.abort(createSubsonicError(0, 'The server did not respond in time'))
+  let timer = setTimeout(expire, timeoutMs)
+  try {
+    const res = await fetch(url, { method: 'GET', signal: controller.signal })
+    const reader = res.body?.getReader()
+    if (!reader) return { res, text: await res.text() }
+    const decoder = new TextDecoder()
+    let text = ''
+    for (;;) {
+      clearTimeout(timer)
+      timer = setTimeout(expire, timeoutMs)
+      const { done, value } = await reader.read()
+      if (done) return { res, text: text + decoder.decode() }
+      text += decoder.decode(value, { stream: true })
+    }
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function callSubsonic(
@@ -278,7 +303,7 @@ async function callSubsonicWithPairs(
     ? buildRepeatedUrl(config.baseUrl, endpoint, params, pairs)
     : buildUrl(config.baseUrl, endpoint, params)
 
-  const res = await fetchWithTimeout(url, { method: 'GET' }, FETCH_TIMEOUT)
+  const { res, text } = await fetchText(url)
 
   if (!res.ok) {
     if (res.status === 0) throw createSubsonicError(0, 'Network request failed or timed out')
@@ -292,7 +317,7 @@ async function callSubsonicWithPairs(
 
   let data: any
   try {
-    data = await res.json()
+    data = JSON.parse(text)
   } catch {
     throw createSubsonicError(0, 'Failed to parse server response as JSON')
   }
@@ -587,11 +612,12 @@ function deriveFileType(song: NavidromeSong): Track['fileType'] {
 
 export function navidromeSongToTrack(song: NavidromeSong): Track {
   const fileType = deriveFileType(song)
+  const albumArtist = song.displayAlbumArtist || song.albumArtist || undefined
 
   return {
     trackId: `navidrome-${song.id}`,
     title: song.title || 'Unknown Title',
-    artist: song.artist || song.albumArtist || 'Unknown Artist',
+    artist: song.artist || albumArtist || 'Unknown Artist',
     album: song.album || 'Unknown Album',
     albumId: song.albumId,
     year: song.year,
@@ -608,8 +634,9 @@ export function navidromeSongToTrack(song: NavidromeSong): Track {
     coverArtId: song.coverArt,
     replayGain: song.replayGain?.trackGain,
     albumReplayGain: song.replayGain?.albumGain,
-    albumArtist: song.albumArtist,
+    albumArtist,
     trackNumber: song.track,
+    discNumber: song.discNumber,
     genre: song.genre,
     starred: isStarred(song.starred),
     userRating: song.userRating,

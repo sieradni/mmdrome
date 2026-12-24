@@ -43,8 +43,8 @@ export async function gotoEqualizer(page: Page): Promise<void> {
   // The mini bar is the container that opens Now Playing; the Options entry
   // lives there (the mini bar itself only carries transport buttons). Click
   // its artwork corner so no nested transport button swallows the click.
-  const miniBar = page.getByRole('button', { name: /EQ Probe Artist A Previous track/ })
-  await expect(miniBar).toBeVisible({ timeout: 20_000 })
+  const miniBar = page.getByTestId('mini-player')
+  await expect(miniBar).toContainText('EQ Probe', { timeout: 20_000 })
   await miniBar.click({ position: { x: 8, y: 8 } })
   const options = page.getByRole('button', { name: 'Options', exact: true })
   await expect(options).toBeEnabled({ timeout: 20_000 })

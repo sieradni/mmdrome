@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { library, metadataCache, autoQueueScope, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
-  import { saveViewState, restoreViewState } from '../lib/viewState'
+  import { restoreViewState } from '../lib/viewState'
+  import { navigate } from '../lib/navigation'
   import { ESTIMATED_ROW_H, computeWindow, endOffsetPx, scrollTopForIndex, startOffsetPx } from '../lib/virtualWindow'
   import { computeGridWindow, endGapPx, gridCellCssPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
@@ -10,6 +11,7 @@
   import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
+  import { compareNames, orderByAlbum } from '../lib/albumCore'
   import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
 
   import { playbackManager } from '../lib/playbackManager'
@@ -26,7 +28,8 @@
   import { selection, syncSelectionOrder } from '../stores/selectionStore'
   import SelectionBar from '../components/SelectionBar.svelte'
 
-  let { searchQuery = '' }: { searchQuery?: string } = $props()
+  /** `openArtist` is the open artist's name; navigation owns it. */
+  let { searchQuery = '', openArtist }: { searchQuery?: string; openArtist?: string } = $props()
 
   /** The active query's tokens — empty when not searching (plain render). */
   let searchTokens = $derived(parseSearchQuery(searchQuery))
@@ -39,7 +42,7 @@
 
   const viewName = 'artists'
 
-  let selectedArtist = $state<string | null>(null)
+  let selectedArtist = $derived(openArtist ?? null)
   let detailsTrack: Track | null = $state(null)
 
   let emptyState = $derived(deriveLibraryEmptyState({
@@ -72,7 +75,7 @@
     return $metadataCache.get(trackId)?.loved ?? false
   }
 
-  let artistGroups = $derived.by(() => {
+  let artists = $derived.by(() => {
     const groups = new Map<string, Track[]>()
     for (const track of $library) {
       const key = track.artist
@@ -88,17 +91,15 @@
         const r = getRating(t.trackId)
         if (r > bestRating) { bestRating = r; bestTrack = t }
       }
-      const sorted = [...tracks].sort((a, b) => (a.year ?? 0) - (b.year ?? 0) || a.album.localeCompare(b.album) || a.title.localeCompare(b.title))
+      const sorted = orderByAlbum(tracks)
       result.push({ artist, tracks: sorted, thumbnailTrackId: bestTrack.trackId, rating: bestRating, ...makeGroupAggregates(sorted, getRating, getLoved, artist) })
     }
-    result.sort((a, b) => a.artist.localeCompare(b.artist))
-
-    const tokens = parseSearchQuery(searchQuery)
-    if (tokens.length > 0) {
-      return result.filter((g) => fieldsMatchQuery([g.artist], tokens))
-    }
-    return result
+    return result.sort((a, b) => compareNames(a.artist, b.artist))
   })
+
+  let artistGroups = $derived(
+    searchTokens.length > 0 ? artists.filter((g) => fieldsMatchQuery([g.artist], searchTokens)) : artists,
+  )
 
   let visibleGroups = $derived(applyFilterSort(artistGroups, $libraryFilters, getRating, getLoved, (id) => $offlineAvailableIds.has(id)))
 
@@ -161,9 +162,15 @@
     return gridMachine.observeResize()
   })
 
-  let selectedTracks = $derived(
-    selectedArtist ? artistGroups.find(g => g.artist === selectedArtist)?.tracks ?? [] : []
-  )
+  // From the full artist list: a search narrows the grid, never the open page.
+  let selectedTracks = $derived(selectedArtist ? artists.find((g) => g.artist === selectedArtist)?.tracks ?? [] : [])
+
+  // The open artist left the library. An empty library has not loaded yet.
+  $effect(() => {
+    if (selectedArtist && $library.length > 0 && selectedTracks.length === 0) {
+      navigate.drop({ at: 'artists', open: selectedArtist })
+    }
+  })
 
   let scrollContainer = $state<HTMLDivElement | null>(null)
   let detailScrollContainer = $state<HTMLDivElement | null>(null)
@@ -252,13 +259,6 @@
     detailMachine.deriveNow()
   })
 
-  let ready = $state(false)
-
-  $effect(() => {
-    if (!ready) return
-    saveViewState(viewName, { selectedArtist })
-  })
-
   let scrollRestorePending = $state(false)
 
   // Re-arm the scroll restore when the list branch remounts after a detail view
@@ -344,12 +344,7 @@
   }
 
   onMount(() => {
-    const saved = restoreViewState<{ selectedArtist: string | null }>(viewName)
-    if (saved) {
-      selectedArtist = saved.selectedArtist
-    }
-    ready = true
-    if (saved) scrollRestorePending = true
+    scrollRestorePending = restoreViewState(viewName) !== null
   })
 
 </script>
@@ -357,7 +352,7 @@
 {#if selectedArtist}
   <div class="relative flex h-full flex-col">
     <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2">
-      <button onclick={() => selectedArtist = null} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
+      <button onclick={navigate.back} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
         <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
       </button>
       <h2
@@ -399,7 +394,7 @@
       <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
         {#each renderedGroups as group (group.artist)}
           <button
-            onclick={() => selectedArtist = group.artist}
+            onclick={() => navigate.to({ at: 'artists', open: group.artist })}
             data-artist={group.artist}
             class="group text-left transition-transform hover:scale-[1.02]"
             use:contextMenuTrigger={{ onOpen: (position, trigger) => openArtistMenu(group, position, trigger) }}

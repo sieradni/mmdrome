@@ -68,11 +68,11 @@ The finalized `size` must exactly match the GitHub Release asset size. Refresh t
 - **Do not hand-edit only one version file.** Run the release script/driver; marketing version, build number, manifest entry, download URL, and tag must agree.
 - **Do not manually advertise a sizeless manifest entry.** The CI finalize job is the owner of size backfill, main manifest commit, mirror deployment, CDN purge, and verification.
 - **If the driver is interrupted, re-run it.** Do not improvise from the last printed phase; it re-derives the next action from remote state. Never run a duplicate local backfill while CI finalize may still be working.
-- **If a tag build fails:** fix the cause first. Follow the repository's tag-retry policy in `AGENTS.md` E11 and ensure the replacement tag points at the corrected commit; do not report success from a green branch run alone.
+- **If a tag build fails:** fix the cause first. Follow the repository's tag-retry policy in `docs/knowledge/ios-build-and-release.md` (E11) and ensure the replacement tag points at the corrected commit; do not report success from a green branch run alone.
 
 ## Documentation map
 
 - [README](../README.md): user installation and project overview.
 - [Automated finalize design and invariants](plans/2026-09-22-release-finalize.md): why CI owns the post-tag steps.
-- [Developer rules](../AGENTS.md#E11): repository-specific release constraints and test pins.
+- [Developer rules](knowledge/ios-build-and-release.md): repository-specific release constraints and test pins.
 - [Release workflow](../.github/workflows/ios.yml): build, publish, finalize, and hard verification.

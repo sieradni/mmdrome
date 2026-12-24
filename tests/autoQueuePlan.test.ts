@@ -116,9 +116,9 @@ test('length bounds: out-of-range fails; fully open bounds pass', () => {
 
 test('album/artist scopes match exactly; absent scope passes', () => {
   const meta = metaOf([])
-  const t = track('t1', { album: 'Album X', artist: 'Artist A' })
-  assert.equal(matchesAutoQueueFilters(t, filters({ albumScope: 'Album X' }), meta), true)
-  assert.equal(matchesAutoQueueFilters(t, filters({ albumScope: 'Album Y' }), meta), false)
+  const t = track('t1', { album: 'Album X', albumId: 'x', artist: 'Artist A' })
+  assert.equal(matchesAutoQueueFilters(t, filters({ albumScope: { key: 'id:x', name: 'Album X' } }), meta), true)
+  assert.equal(matchesAutoQueueFilters(t, filters({ albumScope: { key: 'id:y', name: 'Album X' } }), meta), false)
   assert.equal(matchesAutoQueueFilters(t, filters({ artistScope: 'Artist A' }), meta), true)
   assert.equal(matchesAutoQueueFilters(t, filters({ artistScope: 'Artist B' }), meta), false)
   assert.equal(matchesAutoQueueFilters(t, filters(), meta), true)
@@ -613,4 +613,46 @@ test('searchQuery reaches the file-tag credits stored on the metadata row', () =
   assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'someone' }), without), false)
   assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'someone' }), withText), true)
   assert.equal(matchesAutoQueueFilters(t, filters({ searchQuery: 'psyqui someone' }), withText), true, 'extras are one more field, not a separate namespace')
+})
+
+// --- Scope order: an album started from a song goes on to its next song -------
+
+const albumLibrary = () => [
+  // Library order is alphabetical, as Navidrome returns it.
+  track('ending', { title: 'An Ending', albumId: 'x', trackNumber: 3 }),
+  track('middle', { title: 'Middle Song', albumId: 'x', trackNumber: 2 }),
+  track('other', { title: 'Other', albumId: 'y', trackNumber: 1 }),
+  track('intro', { title: 'Zebra Intro', albumId: 'x', trackNumber: 1 }),
+]
+const albumScope = { key: 'id:x', name: 'Album X' }
+
+test('an unsorted fill inside an album follows the track numbers from the playing song', () => {
+  const plan = (over: Partial<AutoQueuePlanState>) =>
+    planAutoQueueFill(state({ library: albumLibrary(), filters: filters({ albumScope }), ...over }), 2, { keepAuto: false }).pool.map((t) => t.trackId)
+  assert.deepEqual(plan({ userQueue: ['intro'], activeId: 'intro' }), ['middle', 'ending'])
+  assert.deepEqual(plan({ userQueue: ['middle'], activeId: 'middle' }), ['ending', 'intro'])
+})
+
+test('a sort the user chose still decides the fill inside an album', () => {
+  const meta = metaOf([['ending', 100], ['middle', 20], ['intro', 60]])
+  const plan = planAutoQueueFill(
+    state({ library: albumLibrary(), filters: filters({ albumScope }), sort: sortOf('rating', false), meta }), 3, { keepAuto: false },
+  )
+  assert.deepEqual(plan.pool.map((t) => t.trackId), ['ending', 'intro', 'middle'])
+})
+
+test('an artist scope plays the discography: albums by year, each in track order', () => {
+  const library = [
+    track('b1', { title: 'A', albumId: 'late', year: 2020, trackNumber: 1 }),
+    track('a2', { title: 'B', albumId: 'early', year: 1999, trackNumber: 2 }),
+    track('a1', { title: 'C', albumId: 'early', year: 1999, trackNumber: 1 }),
+    track('z', { artist: 'Someone Else' }),
+  ]
+  const plan = planAutoQueueFill(state({ library, filters: filters({ artistScope: 'Artist A' }) }), 3, { keepAuto: false })
+  assert.deepEqual(plan.pool.map((t) => t.trackId), ['a1', 'a2', 'b1'])
+})
+
+test('without a scope an unsorted fill keeps the library order', () => {
+  const plan = planAutoQueueFill(state({ library: albumLibrary() }), 4, { keepAuto: false })
+  assert.deepEqual(plan.pool.map((t) => t.trackId), ['ending', 'middle', 'other', 'intro'])
 })

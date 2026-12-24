@@ -2216,7 +2216,7 @@ export class PlaybackManager {
     // User scrubbing owns the transition state (A12): the engine latches the
     // crossfade suppression when the position lands in the window and collapses
     // any in-flight fade. Live drag samples pass through the SAME cadence as
-    // native (A15 — each markUserSeeked collapse + latch is real work, and a
+    // native (A23 — each markUserSeeked collapse + latch is real work, and a
     // mid-window drag re-armed the monitor per event); press/release/keyboard
     // always emit AND re-arm. BG-engaged seeks drive the bg element — no fg
     // fade machinery applies there, so they stay unthrottled (the element is

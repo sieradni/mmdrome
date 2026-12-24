@@ -148,7 +148,7 @@ async function downloadSong(page: Page, title: string): Promise<void> {
 /** The mini-bar Next button (the overlay renders a duplicate earlier in DOM). */
 function miniNext(page: Page) {
   return page
-    .locator('div[role="button"]', { has: page.getByRole('button', { name: 'Next track' }) })
+    .getByTestId('mini-player')
     .getByRole('button', { name: 'Next track' })
 }
 

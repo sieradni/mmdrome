@@ -147,6 +147,8 @@ export interface TrackMenuContext {
    */
   queueRow?: 'user' | 'auto'
   canShowDetails: boolean
+  /** Pages the song can lead to; the page already on screen is left out. */
+  goTo?: { album: boolean; artist: boolean }
   /** Offer the multi-select entry point (every row surface has one; a transient
    *  push-confirm row deliberately does not). */
   showSelect?: boolean
@@ -227,12 +229,11 @@ export function buildTrackMenu(ctx: TrackMenuContext): ContextMenuEntry[] {
     { type: 'submenu', id: 'rating', label: 'Rating', icon: 'star', items: buildRatingMenu(ctx.rating) },
   )
 
-  if (ctx.canShowDetails) {
-    entries.push(
-      { type: 'separator', id: 'menu-sep-details' },
-      { type: 'action', id: 'details', label: 'Details', icon: 'details' },
-    )
-  }
+  const about: ContextMenuEntry[] = []
+  if (ctx.goTo?.album) about.push({ type: 'action', id: 'goToAlbum', label: 'Go to album', icon: 'album' })
+  if (ctx.goTo?.artist) about.push({ type: 'action', id: 'goToArtist', label: 'Go to artist', icon: 'artist' })
+  if (ctx.canShowDetails) about.push({ type: 'action', id: 'details', label: 'Details', icon: 'details' })
+  if (about.length > 0) entries.push({ type: 'separator', id: 'menu-sep-details' }, ...about)
   return entries
 }
 

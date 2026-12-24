@@ -3058,3 +3058,68 @@ The Now Playing preload strip previously keyed its each block by the raw track I
 A native offline download could consume two retry attempts for one physical failure: `nativeDownloadExecutor` emits a `failed` event and then rejects its promise, while `offlineManager` applied the failure in both paths. `applyOfflineEvent` now treats a repeated failed verdict with the same normalized error as a no-op, and the manager's failed-event branch uses the same `applyAndRead` + `persist` path as the rejection branch. Genuine retries still increment attempts through `start`. The new coverage in `tests/offlineCore.test.ts` models the native event-plus-rejection sequence and verifies the subsequent retry.
 
 **Verification:** `npm run check` — 0 errors / 0 warnings; targeted offline-core tests — 20/20; `npm test` — 1873/1873; `npm run test:e2e` — 157/157; `npm run build` — successful with the existing warnings. No native/release files were changed; no release or deployment was performed.
+
+## 2026-12-23 — The service worker could have deleted every web download, and one visit was not enough to work offline
+
+**The latent data loss.** `public/sw.js` cleaned up on activation by keeping an allowlist of two caches and deleting the rest. Offline downloads (2026-12-07) added `mmdrome-offline-v1` and `mmdrome-offline-art-v1`, and nobody extended the list. It had not fired only because `sw.js` itself last changed on 2026-09-17: the next edit to that file, for any reason, would have erased every web user's downloads. Reproduced against a copy of the built site by appending one comment to the worker. On `github.io` the same sweep also deleted caches belonging to other projects on the shared origin.
+
+**The shell.** The precache list held `index.html` but not the hashed scripts it loads, and `cache.addAll(...).catch(() => {})` hid any failure. The first offline reload after a single visit was a blank page. Nothing was ever pruned either: every deploy left its assets behind in one unversioned bucket. And a server that accepted the connection without answering held a start indefinitely, because the network leg had no timeout.
+
+**What shipped.** The worker now owns the app shell and nothing else. `scripts/swManifest.mjs` (a Vite plugin) writes the build's file list and a content-derived version into `sw.js`; install is atomic, and refuses an `index.html` that does not reference this build's entry script (a CDN can publish the two out of order). Cleanup matches on the shell name prefix, so an unknown cache is kept by construction rather than by remembering to list it. One previous shell is retained because a page opened before the update still lazy-loads old chunks the host no longer serves. Navigation is network-first with a 3 s limit; `/assets/` is cache-first because the names are content hashes. The precache dropped the 818 KB and 260 KB icons, which only the installer needs.
+
+**Not verified.** Safari and an installed iOS PWA. The specs run Chromium.
+
+## 2026-12-23 — The tag library loads when a file is read, not at boot
+
+`App.svelte` called `getTagLib()` on every start, so a user without WebDAV downloaded 684 KB of WebAssembly (229 KB compressed) for nothing. The three real callers already await it. The package is now a dynamic import too, which moved 38 KB out of the main chunk, and a failed load is no longer cached: the old singleton kept the rejected promise, so one offline start disabled every tag read and write until a reload. Pinned by `tests/taglibSingleton.test.ts` and the network assertion in `tests/e2e/smoke.spec.ts`.
+
+## 2026-12-23 — Albums have an identity and a running order
+
+Albums listed and played their songs by year and then **title**, so "Zebra Intro, Middle Song, An Ending" played backwards. The track number was mapped and used only for display and matching; the disc number was declared on the API type and dropped. Grouping was by album **name**, which merged two different "Greatest Hits", and the card showed the artist of the best-rated song, so one rated guest feature renamed the album.
+
+`src/lib/albumCore.ts` now owns all of it: identity (`albumId`, falling back to name plus album artist), disc/track order, the album artist, natural name order ("Vol. 2" before "Vol. 10"), and the discography order the Artists view uses. Albums, Artists, Downloads and the album auto-queue scope read the same module. The scope carries `{key, name}` instead of a name, and an unsorted fill inside a scope now starts from the scope's own order: starting an album at song 1 used to continue with whichever song came next in the alphabetical library.
+
+**The album artist was never populated on a real server.** The mapper read `song.albumArtist`; Navidrome sends `displayAlbumArtist` (`server/subsonic/responses/responses.go`, `OpenSubsonicChild`). Library caches hold the raw payload, so existing installs gain both fields without a re-sync. The trailing album-artist column in `TrackRow` is gone: it had never been visible, and the album header now carries the name once instead of on every compilation row.
+
+**Known, not changed here.** The same naming gap affects credits: `composer` is sent as `displayComposer`, and lyricist/producer/performer only as `contributors[]`. Those searches rely on file tags today.
+
+**Behaviour change to expect.** Albums the server considers separate (for example two release dates) are now separate cards, matching Navidrome's own UI.
+
+## 2026-12-23b — Startup shows the saved library and asks the server afterwards
+
+The boot awaited the whole Navidrome load before starting playback, although the library was in IndexedDB. Measured on the built app with a mocked server: 6.5 s with a normally slow server, 30.5 s with one that never answers, and no end at all with one that sends headers and stalls (the timeout was cleared when the headers arrived).
+
+- `syncEngine.showSavedLibrary()` puts the saved copy on screen, then `playbackManager.init()` runs, and `App.svelte`'s `refreshLibraryAtBoot` does the ordinary load in the background. Starting playback *without* the library would have been wrong: `_reconcileNativeReload` pauses an engine that plays a track the library does not know. With no saved copy the first load is still awaited, for the same reason.
+- The saved copy is provisional: `setLibrary(…, false)` skips the queue reconcile and the metadata GC. The load that follows owns both, and the server-version gate (D14). If it confirms the saved copy, the same array is reused, so no view re-derives.
+- **The race this opens:** the user can now rate a song while a load runs, and in navidrome mode the answer would have put the old rating back. `seedNavidromeFeedback` takes the metadata map from when the server was asked and skips rows whose rating or heart changed since.
+- `fetchText` times out on 30 s of *silence*, over the whole body. A total limit would have cut off a large page on a slow link.
+
+The review also proposed a shorter ping timeout. It is still 30 s on purpose: nothing waits for it any more, nothing retries after it, and a server waking from sleep would be declared unreachable for the whole session.
+
+## 2026-12-23c — One navigation stack: Back, Escape, focus
+
+Screens were independent booleans in `App.svelte` plus private state in three views, and none of it was in the browser history: Back from the queue, an album or a settings section left the app. Escape did nothing on the player, 24 of 45 Tab stops with the player open were behind it, and Enter on the mini player's Pause button paused *and* opened the player.
+
+- `src/lib/navigationCore.ts` (pure): the stack of pages and layers. It starts at Songs, so Back from any tab goes there before leaving the app.
+- `src/lib/navigation.ts`: the store is the truth and changes at once; history follows. **Every history entry carries the whole stack it stands for**, so Back, Forward and entries from before a reload need no other bookkeeping. `history.go` is asynchronous: a change made while one is under way waits for it (`traversing`), and `sync` then applies the difference. Do not call `history.*` anywhere else.
+- The open album, artist and settings section belong to navigation and reach the views as props. A tab still reopens what was open when the user left it for another tab; going Back out of it forgets it, and pressing the current tab goes to its first page.
+- Back first puts away a menu, popover, dialog or selection (`dismissOverlay` in `App.svelte`); the declined move is undone by the same `sync`.
+- What a layer covers is `inert`. Focus moves into a layer when it opens and back to what opened it when it closes.
+- The mini player is a plain container with one real button stretched over it; the transport buttons are siblings. **Specs select it by `data-testid="mini-player"`**, not by its markup.
+
+A reload still starts at Songs. Restoring a deeper screen would reopen a player with no track in it.
+
+## 2026-12-23d — Songs lead to their album and artist; the player rates and loves
+
+- "Go to album" and "Go to artist" in every single-song menu (`contextMenuCore` + `ContextMenuHost`, C12), and the artist and album lines on Now Playing are links. The page already on screen is not offered. They open on top of the current screen, so Back returns to the player or queue they were pressed in.
+- `TrackFeedback.svelte`: five stars and a heart on Now Playing, through `commitFeedback` (D6). Whole stars only; the sheets keep the slider for the steps between. The four copies of the star arithmetic are now `src/lib/stars.ts`.
+- The Now Playing artwork is sized by the space it has in **both** directions. Sized by width alone it covered the loop and volume row on a 375×667 screen.
+- The idle player says "3 songs in queue" instead of "Track 0 of 3 in queue", and the keyboard-shortcuts button is hidden on touch-only devices.
+
+## 2026-12-23e — AGENTS.md split into a short core and one file per area
+
+- `AGENTS.md` had grown to 357 KB, all of it loaded into every session through `opencode.json`. It is now a 5 KB core (how the code is built, the rules that reach across areas, the checks) with a table that sends the reader to `docs/knowledge/<area>.md`. The rules were moved word for word; a script checked that every line of the old file arrived. Only passages the code had already outgrown were rewritten.
+- Two rule numbers had been given out twice. The live-seek cadence rule is now **A23** (was the first A15) and the auth-health ledger is **D19** (was the second A16). Staged streaming keeps A15 and seek intent keeps A16, which is what the Swift comments mean. Log entries before this one use the old numbers.
+- New rules for this branch: A24 (service worker), C13 (album identity), C14 (navigation), C15 (startup).
+- Dropped: the "active field-reliability register" paragraph, which still called shipped work open. The register itself is in `docs/plans/`, and `docs/README.md` states its status.
+- `tests/knowledgeBase.test.ts` checks the core's size, that the table lists exactly the rules each file holds, that no number is used twice, and that no rule points at a line number.

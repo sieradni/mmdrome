@@ -224,7 +224,7 @@ test('native programmatic seeks re-arm the cadence for the next drag', async () 
   assert.deepEqual(h.nativeTransport!.seekedTo, [5, 7, 11])
 })
 
-// --- web cadence (A15 extension): web seeks are cheap per-call (`el.currentTime`),
+// --- web cadence (A23 extension): web seeks are cheap per-call (`el.currentTime`),
 // but each fg seek ALSO runs markUserSeeked — the A12 latch + in-flight-fade
 // collapse are real work, and a held mid-window drag re-armed the monitor per
 // pointermove. Live drag samples share the native cadence; press/release still

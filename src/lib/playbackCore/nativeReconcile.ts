@@ -17,10 +17,10 @@
  *  - `stop` — the engine plays a track unknown to the library; warn + stop
  *    (the honest signal — the UI cannot represent what it cannot identify).
  *
- * No deferral is needed: App.svelte awaits `loadLibraryFromNavidrome()`
- * BEFORE `playbackManager.init()` (verified 2026-08-13), so the library and
- * the Dexie-restored queue are populated before `_initNative` runs. The
- * `isKnown` predicate is supplied by the manager (it owns the library).
+ * No deferral is needed: App.svelte puts the saved library on screen (or, with
+ * none saved, awaits the first load) BEFORE `playbackManager.init()`, so the
+ * library and the Dexie-restored queue are populated before `_initNative` runs.
+ * The `isKnown` predicate is supplied by the manager (it owns the library).
  */
 
 /** The engine-state surface this decision reads (structurally satisfied by `NativeEngineState`). */

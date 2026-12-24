@@ -48,12 +48,12 @@ function megaAlbum(n: number): Record<string, unknown>[] {
  *  duplicate (which renders earlier in the DOM and swallows .first()). */
 function miniNext(page: Page) {
   return page
-    .locator('div[role="button"]', { has: page.getByRole('button', { name: 'Next track' }) })
+    .getByTestId('mini-player')
     .getByRole('button', { name: 'Next track' })
 }
 
 async function openQueue(page: Page): Promise<void> {
-  await page.locator('div.ui-island[role="button"]').first().click()
+  await page.getByTestId('mini-player').click()
   await page.getByRole('button', { name: 'Open queue' }).click()
   await page.getByRole('button', { name: 'Close queue' }).waitFor({ state: 'visible' })
   await page.waitForTimeout(600)

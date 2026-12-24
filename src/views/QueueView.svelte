@@ -634,7 +634,7 @@
   // Action Helpers
   /** B5 scope pill label: "Album · <name>" / "Artist · <name>" (session-only). */
   const scopeLabel = derived(autoQueueScope, (s) =>
-    s.albumScope ? `Album · ${s.albumScope}` : s.artistScope ? `Artist · ${s.artistScope}` : null,
+    s.albumScope ? `Album · ${s.albumScope.name}` : s.artistScope ? `Artist · ${s.artistScope}` : null,
   )
 
   /** Removes exactly the row that was pressed — never `indexOf(trackId)`.
