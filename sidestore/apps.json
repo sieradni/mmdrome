@@ -27,7 +27,8 @@
           "date": "2026-12-24T19:52:43.398Z",
           "localizedDescription": "The equalizer is new, with two modes. Bands has ten sliders and presets, and the line through them is what you hear. Config takes an Equalizer APO or AutoEq config: paste it or pick its files, switch single lines, and drag points on the curve. It sounds the same in the app and on the web. Built-in presets keep their numbers but sound milder. Presets you saved are kept as configs; files you imported before have to be imported again. Searching by composer and other credits finds every song that has them on Navidrome. The web app opens without a connection, which failed in 1.13.0.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.14.0/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5353597
         },
         {
           "version": "1.13.0",
