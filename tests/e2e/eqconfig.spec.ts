@@ -1,15 +1,19 @@
 import { test, expect, type Page } from '@playwright/test'
 import { wavFile } from '../wavFile'
+import { bootSongLibrary } from './thumbflowHelpers'
 import {
   AUTOEQ,
+  EQ_SONG,
   configLine,
   dragBy,
+  enableDebugHud,
   expectEngine,
   gotoEqualizer,
   openEqualizer,
   pasteConfig,
   presetSelect,
   readEngineEq,
+  readPersistedSetting,
   relaunch,
   storedTexts,
   waitForSession,
@@ -259,4 +263,49 @@ test('a config survives a reload, saved or not', async ({ page }) => {
   await gotoEqualizer(page)
   await presetSelect(page).selectOption({ label: 'HD 600' })
   await expectEngine(page, levels({}, -5))
+})
+
+test('an update brings the presets of the old equalizer along', async ({ page }) => {
+  await enableDebugHud(page)
+  await bootSongLibrary(page, EQ_SONG)
+  // What version 1.13 left behind: an imported curve that was saved, and then lowered by another dB.
+  const old = {
+    id: 'user_1',
+    name: 'My headphones',
+    isBuiltin: false,
+    mode: 'graphic',
+    preampDb: -3,
+    filters: [{ type: 'peaking', frequency: 1000, gain: -2, q: 1, enabled: true }],
+    graphicEqCurves: [[{ frequency: 20, gainDb: -2 }, { frequency: 20000, gainDb: -2 }]],
+  }
+  const rows = [
+    { key: 'eq_user_preset_user_1', value: old },
+    { key: 'current_eq_state', value: { ...old, preampDb: -4 } },
+    { key: 'active_eq_preset', value: 'user_1' },
+  ]
+  await page.evaluate(async (put) => {
+    const db: IDBDatabase = await new Promise((res, rej) => {
+      const req = indexedDB.open('mmdrome')
+      req.onsuccess = () => res(req.result)
+      req.onerror = () => rej(req.error)
+    })
+    await new Promise<void>((res, rej) => {
+      const write = db.transaction('userSettings', 'readwrite')
+      write.objectStore('userSettings').delete('eq_session')
+      for (const row of put) write.objectStore('userSettings').put(row)
+      write.oncomplete = () => res()
+      write.onerror = () => rej(write.error)
+    })
+    db.close()
+  }, rows)
+
+  await relaunch(page)
+  await gotoEqualizer(page)
+  await expect(presetSelect(page).locator('option:checked')).toHaveText('My headphones')
+  await expect(page.getByText('Edited', { exact: true })).toBeVisible()
+  await expectEngine(page, levels({}, -6))
+  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expectEngine(page, levels({}, -5))
+  // An older version still finds its settings.
+  expect(await readPersistedSetting(page, 'current_eq_state')).toEqual(rows[1].value)
 })

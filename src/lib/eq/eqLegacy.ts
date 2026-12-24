@@ -58,12 +58,13 @@ function isFilter(value: unknown): value is LegacyFilter {
 export function readLegacyPreset(value: unknown): LegacyPreset | null {
   const row = value as LegacyPreset | null
   if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !Array.isArray(row.filters)) return null
+  const curves: unknown[] = Array.isArray(row.graphicEqCurves) ? row.graphicEqCurves : []
   return {
     ...row,
     name: typeof row.name === 'string' && row.name ? row.name : 'Preset',
     preampDb: Number.isFinite(row.preampDb) ? row.preampDb : 0,
     filters: row.filters.filter(isFilter),
-    graphicEqCurves: row.graphicEqCurves?.map((curve) => curve.filter(isPoint)).filter((curve) => curve.length),
+    graphicEqCurves: curves.map((curve) => (Array.isArray(curve) ? curve.filter(isPoint) : [])).filter((curve) => curve.length),
   }
 }
 

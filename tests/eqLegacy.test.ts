@@ -136,4 +136,8 @@ test('a damaged row is read as far as possible or not at all', () => {
   assert.equal(readLegacyPreset({ id: 'x' }), null)
   const read = readLegacyPreset({ id: 'x', filters: [peak(100, 1), { type: 'other' }, null, peak(Number.NaN, 1)] })
   assert.deepEqual([read?.name, read?.preampDb, read?.filters.length], ['Preset', 0, 1])
+  // One bad row must not keep all the others from being read.
+  const point = { frequency: 100, gainDb: 1 }
+  const curvesOf = (graphicEqCurves: unknown) => readLegacyPreset({ id: 'x', filters: [], graphicEqCurves })?.graphicEqCurves
+  assert.deepEqual([curvesOf('x'), curvesOf([null, [], [point, null]])], [[], [[point]]])
 })
