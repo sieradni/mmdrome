@@ -3115,3 +3115,11 @@ A reload still starts at Songs. Restoring a deeper screen would reopen a player 
 - `TrackFeedback.svelte`: five stars and a heart on Now Playing, through `commitFeedback` (D6). Whole stars only; the sheets keep the slider for the steps between. The four copies of the star arithmetic are now `src/lib/stars.ts`.
 - The Now Playing artwork is sized by the space it has in **both** directions. Sized by width alone it covered the loop and volume row on a 375×667 screen.
 - The idle player says "3 songs in queue" instead of "Track 0 of 3 in queue", and the keyboard-shortcuts button is hidden on touch-only devices.
+
+## 2026-12-23e — AGENTS.md split into a short core and one file per area
+
+- `AGENTS.md` had grown to 357 KB, all of it loaded into every session through `opencode.json`. It is now a 5 KB core (how the code is built, the rules that reach across areas, the checks) with a table that sends the reader to `docs/knowledge/<area>.md`. The rules were moved word for word; a script checked that every line of the old file arrived. Only passages the code had already outgrown were rewritten.
+- Two rule numbers had been given out twice. The live-seek cadence rule is now **A23** (was the first A15) and the auth-health ledger is **D19** (was the second A16). Staged streaming keeps A15 and seek intent keeps A16, which is what the Swift comments mean. Log entries before this one use the old numbers.
+- New rules for this branch: A24 (service worker), C13 (album identity), C14 (navigation), C15 (startup).
+- Dropped: the "active field-reliability register" paragraph, which still called shipped work open. The register itself is in `docs/plans/`, and `docs/README.md` states its status.
+- `tests/knowledgeBase.test.ts` checks the core's size, that the table lists exactly the rules each file holds, that no number is used twice, and that no rule points at a line number.

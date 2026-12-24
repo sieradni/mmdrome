@@ -4,7 +4,7 @@
   "references": {
     "project-docs": {
       "path": ".",
-      "description": "Core project files and documentation, including AGENTS.md knowledge base. This documentation should always be modified with new or changed information."
+      "description": "Core project files and documentation. AGENTS.md is the short core; docs/knowledge/ holds the rules per area and must be kept up to date with the code."
     }
   }
 }
