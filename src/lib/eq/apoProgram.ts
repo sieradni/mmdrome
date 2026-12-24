@@ -7,8 +7,10 @@
 import { evaluate, fillIn, isMet, type ApoResult, type ApoScope } from './apoExpression'
 import { parseApoCommand, readApoLine, splitApoLine, type ApoCommand, type ApoLine, type CopyTerm } from './apoLine'
 import { filterCoefficients, iirCoefficients } from './eqBiquad'
-import { STEREO, type EqOp } from './eqOps'
+import { LONGEST_WAIT_SECONDS } from './eqCompile'
+import { STEREO, waitsOf, type EqOp } from './eqOps'
 import type { EqFile } from './eqTypes'
+import { LONGEST_FILE_SECONDS, readImpulseFile, responseAt } from './eqWav'
 
 export interface ApoRow {
   /** Where the line was reached: "4", or "4/2" for line 2 of the file line 4 includes. */
@@ -30,7 +32,7 @@ export interface ApoRow {
   /** `expressions` made its values, so only its text can be edited. */
   calculated?: boolean
   message?: string
-  /** The included file that has to be added. */
+  /** The file this line needs: it was not added, or it cannot be read. */
   missingFile?: string
   /** What the line acts on, as output channels. */
   channels: number[]
@@ -54,6 +56,7 @@ export interface ApoOptions {
 
 const ONE_DEVICE = 'This config names one device, so its lines apply everywhere here.'
 const OTHER_DEVICE = 'For another device.'
+const NOT_ADDED = 'This file has not been added.'
 const MAX_DELAY_SECONDS = 1
 /** Far beyond any real config. They stop files that include each other over and over. */
 const MAX_STEPS = 2000
@@ -63,11 +66,12 @@ export function splitLines(text: string): string[] {
   return text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
 }
 
-const fileName = (path: string) => path.split(/[\\/]/).at(-1)!.trim().toLowerCase()
+const fileName = (path: string) => path.split(/[\\/]/).at(-1)!.trim()
 
 /** A file is found by its name: a picked file does not tell its folder. */
 export function findFile(files: EqFile[], path: string): number {
-  return files.findIndex((f) => fileName(f.name) === fileName(path))
+  const wanted = fileName(path).toLowerCase()
+  return files.findIndex((f) => fileName(f.name).toLowerCase() === wanted)
 }
 
 /** `Device: Speakers; Headphones Realtek` names two devices. */
@@ -133,6 +137,7 @@ type Outcome = Pick<ApoRow, 'state' | 'message' | 'missingFile'> & { channels?: 
 const applied = (message?: string): Outcome => ({ state: 'applied', message })
 const problem = (message: string): Outcome => ({ state: 'problem', message })
 const idle = (message: string): Outcome => ({ state: 'idle', message })
+const needsFile = (path: string, message: string): Outcome => ({ ...problem(message), missingFile: fileName(path) })
 
 const NOT_MET = 'Its condition is not met.'
 
@@ -228,30 +233,37 @@ interface FileState {
 
 const BLOCK_WORD = /^(if|elseif|else|endif)$/i
 
-/** Runs the config once, for one of Equalizer APO's stages. */
+interface RunOptions {
+  files: EqFile[]
+  /** One of Equalizer APO's stages. */
+  stage: string
+  device: string | null
+  /** The config names no other device. */
+  oneDevice: boolean
+  sampleRate: number
+  /** Only files of this rate are used. Null for all. */
+  fileRate: number | null
+  /** The steps of all stages. */
+  ops: EqOp[]
+}
+
+/** Runs the config once, for one stage. */
 class StageRun {
-  readonly ops: EqOp[] = []
   readonly rows: ApoRow[] = []
+  /** The sample rates of the files that `Convolution` lines name. */
+  readonly fileRates = new Set<number>()
   private readonly channels = new ChannelList()
   private selected = STEREO
   /** Why the selected channels are none, for the rows that follow. */
   private noChannel = ''
   private readonly open: number[] = []
-  private readonly files: EqFile[]
-  private readonly stage: string
-  private readonly device: string | null
-  private readonly sampleRate: number
-  /** The config names no other device. */
-  private readonly oneDevice: boolean
+  private readonly options: RunOptions
   /** Names keep their value from one file to the next. */
   private readonly scope: ApoScope
 
-  constructor(files: EqFile[], stage: string, device: string | null, sampleRate: number, oneDevice: boolean) {
-    this.files = files
-    this.stage = stage
-    this.device = device
-    this.sampleRate = sampleRate
-    this.oneDevice = oneDevice
+  constructor(options: RunOptions) {
+    this.options = options
+    const { sampleRate, stage } = options
     this.scope = {
       constants: { sampleRate, stage, inputChannelCount: 2, outputChannelCount: 2 },
       variables: new Map(),
@@ -262,7 +274,7 @@ class StageRun {
   runFile(index: number, keyPrefix: string, stageOn: boolean, depth: number): void {
     this.open.push(index)
     const state: FileState = { deviceOn: true, stageOn, stageNote: 'For another stage.', blocks: new IfBlocks() }
-    splitLines(this.files[index].text).forEach((text, line) => {
+    splitLines(this.options.files[index].text).forEach((text, line) => {
       const read = readApoLine(text)
       if (read.state === 'empty') return
       const row: ApoRow = {
@@ -288,9 +300,9 @@ class StageRun {
   private runLine(read: ApoLine, row: ApoRow, state: FileState): Outcome {
     if (read.command?.kind === 'device') {
       const { pattern } = read.command
-      state.deviceOn = matchesDevice(pattern, this.device)
+      state.deviceOn = matchesDevice(pattern, this.options.device)
       if (!state.deviceOn) return idle(OTHER_DEVICE)
-      return applied(this.oneDevice && !deviceNames(pattern).some(isAll) ? ONE_DEVICE : undefined)
+      return applied(this.options.oneDevice && !deviceNames(pattern).some(isAll) ? ONE_DEVICE : undefined)
     }
     if (!state.deviceOn) return idle(OTHER_DEVICE)
     const unused = state.blocks.run(read.command, row, this.scope)
@@ -306,7 +318,7 @@ class StageRun {
     // Equalizer APO opens an included file even in a stage that does not match.
     if (command?.kind === 'include') return this.include(command.path, row, state.stageOn, remark)
     if (command?.kind === 'stage') {
-      state.stageOn = command.stages.includes(this.stage)
+      state.stageOn = command.stages.includes(this.options.stage)
       state.stageNote = command.stages.every((s) => s === 'capture') ? 'For recording only.' : 'For another stage.'
       return applied(remark)
     }
@@ -325,14 +337,14 @@ class StageRun {
   }
 
   private get tooLarge(): boolean {
-    return this.ops.length > MAX_STEPS || this.rows.length > MAX_ROWS
+    return this.options.ops.length > MAX_STEPS || this.rows.length > MAX_ROWS
   }
 
   private include(path: string, { key, depth }: ApoRow, stageOn: boolean, remark?: string): Outcome {
-    const index = findFile(this.files, path)
-    if (index < 0) {
-      return { ...problem('This file has not been added.'), missingFile: path.split(/[\\/]/).at(-1)! }
-    }
+    const { files } = this.options
+    const index = findFile(files, path)
+    if (index < 0) return needsFile(path, NOT_ADDED)
+    if (files[index].audio) return problem('This is a sound file. Write "Convolution" in place of "Include".')
     if (this.open.includes(index)) return problem('A file cannot include itself.')
     if (this.tooLarge) return problem('This config is too large.')
     const { selected, noChannel } = this
@@ -348,29 +360,62 @@ class StageRun {
         return this.select(command.names)
       case 'copy':
         return this.copy(command.assignments, remark)
+      case 'convolution':
+        return this.convolve(command.path, remark)
       default: {
         const step = this.step(command)
-        if (typeof step === 'string') return problem(step)
-        if (!this.selected.length) return idle(this.noChannel)
-        if (this.tooLarge) return problem('This config is too large.')
-        this.ops.push(step)
-        return { ...applied(remark), channels: this.selected }
+        return typeof step === 'string' ? problem(step) : this.push(step, remark)
       }
     }
+  }
+
+  /** Add a step for the selected channels. */
+  private push(step: EqOp, remark?: string): Outcome {
+    const { ops, sampleRate } = this.options
+    if (!this.selected.length) return idle(this.noChannel)
+    if (this.tooLarge) return problem('This config is too large.')
+    if (step.kind === 'delay' || step.kind === 'impulse') {
+      const wait = Math.max(...waitsOf([...ops, step]))
+      if (wait > LONGEST_WAIT_SECONDS * sampleRate) {
+        return problem('All delays and files together can last 2 seconds. This one is too much.')
+      }
+    }
+    ops.push(step)
+    return { ...applied(remark), channels: this.selected }
+  }
+
+  /** The first selected channel gets the first channel of the file, and so on, from the start again after the last. */
+  private convolve(path: string, remark?: string): Outcome {
+    const { files, sampleRate, fileRate } = this.options
+    if (!this.selected.length) return idle(this.noChannel)
+    const index = findFile(files, path)
+    if (index < 0) return needsFile(path, NOT_ADDED)
+    const file = readImpulseFile(files[index].audio)
+    if (typeof file === 'string') return needsFile(path, file)
+    this.fileRates.add(file.sampleRate)
+    if (fileRate !== null && file.sampleRate !== fileRate) return idle('For another sample rate.')
+    const responses = this.selected.map((_, i) =>
+      responseAt(file.channels[i % file.channels.length], file.sampleRate, sampleRate)
+    )
+    return this.push(
+      { kind: 'impulse', channels: this.selected, responses: responses.map((r) => r.sound), lead: responses[0].lead },
+      file.cut ? `Only its first ${LONGEST_FILE_SECONDS} seconds are used.` : remark
+    )
   }
 
   /** The step for a command that acts on the selected channels, or why there is none. */
   private step(command: ApoCommand): EqOp | string {
     const channels = this.selected
+    const { sampleRate } = this.options
     switch (command.kind) {
       case 'preamp':
         return { kind: 'gain', channels, db: command.gainDb }
       case 'graphic':
         return { kind: 'graphic', channels, points: command.points }
       case 'filter': {
-        const coefficients = filterCoefficients(command, this.sampleRate)
+        const coefficients = filterCoefficients(command, sampleRate)
         if (coefficients === 'too steep') return 'This slope is too steep for this gain.'
-        if (coefficients === 'too high') return `This is too high. The audio ends at ${this.sampleRate / 2} Hz.`
+        if (coefficients === 'too high') return `This is too high. The audio ends at ${sampleRate / 2} Hz.`
         return { kind: 'iir', channels, ...coefficients }
       }
       case 'iir': {
@@ -381,9 +426,9 @@ class StageRun {
       }
       case 'delay': {
         const samples = Math.floor(
-          command.unit === 'ms' ? (this.sampleRate * command.amount) / 1000 + 0.5 : command.amount + 0.5
+          command.unit === 'ms' ? (sampleRate * command.amount) / 1000 + 0.5 : command.amount + 0.5
         )
-        return samples > MAX_DELAY_SECONDS * this.sampleRate
+        return samples > MAX_DELAY_SECONDS * sampleRate
           ? 'A delay can be 1 second at most.'
           : { kind: 'delay', channels, samples }
       }
@@ -426,7 +471,7 @@ class StageRun {
       })
     )
     assignments.forEach(({ to }, i) => outputs.set(this.channels.findOrAdd(to), sources[i]))
-    this.ops.push({ kind: 'copy', outputs: [...outputs].map(([to, from]) => ({ to, from })) })
+    this.options.ops.push({ kind: 'copy', outputs: [...outputs].map(([to, from]) => ({ to, from })) })
     return applied(left)
   }
 }
@@ -451,19 +496,33 @@ function mergeRows(first: ApoRow[], second: ApoRow[]): ApoRow[] {
   })
 }
 
+/** The rate that is played at, or the next higher one, or the highest there is. */
+function bestRate(rates: number[], sampleRate: number): number {
+  const enough = rates.filter((rate) => rate >= sampleRate)
+  return enough.length ? Math.min(...enough) : Math.max(...rates)
+}
+
 /**
  * Run a config. The first file is the config, the others are what it may
- * include. Music passes Equalizer APO's pre-mix stage and then its post-mix
+ * open. Music passes Equalizer APO's pre-mix stage and then its post-mix
  * stage, and lines outside any `Stage` belong to the second.
  */
 export function runApoConfig(files: EqFile[], { sampleRate, device }: ApoOptions): ApoProgram {
   const devices = listDevices(files)
   const chosen = devices.length === 1 ? devices[0] : (devices.find((d) => d === device) ?? null)
-  const runs = (hasStages(files) ? ['pre-mix', 'post-mix'] : ['post-mix']).map((stage) => {
-    const run = new StageRun(files, stage, chosen, sampleRate, devices.length === 1)
-    if (files.length) run.runFile(0, '', stage === 'post-mix', 0)
-    return run
-  })
-  const rows = runs.map((run) => run.rows).reduce(mergeRows)
-  return { sampleRate, ops: runs.flatMap((r) => r.ops), rows, devices, device: chosen }
+  const stages = hasStages(files) ? ['pre-mix', 'post-mix'] : ['post-mix']
+  const runAll = (fileRate: number | null) => {
+    const ops: EqOp[] = []
+    const runs = stages.map((stage) => {
+      const run = new StageRun({ files, stage, device: chosen, oneDevice: devices.length === 1, sampleRate, fileRate, ops })
+      if (files.length) run.runFile(0, '', stage === 'post-mix', 0)
+      return run
+    })
+    return { ops, rows: runs.map((run) => run.rows).reduce(mergeRows), rates: runs.flatMap((run) => [...run.fileRates]) }
+  }
+  const all = runAll(null)
+  // Equalizer APO passes over a file of another rate, so configs list the same
+  // correction once for each rate. All of them together would be too much.
+  const { ops, rows } = new Set(all.rates).size > 1 ? runAll(bestRate(all.rates, sampleRate)) : all
+  return { sampleRate, ops, rows, devices, device: chosen }
 }

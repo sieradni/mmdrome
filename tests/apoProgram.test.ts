@@ -1,11 +1,12 @@
 // Pins the order and the scope of a config: what Channel, Copy, Include,
-// Device, Stage, If and Eval do to the lines around them, and what each row
-// reports.
+// Device, Stage, If, Eval and Convolution do to the lines around them, and what
+// each row reports.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runApoConfig, type ApoOptions } from '../src/lib/eq/apoProgram'
 import type { EqOp } from '../src/lib/eq/eqOps'
+import { wavFile } from './wavFile'
 
 type Config = string | Record<string, string>
 
@@ -285,4 +286,63 @@ test('Windows line breaks and a byte order mark change nothing', () => {
 test('an empty config is flat', () => {
   assert.deepEqual(runApoConfig([], { sampleRate: 48000 }).ops, [])
   assert.deepEqual(run('').rows, [])
+})
+
+const response = (...channels: number[][]) => wavFile(channels, { rate: 48000 })
+const soundFile = (name: string, audio: Uint8Array<ArrayBuffer>) => ({ name, text: '', audio })
+const withSounds = (text: string, sounds: ReturnType<typeof soundFile>[], sampleRate = 48000) =>
+  runApoConfig([{ name: 'config.txt', text }, ...sounds], { sampleRate })
+
+test('Convolution gives each selected channel a channel of the file', () => {
+  const stereo = soundFile('room.wav', response([1, 0.5], [0.25]))
+  const used = (text: string) =>
+    withSounds(text, [stereo]).ops.map((op) => (op.kind === 'impulse' ? [op.channels, op.responses.map((r) => r[0])] : op.kind))
+  assert.deepEqual(used('Convolution: C:\\eq\\Room.wav'), [[[0, 1], [1, 0.25]]])
+  // Counted by the selected channels, as Equalizer APO does.
+  assert.deepEqual(used('Channel: R\nConvolution: room.wav'), [[[1], [1]]])
+  // A third channel starts again at the first one.
+  assert.deepEqual(used('Copy: A=L\nChannel: all\nConvolution: room.wav')[1], [[0, 1, 2], [1, 0.25, 1]])
+})
+
+test('a sound file that is missing or cannot be used is asked for on its line', () => {
+  const rows = (text: string, sounds: ReturnType<typeof soundFile>[]) =>
+    withSounds(text, sounds).rows.map((r) => [r.state, r.message, r.missingFile])
+  assert.deepEqual(rows('Convolution: sub/Room.wav', []), [['problem', 'This file has not been added.', 'Room.wav']])
+  const flac = soundFile('room.flac', new TextEncoder().encode('fLaC'))
+  assert.deepEqual(rows('Convolution: room.flac', [flac]), [['problem', 'This is not a WAV file.', 'room.flac']])
+  // Nothing is asked for a channel that is not there.
+  assert.deepEqual(rows('Channel: C\nConvolution: c.wav', [])[1], ['idle', 'A stereo song has no channel C.', undefined])
+  assert.match(rows('Include: room.wav', [soundFile('room.wav', response([1]))])[0][1] ?? '', /Write "Convolution"/)
+})
+
+test('of files for several sample rates only the best one is used', () => {
+  const at = (rate: number) => soundFile(`${rate}.wav`, wavFile([[1]], { rate }))
+  const text = 'Convolution: 44100.wav\nConvolution: 48000.wav\nConvolution: 96000.wav'
+  const used = (sampleRate: number) =>
+    withSounds(text, [at(44100), at(48000), at(96000)], sampleRate).rows.filter((r) => r.state === 'applied').map((r) => r.line)
+  assert.deepEqual([44100, 48000, 88200, 96000, 192000].map(used), [[0], [1], [2], [2], [2]])
+  const { rows } = withSounds(text, [at(44100), at(48000), at(96000)])
+  assert.deepEqual([rows[0].state, rows[0].message], ['idle', 'For another sample rate.'])
+  // Two files of the same rate are two corrections.
+  const both = withSounds('Convolution: a.wav\nConvolution: b.wav', [
+    soundFile('a.wav', wavFile([[1]], { rate: 44100 })),
+    soundFile('b.wav', wavFile([[0.5]], { rate: 44100 })),
+  ])
+  assert.equal(both.ops.length, 2)
+  // A condition has already chosen, so what the other branch names does not count.
+  const chosen = 'If: sampleRate == 48000\nConvolution: 48000.wav\nElse:\nConvolution: 44100.wav\nEndIf:'
+  assert.equal(withSounds(chosen, [at(44100), at(48000)], 96000).ops.length, 1)
+})
+
+test('delays and files that are too long together are named', () => {
+  const long = soundFile('long.wav', response(Array.from({ length: 96_000 }, () => 0.01)))
+  const states = (text: string) => withSounds(text, [long]).rows.map((r) => r.state)
+  assert.deepEqual(states('Convolution: long.wav\nDelay: 100 ms\nDelay: 10 ms'), ['applied', 'applied', 'problem'])
+  assert.deepEqual(states('Convolution: long.wav\nConvolution: long.wav'), ['applied', 'problem'])
+  // Each side counts for itself.
+  assert.deepEqual(states('Channel: L\nConvolution: long.wav\nChannel: R\nConvolution: long.wav'), [
+    'applied', 'applied', 'applied', 'applied',
+  ])
+  const longer = soundFile('long.wav', response(Array.from({ length: 100_000 }, () => 0.01)))
+  assert.equal(withSounds('Convolution: long.wav', [longer]).rows[0].message, 'Only its first 2 seconds are used.')
 })

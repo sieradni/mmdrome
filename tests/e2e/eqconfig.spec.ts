@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { wavFile } from '../wavFile'
 import {
   AUTOEQ,
   configLine,
@@ -22,6 +23,11 @@ test.use({ viewport: { width: 1700, height: 900 } })
 // one line of the text and nothing else.
 
 const textFile = (name: string, text: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })
+const soundFile = (name: string, channels: number[][], rate: number) => ({
+  name,
+  mimeType: 'audio/wav',
+  buffer: Buffer.from(wavFile(channels, { rate, bits: 24 })),
+})
 
 /** Choose files as the config, the way they are on the disk. */
 async function pickConfig(page: Page, files: ReturnType<typeof textFile>[]): Promise<void> {
@@ -159,7 +165,7 @@ test('config.txt is picked together with what it includes, and a missing file ca
   await expect(configLine(page, 2)).toContainText('This file has not been added.')
 
   const chooser = page.waitForEvent('filechooser')
-  await configLine(page, 2).getByRole('button', { name: 'Add file' }).click()
+  await configLine(page, 2).getByRole('button', { name: 'Choose file' }).click()
   await (await chooser).setFiles(textFile('bass copy.txt', 'Preamp: -4 dB\n'))
   await expect(page.getByText('Every line is applied.')).toBeVisible()
   await expectEngine(page, levels({}, -7))
@@ -168,6 +174,29 @@ test('config.txt is picked together with what it includes, and a missing file ca
   await page.locator('[data-eq-line="0/0"]').getByRole('switch').click()
   await expectEngine(page, levels({}, -5))
   await expect.poll(() => storedTexts(page)).toContain('# Preamp: -2 dB\n')
+})
+
+test('an impulse response is heard, on its own and from a config, and survives a reload', async ({ page }) => {
+  await openEqualizer(page)
+  // Half as loud on the left and a quarter on the right, at a rate the app does not play at.
+  const room = soundFile('room.wav', [[0.5], [0.25]], 96000)
+  await pickConfig(page, [room])
+  await expect(presetSelect(page).locator('option:checked')).toHaveText('room (not saved)')
+  await expect(page.getByText('Every line is applied.')).toBeVisible()
+  await expectEngine(page, levels({}, -6), levels({}, -12))
+
+  await pickConfig(page, [textFile('config.txt', 'Convolution: other.wav\nPreamp: -3 dB\n')])
+  await expect(configLine(page, 1)).toContainText('This file has not been added.')
+  await expectEngine(page, levels({}, -3))
+  const chooser = page.waitForEvent('filechooser')
+  await configLine(page, 1).getByRole('button', { name: 'Choose file' }).click()
+  await (await chooser).setFiles(room)
+  await expectEngine(page, levels({}, -9), levels({}, -15))
+
+  await waitForSession(page, (s) => s.config.state.files.length === 2)
+  await relaunch(page)
+  await gotoEqualizer(page)
+  await expectEngine(page, levels({}, -9), levels({}, -15))
 })
 
 test('a config for several devices asks for one', async ({ page }) => {

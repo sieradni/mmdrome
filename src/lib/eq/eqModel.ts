@@ -66,9 +66,29 @@ export function readPreset(value: unknown): EqPreset | null {
     return usable ? { id, name, mode: 'bands', gains: gains.map(clampBandGain) } : null
   }
   if (row.mode !== 'config' || !Array.isArray(row.files)) return null
-  const files = row.files.filter((f) => typeof f?.name === 'string' && typeof f.text === 'string')
+  const files = row.files.flatMap(readStoredFile)
   const device = typeof row.device === 'string' ? { device: row.device } : {}
   return { id, name, mode: 'config', files, ...device }
+}
+
+function readStoredFile(file: EqFile | null): EqFile[] {
+  if (typeof file?.name !== 'string' || typeof file.text !== 'string') return []
+  const { name, text, audio } = file
+  return [audio instanceof Uint8Array ? { name, text, audio } : { name, text }]
+}
+
+const sameBytes = (a?: Uint8Array, b?: Uint8Array) =>
+  a === b || (!!a && a.length === b?.length && a.every((byte, i) => byte === b[i]))
+
+/** `setting` with the sound files of `known` where they are the same, so that each is kept and read once. */
+export function withKnownSounds<P extends EqPreset>(setting: P, known: EqPreset): P {
+  if (setting.mode !== 'config' || known.mode !== 'config') return setting
+  const sounds = known.files.flatMap(({ audio }) => audio ?? [])
+  const files = setting.files.map((f) => {
+    const same = f.audio && sounds.find((sound) => sameBytes(sound, f.audio))
+    return same ? { ...f, audio: same } : f
+  })
+  return { ...setting, files }
 }
 
 /** Whether two settings are the same apart from their id and name. */
@@ -76,8 +96,7 @@ export function sameSetting(a: EqPreset, b: EqPreset): boolean {
   if (a.mode === 'bands') return b.mode === 'bands' && a.gains.every((g, i) => g === b.gains[i])
   if (b.mode !== 'config' || a.device !== b.device) return false
   if (a.files === b.files) return true
-  return (
-    a.files.length === b.files.length &&
-    a.files.every((f, i) => f.name === b.files[i].name && f.text === b.files[i].text)
-  )
+  return a.files.length === b.files.length && a.files.every((f, i) => sameFile(f, b.files[i]))
 }
+
+const sameFile = (a: EqFile, b: EqFile) => a.name === b.name && a.text === b.text && sameBytes(a.audio, b.audio)

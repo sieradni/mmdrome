@@ -96,6 +96,20 @@ test('a preset that is gone leaves its sound behind', () => {
   assert.deepEqual([state.name, state.gains], ['Flat', BASS.gains])
 })
 
+test('a sound file is kept once for a preset and its edits, and counts as part of the setting', () => {
+  const audio = Uint8Array.of(82, 73, 70, 70)
+  const room = { ...SAVED, files: [...SAVED.files, { name: 'room.wav', text: '', audio }] }
+  const edited = withState(withPreset(NEW_SESSION, room), { ...room, files: [{ ...room.files[0], text: 'x' }, room.files[1]] })
+  // The preset is another row, so its sound file comes back as another object.
+  const { base, state } = throughDatabase(edited, [structuredClone(room)]).config
+  assert.deepEqual([base, state], [room, edited.config.state])
+  assert.equal(state.files[1].audio, base.files[1].audio)
+
+  const other = { ...room, files: [room.files[0], { ...room.files[1], audio: Uint8Array.of(82, 73, 70, 71) }] }
+  assert.equal(isEdited({ base: room, state: other }), true)
+  assert.equal(isEdited({ base: room, state: structuredClone(room) }), false)
+})
+
 test('a damaged row falls back to flat instead of failing', () => {
   for (const row of [null, 3, 'x', {}, { mode: 'config' }, { mode: 'bands', bands: { base: BASS } }]) {
     const { bands, config } = readSession(row, BUILTIN_PRESETS)

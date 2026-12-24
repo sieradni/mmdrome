@@ -16,6 +16,8 @@ export type EqOp =
   | { kind: 'iir'; channels: number[]; b: number[]; a: number[] }
   | { kind: 'graphic'; channels: number[]; points: EqPoint[] }
   | { kind: 'delay'; channels: number[]; samples: number }
+  /** A file: one response for each of `channels`. Their start is `lead` samples in, so all other channels wait that long. */
+  | { kind: 'impulse'; channels: number[]; responses: Float64Array[]; lead: number }
   /** Every source is read before any target is written. No source is silence. */
   | { kind: 'copy'; outputs: { to: number; from: { channel: number; gain: number }[] }[] }
 
@@ -36,12 +38,39 @@ export function isNeutral(op: EqOp): boolean {
   return op.kind === 'delay' && op.samples === 0
 }
 
-/** Only `Copy` makes one side depend on the other. */
+/** Only `Copy` makes one side depend on the other. Without it, the curve is the sum of the curves of the steps. */
 export function mixesChannels(ops: EqOp[]): boolean {
   return ops.some((op) => op.kind === 'copy')
 }
 
+/**
+ * How long after the sound itself each channel still gives something because of
+ * its delays and files, in samples.
+ */
+export function waitsOf(ops: EqOp[]): number[] {
+  const waits = [0, 0]
+  for (const op of ops) {
+    if (op.kind === 'delay') for (const channel of op.channels) waits[channel] += op.samples
+    if (op.kind === 'impulse') {
+      waits.forEach((_, channel) => {
+        const i = op.channels.indexOf(channel)
+        waits[channel] += i < 0 ? op.lead : op.responses[i].length
+      })
+    }
+    if (op.kind === 'copy') {
+      const longest = op.outputs.map(({ from }) => Math.max(0, ...from.map(({ channel }) => waits[channel])))
+      op.outputs.forEach(({ to }, i) => (waits[to] = longest[i]))
+    }
+  }
+  return waits
+}
+
 /** True when left and right go through the same steps and never mix. */
 export function treatsSidesAlike(ops: EqOp[]): boolean {
-  return ops.every((op) => op.kind !== 'copy' && op.channels.includes(0) === op.channels.includes(1))
+  return ops.every((op) => {
+    if (op.kind === 'copy') return false
+    const [left, right] = [op.channels.indexOf(0), op.channels.indexOf(1)]
+    if (op.kind === 'impulse') return op.responses[left] === op.responses[right]
+    return left < 0 === right < 0
+  })
 }

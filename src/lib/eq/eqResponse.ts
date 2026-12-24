@@ -35,18 +35,32 @@ export function responseDb(ops: EqOp[], sampleRate: number, frequencies: Float64
 }
 
 function sideDb(ops: EqOp[], channel: number, sampleRate: number, frequencies: Float64Array): Float64Array {
-  const own = ops.filter((op) => op.kind !== 'copy' && op.channels.includes(channel))
-  return frequencies.map((f) => levelDb(own, sampleRate, f))
+  const steps = stepsOf(ops, channel)
+  return frequencies.map((f) => levelDb(steps, sampleRate, f))
 }
 
-/** The sum of the steps in dB. Only right while no channels are mixed. */
-function levelDb(ops: EqOp[], sampleRate: number, frequency: number): number {
+type Step = Exclude<EqOp, { kind: 'copy' | 'impulse' }> | { kind: 'file'; side: Side }
+
+/** What happens to one channel, with every file as its spectrum. */
+function stepsOf(ops: EqOp[], channel: number): Step[] {
+  const steps: Step[] = []
+  for (const op of ops) {
+    if (op.kind === 'copy' || !op.channels.includes(channel)) continue
+    if (op.kind === 'impulse') steps.push({ kind: 'file', side: fileSide(op.responses[op.channels.indexOf(channel)]) })
+    else steps.push(op)
+  }
+  return steps
+}
+
+/** The sum of the steps in dB. */
+function levelDb(steps: Step[], sampleRate: number, frequency: number): number {
   const w = (2 * Math.PI * frequency) / sampleRate
   let db = 0
-  for (const op of ops) {
-    if (op.kind === 'gain') db += op.db
-    else if (op.kind === 'graphic') db += graphicGainDb(op.points, frequency)
-    else if (op.kind === 'iir') db += toDb(iirLevel(op, w))
+  for (const step of steps) {
+    if (step.kind === 'gain') db += step.db
+    else if (step.kind === 'graphic') db += graphicGainDb(step.points, frequency)
+    else if (step.kind === 'iir') db += toDb(iirLevel(step, w))
+    else if (step.kind === 'file') db += sideLevelDb(step.side, sampleRate, frequency)
   }
   return Math.max(SILENCE_DB, db)
 }
@@ -55,15 +69,15 @@ const toDb = (level: number) => (level > 0 ? Math.max(SILENCE_DB, 20 * Math.log1
 
 /** The curve of a finished impulse response: what an engine really plays. */
 export function measureImpulse(impulse: EqImpulse, frequencies: Float64Array): EqResponse {
-  const [left, right] = sidesOf(impulse).map(({ size, re, im }) =>
-    frequencies.map((f) => {
-      const at = (f / impulse.sampleRate) * size
-      const k = Math.min(size / 2 - 1, Math.floor(at))
-      const t = Math.min(1, at - k)
-      return toDb(Math.hypot(re[k] + t * (re[k + 1] - re[k]), im[k] + t * (im[k + 1] - im[k])))
-    })
-  )
+  const [left, right] = sidesOf(impulse).map((side) => frequencies.map((f) => sideLevelDb(side, impulse.sampleRate, f)))
   return { left, right: right ?? left }
+}
+
+function sideLevelDb({ size, re, im }: Side, sampleRate: number, frequency: number): number {
+  const at = (frequency / sampleRate) * size
+  const k = Math.min(size / 2 - 1, Math.floor(at))
+  const t = Math.min(1, at - k)
+  return toDb(Math.hypot(re[k] + t * (re[k + 1] - re[k]), im[k] + t * (im[k + 1] - im[k])))
 }
 
 /** One output side in the frequency domain, up to half of `size`. */
@@ -89,14 +103,36 @@ function sidesOf(impulse: EqImpulse): Side[] {
   return sides
 }
 
-function transformSide(own: Float32Array, other?: Float32Array): Side {
+const files = new WeakMap<Float64Array, Side>()
+
+/** Remembered: a file takes long to transform, and stays the same while the lines around it change. */
+function fileSide(response: Float64Array): Side {
+  const known = files.get(response) ?? transformSide(response)
+  files.set(response, known)
+  return known
+}
+
+/** Longer than any response without a file, which takes its time to transform. */
+const LONG = 66_000
+
+type Samples = Float32Array | Float64Array
+
+function loudest(response: Samples): number {
+  let best = 0
+  for (let i = 1; i < response.length; i++) if (Math.abs(response[i]) > Math.abs(response[best])) best = i
+  return best
+}
+
+function transformSide(own: Samples, other?: Samples): Side {
   // Finer than the response is long, so that reading between two bins is exact enough.
-  const size = powerOfTwo(own.length) * 4
+  const size = powerOfTwo(own.length) * (own.length > LONG ? 2 : 4)
+  // When it sounds does not change its level. With the loudest moment first, the bins differ least.
+  const start = Math.max(loudest(own), other ? loudest(other) : 0)
   // Two real signals fit in one complex transform.
   const x = new Float64Array(size)
   const y = new Float64Array(size)
-  x.set(own)
-  if (other) y.set(other)
+  for (let i = 0; i < own.length; i++) x[(i - start) & (size - 1)] = own[i]
+  if (other) for (let i = 0; i < other.length; i++) y[(i - start) & (size - 1)] = other[i]
   fft(x, y)
   const half = size / 2 + 1
   const [re, im, most] = [new Float64Array(half), new Float64Array(half), new Float64Array(half)]
@@ -119,12 +155,12 @@ function transformSide(own: Float32Array, other?: Float32Array): Side {
  * and adding up.
  */
 export function peakDb(ops: EqOp[], sampleRate: number): number {
-  if (mixesChannels(ops)) return mixedPeakDb(compileEq(ops, sampleRate))
+  if (mixesChannels(ops)) return measuredPeakDb(compileEq(ops, sampleRate))
   const sides = treatsSidesAlike(ops) ? [0] : [0, 1]
   return Math.max(
     ...sides.map((channel) => {
-      const own = ops.filter((op) => op.kind !== 'copy' && op.channels.includes(channel))
-      return highest((f) => levelDb(own, sampleRate, f), likelyPeaks(own, sampleRate))
+      const steps = stepsOf(ops, channel)
+      return highest((f) => levelDb(steps, sampleRate, f), likelyPeaks(steps, sampleRate))
     })
   )
 }
@@ -134,15 +170,34 @@ export function headroomDb(ops: EqOp[], sampleRate: number): number {
   return Math.max(0, peakDb(ops, sampleRate))
 }
 
-/** A grid, and every place a narrow filter could rise between two of its lines. */
-function likelyPeaks(ops: EqOp[], sampleRate: number): number[] {
-  const places = [...logFrequencies(240)]
-  for (const op of ops) {
-    if (op.kind === 'graphic') places.push(...op.points.map((p) => p.frequency))
-    const angle = op.kind === 'iir' ? poleAngle(op) : null
+/** A grid, and every place a narrow filter or a file could rise between two of its lines. */
+function likelyPeaks(steps: Step[], sampleRate: number): number[] {
+  const grid = [...logFrequencies(240)]
+  const places = [...grid]
+  for (const step of steps) {
+    if (step.kind === 'graphic') places.push(...step.points.map((p) => p.frequency))
+    if (step.kind === 'file') places.push(...filePeaks(step.side, sampleRate, grid))
+    const angle = step.kind === 'iir' ? poleAngle(step) : null
     if (angle !== null) places.push((angle / (2 * Math.PI)) * sampleRate)
   }
   return places.filter((f) => f >= MIN_FREQUENCY && f <= MAX_FREQUENCY).sort((a, b) => a - b)
+}
+
+const peaks = new WeakMap<Side, number[]>()
+
+/** Where a file is loudest between each two lines of the grid. A response belongs to one sample rate. */
+function filePeaks(side: Side, sampleRate: number, grid: number[]): number[] {
+  const known = peaks.get(side)
+  if (known) return known
+  const { size, most } = side
+  const found = grid.slice(1).flatMap((to, i) => {
+    let best = Math.ceil((grid[i] / sampleRate) * size)
+    const last = Math.min(size / 2, Math.floor((to / sampleRate) * size))
+    for (let k = best + 1; k <= last; k++) if (most[k] > most[best]) best = k
+    return best <= last ? [(best / size) * sampleRate] : []
+  })
+  peaks.set(side, found)
+  return found
 }
 
 function highest(level: (frequency: number) => number, places: number[]): number {
@@ -164,7 +219,7 @@ function highest(level: (frequency: number) => number, places: number[]): number
   return best
 }
 
-function mixedPeakDb(impulse: EqImpulse): number {
+function measuredPeakDb(impulse: EqImpulse): number {
   let peak = 0
   for (const { size, most } of sidesOf(impulse)) {
     const binAt = (frequency: number) => (frequency / impulse.sampleRate) * size

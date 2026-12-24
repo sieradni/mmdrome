@@ -7,7 +7,7 @@
 import { decayPerSample, iirLevel, poleAngle, type IirCoefficients } from './eqBiquad'
 import { convolve } from './eqFft'
 import { graphicImpulse } from './eqGraphic'
-import { mixesChannels, treatsSidesAlike, type EqOp } from './eqOps'
+import { mixesChannels, treatsSidesAlike, waitsOf, type EqOp } from './eqOps'
 import type { EqPoint } from './eqTypes'
 
 export interface EqImpulse {
@@ -26,6 +26,10 @@ const BASE_LENGTH = 16384
 const MAX_GROWTH = 4
 /** Cutting the ringing off may move the level by this much, in dB. */
 const CUT_ERROR_DB = 0.1
+/** What the engine on iOS has room for (kLongestSeconds in EqConvolverUnit.m). The browser gets the same. */
+const LONGEST_SECONDS = 2.5
+/** What of it delays and files can take together. The rest is for the filters. */
+export const LONGEST_WAIT_SECONDS = 2.1
 
 /** The base length covers the same time at any rate, as a power of two. */
 export function baseLength(sampleRate: number): number {
@@ -43,7 +47,8 @@ export function impulseLength(ops: EqOp[], sampleRate: number): number {
   const base = baseLength(sampleRate)
   let length = base
   while (length < base * MAX_GROWTH && cutErrorDb(ops, length) > CUT_ERROR_DB) length *= 2
-  return length + longestDelay(ops)
+  const [left, right] = waitsOf(ops)
+  return Math.min(length + Math.max(left, right), Math.floor(LONGEST_SECONDS * sampleRate))
 }
 
 function cutErrorDb(ops: EqOp[], length: number): number {
@@ -64,15 +69,35 @@ function ringing(filter: IirCoefficients): number {
   return gain > 1e-3 ? Math.max(1, Math.abs(gain - 1) / gain) : 1
 }
 
-function longestDelay(ops: EqOp[]): number {
-  return ops.reduce((sum, op) => sum + (op.kind === 'delay' ? op.samples : 0), 0)
+/**
+ * One channel while the steps run. Until its sound is needed the steps only
+ * pile up: their order makes no difference, and so they can run in the order
+ * that is quickest.
+ */
+interface Lane {
+  /** Null is silence, and a number one single sample of that size. */
+  signal: Float64Array | number | null
+  gain: number
+  delay: number
+  filters: IirCoefficients[]
+  curves: EqPoint[][]
+  files: Float64Array[]
 }
 
-/** One channel while the steps run. Curves wait, so that they share one filter. */
-interface Lane {
-  /** Null is silence. */
-  signal: Float64Array | null
-  curves: EqPoint[][]
+const newLane = (signal: Lane['signal']): Lane => ({ signal, gain: 1, delay: 0, filters: [], curves: [], files: [] })
+
+/** The sound of a channel after all its steps. */
+function settled({ signal, gain, delay, filters, curves, files }: Lane, sampleRate: number, length: number) {
+  if (signal === null) return null
+  const responses = curves.length ? [...files, sharedCurve(curves, sampleRate)] : [...files]
+  // One sample through a response is that response, so the first of them needs no convolution.
+  const start = typeof signal === 'number' ? (responses.shift() ?? Float64Array.of(1)) : signal
+  const sound = new Float64Array(length)
+  if (delay < length) sound.set(start.subarray(0, length - delay), delay)
+  const level = gain * (typeof signal === 'number' ? signal : 1)
+  if (level !== 1) for (let i = delay; i < length; i++) sound[i] *= level
+  for (const { b, a } of filters) filterInPlace(sound, b, a, delay)
+  return responses.reduce((all, response) => convolve(all, response, length), sound)
 }
 
 /**
@@ -81,17 +106,12 @@ interface Lane {
  */
 function run(ops: EqOp[], inputs: number[], sampleRate: number, length: number): (Float64Array | null)[] {
   const lanes: Lane[] = []
-  const lane = (channel: number) => (lanes[channel] ??= { signal: null, curves: [] })
-  for (const channel of inputs) {
-    const signal = new Float64Array(length)
-    signal[0] = 1
-    lanes[channel] = { signal, curves: [] }
-  }
+  const lane = (channel: number) => (lanes[channel] ??= newLane(null))
+  for (const channel of inputs) lanes[channel] = newLane(1)
   const settle = (channel: number) => {
-    const { signal, curves } = lane(channel)
-    if (!signal || !curves.length) return signal
-    lanes[channel] = { signal: convolve(signal, sharedCurve(curves, sampleRate), length), curves: [] }
-    return lanes[channel].signal
+    const sound = settled(lane(channel), sampleRate, length)
+    lanes[channel] = newLane(sound)
+    return sound
   }
 
   for (const op of ops) {
@@ -106,32 +126,35 @@ function run(ops: EqOp[], inputs: number[], sampleRate: number, length: number):
         }
         return { to, signal: sum }
       })
-      for (const { to, signal } of written) lanes[to] = { signal, curves: [] }
+      for (const { to, signal } of written) lanes[to] = newLane(signal)
+      continue
+    }
+    if (op.kind === 'impulse') {
+      op.channels.forEach((channel, i) => lane(channel).files.push(op.responses[i]))
+      lanes.forEach((other, channel) => {
+        if (!op.channels.includes(channel)) other.delay += op.lead
+      })
       continue
     }
     for (const channel of op.channels) {
-      const { signal, curves } = lane(channel)
-      if (!signal) continue
-      if (op.kind === 'graphic') curves.push(op.points)
-      else if (op.kind === 'gain') scale(signal, 10 ** (op.db / 20))
-      else if (op.kind === 'iir') filterInPlace(signal, op.b, op.a)
-      else signal.copyWithin(op.samples, 0).fill(0, 0, op.samples)
+      const steps = lane(channel)
+      if (op.kind === 'graphic') steps.curves.push(op.points)
+      else if (op.kind === 'gain') steps.gain *= 10 ** (op.db / 20)
+      else if (op.kind === 'iir') steps.filters.push(op)
+      else steps.delay += op.samples
     }
   }
   return [settle(0), settle(1)]
 }
 
-function scale(signal: Float64Array, factor: number): void {
-  for (let i = 0; i < signal.length; i++) signal[i] *= factor
-}
-
-function filterInPlace(signal: Float64Array, b: number[], a: number[]): void {
+/** Everything before `start` is silent. */
+function filterInPlace(signal: Float64Array, b: number[], a: number[], start: number): void {
   if (a.length === 3) {
     const [b0, b1, b2] = b
     const [, a1, a2] = a
     let s1 = 0
     let s2 = 0
-    for (let i = 0; i < signal.length; i++) {
+    for (let i = start; i < signal.length; i++) {
       const x = signal[i]
       const y = b0 * x + s1
       s1 = b1 * x - a1 * y + s2
@@ -142,7 +165,7 @@ function filterInPlace(signal: Float64Array, b: number[], a: number[]): void {
   }
   const order = a.length - 1
   const state = new Float64Array(order + 1)
-  for (let i = 0; i < signal.length; i++) {
+  for (let i = start; i < signal.length; i++) {
     const x = signal[i]
     const y = b[0] * x + state[0]
     for (let k = 1; k <= order; k++) state[k - 1] = b[k] * x - a[k] * y + (k < order ? state[k] : 0)
@@ -185,7 +208,7 @@ export function compileEq(ops: EqOp[], sampleRate: number, gainDb = 0): EqImpuls
 function build(ops: EqOp[], sampleRate: number): Float32Array<ArrayBuffer>[] {
   const length = impulseLength(ops, sampleRate)
   const finish = (signal: Float64Array | null) =>
-    signal ? Float32Array.from(signal) : new Float32Array(length)
+    signal ? new Float32Array(signal) : new Float32Array(length)
   if (mixesChannels(ops)) {
     return [0, 1].flatMap((input) => run(ops, [input], sampleRate, length)).map(finish)
   }

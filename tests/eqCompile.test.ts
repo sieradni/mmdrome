@@ -7,7 +7,8 @@ import { runApoConfig } from '../src/lib/eq/apoProgram'
 import { baseLength, compileEq, impulseLength, type EqImpulse } from '../src/lib/eq/eqCompile'
 import { convolve, fft } from '../src/lib/eq/eqFft'
 import { bandsOps } from '../src/lib/eq/eqOps'
-import { logFrequencies, measureImpulse, responseDb } from '../src/lib/eq/eqResponse'
+import { headroomDb, logFrequencies, measureImpulse, responseDb } from '../src/lib/eq/eqResponse'
+import { wavFile } from './wavFile'
 
 const config = (text: string, sampleRate = 48000) =>
   runApoConfig([{ name: 'config.txt', text }], { sampleRate }).ops
@@ -184,6 +185,98 @@ test('a delay makes the response longer instead of cutting it off', () => {
   const { channels } = compileEq(config('Delay: 500 ms'), 48000)
   assert.equal(channels[0].length, 16384 + 24000)
   assert.equal(channels[0][24000], 1)
+})
+
+/** A config with one file of a few samples. */
+const withFile = (text: string, channels: number[][], { rate = 48000, sampleRate = 48000 } = {}) =>
+  runApoConfig([{ name: 'config.txt', text }, { name: 'x.wav', text: '', audio: wavFile(channels, { rate }) }], { sampleRate }).ops
+
+const starts = (channel: Float32Array, samples: number[]) =>
+  samples.forEach((v, i) => assert.ok(Math.abs(channel[i] - v) < 1e-7, `sample ${i}: ${channel[i]} is not ${v}`))
+
+test('Convolution plays the file, together with the lines around it', () => {
+  const { channels } = compileEq(withFile('Preamp: -6 dB\nConvolution: x.wav\nDelay: 2 samples', [[1, -0.5, 0.25]]), 48000)
+  assert.equal(channels.length, 1, 'one channel for both sides')
+  const half = 10 ** (-6 / 20)
+  starts(channels[0], [0, 0, half, -half / 2, half / 4, 0])
+
+  const [left, right] = compileEq(withFile('Convolution: x.wav', [[1, 0.5], [0.25]]), 48000).channels
+  starts(left, [1, 0.5, 0])
+  starts(right, [0.25, 0, 0])
+})
+
+test('a mix of sides and files is right on every path', () => {
+  const text = 'Copy: A=R\nChannel: A\nConvolution: x.wav\nChannel: all\nCopy: L=L+A'
+  const { channels: [ll, lr, rl, rr] } = compileEq(withFile(text, [[0, 0.5]]), 48000)
+  starts(ll, [1, 0, 0])
+  starts(lr, [0, 0, 0])
+  starts(rl, [0, 0.5, 0])
+  starts(rr, [1, 0, 0])
+})
+
+test('a converted file leaves the sides in time with each other', () => {
+  const { channels: [left, right] } = compileEq(withFile('Channel: L\nConvolution: x.wav', [[1]], { rate: 44100 }), 48000)
+  const start = right.indexOf(1)
+  assert.ok(start > 0)
+  assert.equal(left.indexOf(Math.max(...left)), start)
+})
+
+test('the drawn curve is that of the file and the filters, also when the sound comes late', () => {
+  // A click after 300 ms, as a linear-phase correction has it, through a 6 dB peak.
+  const late = Array.from({ length: 14_400 }, (_, i) => (i === 14_399 ? 0.5 : 0))
+  const ops = withFile('Convolution: x.wav\nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 1', [late])
+  const { left } = responseDb(ops, 48000, Float64Array.of(20, 1000, 20000))
+  ;[-6.02, -0.02, -6.02].forEach((db, i) => assert.ok(Math.abs(left[i] - db) < 0.05, `${left[i]} is not ${db}`))
+  assert.ok(Math.abs(headroomDb(withFile('Convolution: x.wav\nPreamp: 9 dB', [late]), 48000) - 2.98) < 0.01)
+})
+
+/** Like the correction of a room: a click and a rough tail that dies away. */
+function roomResponse(length: number, seed: number): number[] {
+  return Array.from({ length }, (_, i) => {
+    seed = (seed * 48271) % 2147483647
+    return i === 40 ? 1 : (seed / 2147483647 - 0.5) * 0.2 * Math.exp((-6 * i) / length)
+  })
+}
+
+test('steps around a file sound the same in any order', () => {
+  const file = [roomResponse(6000, 7), roomResponse(6000, 11)]
+  const lines = ['Convolution: x.wav', 'Filter: ON PK Fc 300 Hz Gain 6 dB Q 3', 'GraphicEQ: 100 -3; 5000 4', 'Delay: 30 samples']
+  const [first, second] = [lines, [...lines].reverse()].map((l) => compileEq(withFile(l.join('\n'), file), 48000).channels)
+  // Swapping the sides twice changes nothing, but every step is worked out before the next Copy.
+  const swap = 'Copy: L=R R=L'
+  const apart = [lines[0], swap, lines[1], swap, lines[2], lines[3]].join('\n')
+  const mixed = compileEq(withFile(apart, file), 48000).channels
+  first.forEach((channel, side) => {
+    for (let i = 0; i < 16384; i++) {
+      assert.ok(Math.abs(channel[i] - second[side][i]) < 1e-6)
+      assert.ok(Math.abs(channel[i] - mixed[side * 3][i]) < 1e-6)
+    }
+  })
+})
+
+test('the curve and headroom of a file with filters are those of the finished response', () => {
+  const ops = withFile(
+    'Convolution: x.wav\nFilter: ON PK Fc 300 Hz Gain 8 dB Q 12\nFilter: ON LSC Fc 90 Hz Gain 5 dB Q 0.7\nGraphicEQ: 100 0; 3000 4',
+    [roomResponse(12_000, 7), roomResponse(9000, 23)]
+  )
+  // Every hertz: a long file has peaks a few hertz wide, also at the top.
+  const grid = Float64Array.from({ length: 19_981 }, (_, i) => 20 + i)
+  const [drawn, played] = [responseDb(ops, 48000, grid), measureImpulse(compileEq(ops, 48000), grid)]
+  const top = [...played.left, ...played.right].reduce((a, b) => Math.max(a, b))
+  for (const side of ['left', 'right'] as const) {
+    // Where a room cancels a tone the level falls without a floor, and nobody can read it there.
+    const apart = drawn[side].map((db, i) => (played[side][i] > top - 10 ? Math.abs(db - played[side][i]) : 0))
+    const most = apart.reduce((a, b) => Math.max(a, b))
+    assert.ok(most < 0.15, `${side}: ${most} dB apart`)
+  }
+  assert.ok(Math.abs(headroomDb(ops, 48000) - top) < 0.1, `${headroomDb(ops, 48000)} is not ${top}`)
+})
+
+test('a response is never longer than the engine on iOS has room for', () => {
+  const long = Array.from({ length: 90_000 }, () => 0.01)
+  const ops = withFile('Convolution: x.wav\nDelay: 200 ms\nFilter: ON PK Fc 20 Hz Gain 12 dB Q 20', [long])
+  assert.equal(ops.length, 3)
+  assert.equal(impulseLength(ops, 48000), 120_000)
 })
 
 test('silence is an empty response, not an error', () => {

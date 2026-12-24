@@ -16,7 +16,7 @@
     switchLine,
   } from '../lib/eq/apoLineEdit'
   import { splitLines, type ApoRow } from '../lib/eq/apoProgram'
-  import { configFromFiles, decodeText, withFiles, withFileText } from '../lib/eq/eqFiles'
+  import { configFromFiles, isTooLarge, readFile, withFiles, withFileText } from '../lib/eq/eqFiles'
   import type { ConfigPreset } from '../lib/eq/eqModel'
   import type { EqDraft } from '../lib/eq/eqSession'
   import { configProgram } from '../lib/eq/eqSound'
@@ -44,7 +44,6 @@
 
   /** More lines than any config by hand. A pasted log file has them. */
   const MANY_LINES = 200
-  const MAX_FILE_BYTES = 1_000_000
 
   const { sampleRate } = engine
   const config = $derived(draft.state)
@@ -70,7 +69,9 @@
   let target: { file: number; line: number } | null = null
 
   const showText = $derived(asText || empty)
-  const textFile = $derived(Math.min(openFile, Math.max(0, files.length - 1)))
+  /** The files that have a text. The first one always does. */
+  const textFiles = $derived(files.flatMap(({ name, audio }, index) => (audio ? [] : { name, index })))
+  const textFile = $derived(textFiles.some((f) => f.index === openFile) ? openFile : 0)
   const shown = $derived(showAll ? rows : rows.slice(0, MANY_LINES))
   // Values of their own, so that an edit of a line makes no new `fit`.
   const base = $derived(draft.base)
@@ -179,7 +180,7 @@
   // ── Files ─────────────────────────────────────────────────────────────
 
   let picker: HTMLInputElement | undefined = $state()
-  /** The included file the user is asked for, or empty for a new config. */
+  /** The file a line needs, or empty for a new config. */
   let wanted = ''
 
   function pick(missing = ''): void {
@@ -192,13 +193,16 @@
     // The same file can be picked again.
     if (picker) picker.value = ''
     if (!chosen.length) return
-    if (chosen.some((f) => f.size > MAX_FILE_BYTES)) {
-      notice = 'This file is too large to be a config.'
-      return
+    const read: EqFile[] = []
+    for (const chosenFile of chosen) {
+      const { name, size } = chosenFile
+      const file = isTooLarge(size) ? null : readFile(name, new Uint8Array(await chosenFile.arrayBuffer()))
+      if (!file) {
+        notice = `${name} is too large for a config.`
+        return
+      }
+      read.push(file)
     }
-    const read: EqFile[] = await Promise.all(
-      chosen.map(async (f) => ({ name: f.name, text: decodeText(new Uint8Array(await f.arrayBuffer())) }))
-    )
     notice = ''
     if (wanted) return onedit(withFiles(config, read, wanted))
     const { config: loaded, unused } = configFromFiles(read)
@@ -250,7 +254,7 @@
   {/if}
 </div>
 
-<input bind:this={picker} type="file" multiple accept=".txt,.cfg,text/plain" onchange={picked} class="hidden" data-testid="eq-file-picker" />
+<input bind:this={picker} type="file" multiple accept=".txt,.cfg,.wav,text/plain,audio/wav" onchange={picked} class="hidden" data-testid="eq-file-picker" />
 
 {#if showText}
   <div class="space-y-3">
@@ -260,9 +264,9 @@
         <button type="button" onclick={() => pick()} class="{canPaste ? 'btn-secondary' : 'btn-primary'} btn-md flex-1">Choose files</button>
       </div>
     {/if}
-    {#if files.length > 1}
+    {#if textFiles.length > 1}
       <select value={textFile} onchange={(event) => (openFile = Number(event.currentTarget.value))} aria-label="File" class="h-9 w-full rounded-lg bg-white/5 px-3 text-primary">
-        {#each files as file, i (i)}<option value={i}>{file.name}</option>{/each}
+        {#each textFiles as { name, index } (index)}<option value={index}>{name}</option>{/each}
       </select>
     {/if}
     <EqTextField
@@ -306,7 +310,7 @@
               {/if}
             </button>
             {#if row.missingFile}
-              <button type="button" onclick={() => pick(row.missingFile)} class="btn-secondary btn-sm shrink-0">Add file</button>
+              <button type="button" onclick={() => pick(row.missingFile)} class="btn-secondary btn-sm shrink-0">Choose file</button>
             {/if}
           </div>
         {/if}

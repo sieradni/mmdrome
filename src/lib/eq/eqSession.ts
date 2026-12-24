@@ -5,7 +5,17 @@
  * compiled sound is remembered for each of them.
  */
 
-import { FLAT_PRESET, NO_CONFIG, readPreset, sameSetting, type BandsPreset, type ConfigPreset, type EqMode, type EqPreset } from './eqModel'
+import {
+  FLAT_PRESET,
+  NO_CONFIG,
+  readPreset,
+  sameSetting,
+  withKnownSounds,
+  type BandsPreset,
+  type ConfigPreset,
+  type EqMode,
+  type EqPreset,
+} from './eqModel'
 
 export interface EqDraft<P extends EqPreset = EqPreset> {
   /** The preset as it was picked, or the config as it was loaded. */
@@ -85,7 +95,8 @@ function readDraft<P extends EqPreset>(value: Partial<EqDraft> | undefined, fall
   const preset = presets.find((p) => p.id === base.id)
   if (isOfMode(preset)) {
     // An update of the app may have changed a built-in preset. A draft without edits follows it.
-    return sameSetting(base, state) ? startDraft(preset) : { base: preset, state: { ...state, id: preset.id, name: preset.name } }
+    if (sameSetting(base, state)) return startDraft(preset)
+    return { base: preset, state: withKnownSounds({ ...state, id: preset.id, name: preset.name }, preset) }
   }
   if (base.mode === 'bands') return { base: fallback.base, state: { ...state, id: fallback.base.id, name: fallback.base.name } }
   return { base: { ...base, id: '' }, state: { ...state, id: '' } }
