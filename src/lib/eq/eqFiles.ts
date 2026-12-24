@@ -1,7 +1,7 @@
 /** The files of a config: read from the disk, put together, and changed. */
 
 import { readApoLine } from './apoLine'
-import { findIncluded, splitLines } from './apoProgram'
+import { findFile, splitLines } from './apoProgram'
 import { CONFIG_FILE_NAME, type ConfigPreset } from './eqModel'
 import type { EqFile } from './eqTypes'
 
@@ -13,9 +13,9 @@ export function withFileText(config: ConfigPreset, index: number, text: string):
 
 /** Add picked files to a config that asks for `wanted`, which is one of them, whatever its name on the disk. */
 export function withFiles(config: ConfigPreset, picked: EqFile[], wanted: string): ConfigPreset {
-  const found = findIncluded(picked, wanted) >= 0
+  const found = findFile(picked, wanted) >= 0
   const added = found ? picked : picked.map((f, i) => (i ? f : { ...f, name: wanted }))
-  return { ...config, files: [...config.files, ...added.filter((f) => findIncluded(config.files, f.name) < 0)] }
+  return { ...config, files: [...config.files, ...added.filter((f) => findFile(config.files, f.name) < 0)] }
 }
 
 /** The text of a file: UTF-8, or what Windows programs write instead. */
@@ -35,7 +35,7 @@ function includedBy(files: EqFile[], index: number): number[] {
   return splitLines(files[index].text).flatMap((text) => {
     const { state, command } = readApoLine(text)
     if (state !== 'on' || command?.kind !== 'include') return []
-    const found = findIncluded(files, command.path)
+    const found = findFile(files, command.path)
     return found < 0 || found === index ? [] : [found]
   })
 }

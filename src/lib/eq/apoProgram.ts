@@ -4,8 +4,9 @@
  * became of it. A line is never dropped without a reason on its row.
  */
 
+import { evaluate, fillIn, isMet, type ApoResult, type ApoScope } from './apoExpression'
+import { parseApoCommand, readApoLine, splitApoLine, type ApoCommand, type ApoLine, type CopyTerm } from './apoLine'
 import { filterCoefficients, iirCoefficients } from './eqBiquad'
-import { readApoLine, type ApoCommand, type ApoLine, type CopyTerm } from './apoLine'
 import { STEREO, type EqOp } from './eqOps'
 import type { EqFile } from './eqTypes'
 
@@ -15,7 +16,7 @@ export interface ApoRow {
   /** Index of the file, and of the line in it. */
   file: number
   line: number
-  /** How many files deep. */
+  /** How many files and If blocks deep. */
   depth: number
   /**
    * - `applied`: heard.
@@ -26,6 +27,8 @@ export interface ApoRow {
    */
   state: 'applied' | 'off' | 'idle' | 'problem' | 'note'
   command: ApoCommand | null
+  /** `expressions` made its values, so only its text can be edited. */
+  calculated?: boolean
   message?: string
   /** The included file that has to be added. */
   missingFile?: string
@@ -50,9 +53,11 @@ export interface ApoOptions {
 }
 
 const ONE_DEVICE = 'This config names one device, so its lines apply everywhere here.'
+const OTHER_DEVICE = 'For another device.'
 const MAX_DELAY_SECONDS = 1
-/** Far beyond any real config. Stops files that include each other over and over. */
+/** Far beyond any real config. They stop files that include each other over and over. */
 const MAX_STEPS = 2000
+const MAX_ROWS = 20_000
 
 export function splitLines(text: string): string[] {
   return text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
@@ -60,8 +65,8 @@ export function splitLines(text: string): string[] {
 
 const fileName = (path: string) => path.split(/[\\/]/).at(-1)!.trim().toLowerCase()
 
-/** An included file is found by its name: a picked file does not tell its folder. */
-export function findIncluded(files: EqFile[], path: string): number {
+/** A file is found by its name: a picked file does not tell its folder. */
+export function findFile(files: EqFile[], path: string): number {
   return files.findIndex((f) => fileName(f.name) === fileName(path))
 }
 
@@ -82,7 +87,7 @@ function listDevices(files: EqFile[]): string[] {
     for (const text of splitLines(files[index].text)) {
       const { state, command } = readApoLine(text)
       if (state !== 'on') continue
-      if (command?.kind === 'include') visit(findIncluded(files, command.path))
+      if (command?.kind === 'include') visit(findFile(files, command.path))
       if (command?.kind !== 'device') continue
       for (const name of deviceNames(command.pattern)) {
         if (!isAll(name)) devices.set(name.toLowerCase(), devices.get(name.toLowerCase()) ?? name)
@@ -129,6 +134,100 @@ const applied = (message?: string): Outcome => ({ state: 'applied', message })
 const problem = (message: string): Outcome => ({ state: 'problem', message })
 const idle = (message: string): Outcome => ({ state: 'idle', message })
 
+const NOT_MET = 'Its condition is not met.'
+
+interface IfBlock {
+  /** The row of its If. */
+  row: ApoRow
+  /** Why its lines are not used now. Null when they are. */
+  note: string | null
+  /** No later ElseIf or Else can be used. */
+  decided: boolean
+}
+
+/** The If blocks that are open in one file. They end with the file. */
+class IfBlocks {
+  private readonly open: IfBlock[] = []
+
+  /** How far a line is inside. The lines that divide a block stand where its If does. */
+  depthOf(command: ApoCommand | null): number {
+    const divides = command?.kind === 'elseif' || command?.kind === 'else' || command?.kind === 'endif'
+    return divides ? Math.max(0, this.open.length - 1) : this.open.length
+  }
+
+  /** What becomes of a line because of the blocks. Null when it is used. */
+  run(command: ApoCommand | null, row: ApoRow, scope: ApoScope): Outcome | null {
+    switch (command?.kind) {
+      case 'if':
+        return this.begin(row, () => evaluate(command.test, scope))
+      case 'elseif':
+        return this.next(() => evaluate(command.test, scope))
+      case 'else':
+        return this.next()
+      case 'endif':
+        return this.open.pop() ? (this.unused() ?? applied()) : this.noIf()
+      default:
+        return this.unused()
+    }
+  }
+
+  finish(): void {
+    for (const { row } of this.open) row.message ??= 'The "EndIf:" for this is missing.'
+  }
+
+  private unused(): Outcome | null {
+    const note = this.open.at(-1)?.note
+    return note ? idle(note) : null
+  }
+
+  private noIf(): Outcome {
+    return problem('There is no "If:" before this line.')
+  }
+
+  private begin(row: ApoRow, test: () => ApoResult): Outcome {
+    const outer = this.unused()
+    const block: IfBlock = { row, note: outer?.message ?? NOT_MET, decided: outer !== null }
+    this.open.push(block)
+    if (outer) return outer
+    const outcome = this.decide(block, test())
+    if (outcome.state === 'problem') {
+      // As in Equalizer APO, its Else is not used either.
+      block.note = 'Its condition cannot be read.'
+      block.decided = true
+    }
+    return outcome
+  }
+
+  /** ElseIf, or Else when there is no `test`. */
+  private next(test?: () => ApoResult): Outcome {
+    const block = this.open.at(-1)
+    if (!block) return this.noIf()
+    if (block.decided) {
+      block.note ??= 'An earlier condition is met.'
+      return idle(block.note)
+    }
+    return this.decide(block, test ? test() : { value: true })
+  }
+
+  private decide(block: IfBlock, result: ApoResult): Outcome {
+    if ('problem' in result) return problem(result.problem)
+    if (!isMet(result.value)) return idle('This condition is not met.')
+    block.note = null
+    block.decided = true
+    return applied()
+  }
+}
+
+/** What the lines before have switched, for the rest of their file. */
+interface FileState {
+  deviceOn: boolean
+  stageOn: boolean
+  stageNote: string
+  blocks: IfBlocks
+}
+
+const BLOCK_WORD = /^(if|elseif|else|endif)$/i
+
 /** Runs the config once, for one of Equalizer APO's stages. */
 class StageRun {
   readonly ops: EqOp[] = []
@@ -144,6 +243,8 @@ class StageRun {
   private readonly sampleRate: number
   /** The config names no other device. */
   private readonly oneDevice: boolean
+  /** Names keep their value from one file to the next. */
+  private readonly scope: ApoScope
 
   constructor(files: EqFile[], stage: string, device: string | null, sampleRate: number, oneDevice: boolean) {
     this.files = files
@@ -151,15 +252,16 @@ class StageRun {
     this.device = device
     this.sampleRate = sampleRate
     this.oneDevice = oneDevice
+    this.scope = {
+      constants: { sampleRate, stage, inputChannelCount: 2, outputChannelCount: 2 },
+      variables: new Map(),
+    }
   }
 
   /** `stageOn` carries into an included file, and what it does there stays there. */
-  runFile(index: number, keyPrefix: string, stageOn: boolean): void {
+  runFile(index: number, keyPrefix: string, stageOn: boolean, depth: number): void {
     this.open.push(index)
-    let deviceOn = true
-    let stageNote = 'For another stage.'
-    /** Inside an If block, which cannot be decided here. */
-    let blocks = 0
+    const state: FileState = { deviceOn: true, stageOn, stageNote: 'For another stage.', blocks: new IfBlocks() }
     splitLines(this.files[index].text).forEach((text, line) => {
       const read = readApoLine(text)
       if (read.state === 'empty') return
@@ -167,60 +269,77 @@ class StageRun {
         key: `${keyPrefix}${line}`,
         file: index,
         line,
-        depth: this.open.length - 1,
+        depth: depth + state.blocks.depthOf(read.command),
         state: read.state === 'off' ? 'off' : 'note',
         command: read.command,
         channels: [],
       }
       this.rows.push(row)
       if (read.state !== 'on') return
-      const { command } = read
-
-      const settle = (outcome: Outcome) => {
-        row.state = outcome.state
-        row.message = outcome.message
-        row.missingFile = outcome.missingFile
-        row.channels = outcome.channels ?? []
-      }
-
-      if (command?.kind === 'device') {
-        deviceOn = matchesDevice(command.pattern, this.device)
-        if (!deviceOn) return settle(idle('For another device.'))
-        const named = !deviceNames(command.pattern).some(isAll)
-        return settle(applied(this.oneDevice && named ? ONE_DEVICE : undefined))
-      }
-      if (!deviceOn) return settle(idle('For another device.'))
-      if (command?.kind === 'unsupported') {
-        if (command.name === 'If') blocks++
-        if (command.name === 'EndIf') blocks = Math.max(0, blocks - 1)
-        return settle(problem(read.problem!))
-      }
-      if (blocks) return settle(problem('Inside an If block, which is not supported.'))
-      // Equalizer APO opens an included file even in a stage that does not match.
-      if (command?.kind === 'include') return settle(this.include(command.path, row.key, stageOn))
-      if (command?.kind === 'stage') {
-        stageOn = command.stages.includes(this.stage)
-        stageNote = command.stages.every((s) => s === 'capture') ? 'For recording only.' : 'For another stage.'
-        return settle(applied(read.remark))
-      }
-      if (!stageOn) return settle(idle(stageNote))
-      settle(command ? this.apply(command, read) : problem(read.problem!))
+      // An EndIf with a typing error matters also where lines are not used.
+      const lostBlock = !read.command && state.deviceOn && BLOCK_WORD.test(splitApoLine(text).key)
+      Object.assign(row, lostBlock ? problem(read.problem!) : this.runLine(read, row, state))
     })
+    state.blocks.finish()
     this.open.pop()
   }
 
-  private include(path: string, key: string, stageOn: boolean): Outcome {
-    const index = findIncluded(this.files, path)
+  /** In the order Equalizer APO asks: the device, the blocks, expressions, files, the stage, and then the command. */
+  private runLine(read: ApoLine, row: ApoRow, state: FileState): Outcome {
+    if (read.command?.kind === 'device') {
+      const { pattern } = read.command
+      state.deviceOn = matchesDevice(pattern, this.device)
+      if (!state.deviceOn) return idle(OTHER_DEVICE)
+      return applied(this.oneDevice && !deviceNames(pattern).some(isAll) ? ONE_DEVICE : undefined)
+    }
+    if (!state.deviceOn) return idle(OTHER_DEVICE)
+    const unused = state.blocks.run(read.command, row, this.scope)
+    if (unused) return unused
+
+    const line = read.command?.kind === 'calculated' ? this.calculate(read.command, row) : read
+    if (line.state !== 'on') return { state: line.state === 'off' ? 'off' : 'note' }
+    const { command, remark } = line
+    if (command?.kind === 'eval') {
+      const result = evaluate(command.expression, this.scope)
+      return 'problem' in result ? problem(result.problem) : applied(remark)
+    }
+    // Equalizer APO opens an included file even in a stage that does not match.
+    if (command?.kind === 'include') return this.include(command.path, row, state.stageOn, remark)
+    if (command?.kind === 'stage') {
+      state.stageOn = command.stages.includes(this.stage)
+      state.stageNote = command.stages.every((s) => s === 'capture') ? 'For recording only.' : 'For another stage.'
+      return applied(remark)
+    }
+    if (!state.stageOn) return idle(state.stageNote)
+    return command && !line.problem ? this.apply(command, line) : problem(line.problem!)
+  }
+
+  /** The line with the results of its `expressions` in it. */
+  private calculate({ name, value }: { name: string; value: string }, row: ApoRow): ApoLine {
+    const { text, problem: fault } = fillIn(value, this.scope)
+    const line = parseApoCommand(name, text)
+    row.calculated = true
+    row.command = line.command ?? row.command
+    if (!fault) return line
+    return line.command && !line.problem ? { ...line, remark: fault } : { state: 'on', command: null, problem: fault }
+  }
+
+  private get tooLarge(): boolean {
+    return this.ops.length > MAX_STEPS || this.rows.length > MAX_ROWS
+  }
+
+  private include(path: string, { key, depth }: ApoRow, stageOn: boolean, remark?: string): Outcome {
+    const index = findFile(this.files, path)
     if (index < 0) {
       return { ...problem('This file has not been added.'), missingFile: path.split(/[\\/]/).at(-1)! }
     }
     if (this.open.includes(index)) return problem('A file cannot include itself.')
-    if (this.ops.length > MAX_STEPS) return problem('This config is too large.')
+    if (this.tooLarge) return problem('This config is too large.')
     const { selected, noChannel } = this
-    this.runFile(index, `${key}/`, stageOn)
+    this.runFile(index, `${key}/`, stageOn, depth + 1)
     this.selected = selected
     this.noChannel = noChannel
-    return applied()
+    return applied(remark)
   }
 
   private apply(command: ApoCommand, { remark }: ApoLine): Outcome {
@@ -233,7 +352,7 @@ class StageRun {
         const step = this.step(command)
         if (typeof step === 'string') return problem(step)
         if (!this.selected.length) return idle(this.noChannel)
-        if (this.ops.length > MAX_STEPS) return problem('This config is too large.')
+        if (this.tooLarge) return problem('This config is too large.')
         this.ops.push(step)
         return { ...applied(remark), channels: this.selected }
       }
@@ -313,7 +432,24 @@ class StageRun {
 }
 
 const hasStages = (files: EqFile[]) =>
-  files.some((f) => splitLines(f.text).some((text) => readApoLine(text).command?.kind === 'stage'))
+  files.some((f) =>
+    splitLines(f.text).some((text) => {
+      const { marks, key, value } = splitApoLine(text)
+      return !marks && key === 'Stage' && value !== null
+    })
+  )
+
+/** One list of rows for both stages. Each line shows what it did in the one that used it. */
+function mergeRows(first: ApoRow[], second: ApoRow[]): ApoRow[] {
+  const before = new Map(first.map((row) => [row.key, row]))
+  const known = new Set(second.map((row) => row.key))
+  return second.flatMap((row) => {
+    const other = before.get(row.key)
+    if (row.state !== 'idle' || !other || other.state === 'idle') return [row]
+    // A condition can open a file in the first stage only.
+    return [other, ...first.filter(({ key }) => key.startsWith(`${row.key}/`) && !known.has(key))]
+  })
+}
 
 /**
  * Run a config. The first file is the config, the others are what it may
@@ -325,16 +461,9 @@ export function runApoConfig(files: EqFile[], { sampleRate, device }: ApoOptions
   const chosen = devices.length === 1 ? devices[0] : (devices.find((d) => d === device) ?? null)
   const runs = (hasStages(files) ? ['pre-mix', 'post-mix'] : ['post-mix']).map((stage) => {
     const run = new StageRun(files, stage, chosen, sampleRate, devices.length === 1)
-    if (files.length) run.runFile(0, '', stage === 'post-mix')
+    if (files.length) run.runFile(0, '', stage === 'post-mix', 0)
     return run
   })
-  const rows = runs.at(-1)!.rows
-  if (runs.length > 1) {
-    const before = new Map(runs[0].rows.map((r) => [r.key, r]))
-    rows.forEach((row, i) => {
-      const other = before.get(row.key)
-      if (row.state === 'idle' && other && other.state !== 'idle') rows[i] = other
-    })
-  }
+  const rows = runs.map((run) => run.rows).reduce(mergeRows)
   return { sampleRate, ops: runs.flatMap((r) => r.ops), rows, devices, device: chosen }
 }

@@ -1,5 +1,6 @@
 // Pins the order and the scope of a config: what Channel, Copy, Include,
-// Device and Stage do to the lines around them, and what each row reports.
+// Device, Stage, If and Eval do to the lines around them, and what each row
+// reports.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -132,10 +133,144 @@ test('filters that would run away are refused with a reason', () => {
   assert.match(message('Delay: 1500 ms'), /1 second/)
 })
 
-test('lines in an If block are not applied blindly', () => {
-  const config = 'If: 1 == 2\nPreamp: -1 dB\nElse:\nPreamp: -2 dB\nEndIf:\nPreamp: -3 dB'
-  assert.deepEqual(gains(config), ['-3@01'])
-  assert.equal(run(config).rows.filter((r) => r.state === 'problem').length, 5)
+test('If, ElseIf and Else use the first branch whose condition is met', () => {
+  const config = `
+    If: sampleRate == 44100
+      Preamp: -1 dB
+    ElseIf: sampleRate == 48000
+      Preamp: -2 dB
+    ElseIf: sampleRate > 0
+      Preamp: -3 dB
+    Else:
+      Preamp: -4 dB
+    EndIf:
+    Preamp: -5 dB`
+  assert.deepEqual(gains(config, { sampleRate: 44100 }), ['-1@01', '-5@01'])
+  assert.deepEqual(gains(config, { sampleRate: 48000 }), ['-2@01', '-5@01'])
+  assert.deepEqual(gains(config, { sampleRate: 96000 }), ['-3@01', '-5@01'])
+  const { rows } = run(config, { sampleRate: 48000 })
+  assert.deepEqual(rows.map((r) => `${r.depth} ${r.state}`), [
+    '0 idle', '1 idle', '0 applied', '1 applied', '0 idle', '1 idle', '0 idle', '1 idle', '0 applied', '0 applied',
+  ])
+  assert.equal(rows[1].message, 'Its condition is not met.')
+  assert.equal(rows[5].message, 'An earlier condition is met.')
+})
+
+/** Equalizer APO counts its open blocks. This is that count, to compare with. */
+function linesUsed(config: string[]): number[] {
+  const used: number[] = []
+  let [open, skipped, mayElse] = [0, 0, false]
+  const branch = (met: boolean) => {
+    if (skipped > 1) return
+    if (!skipped) {
+      if (open) [open, skipped, mayElse] = [open - 1, 1, false]
+    } else if (mayElse && met) [open, skipped, mayElse] = [open + 1, 0, false]
+  }
+  config.forEach((line, i) => {
+    const [key, test] = line.split(': ')
+    if (key === 'If') {
+      if (skipped || test !== '1') [skipped, mayElse] = [skipped + 1, skipped ? mayElse : test === '0']
+      else open++
+    } else if (key === 'ElseIf') branch(test === '1')
+    else if (key === 'Else:') branch(true)
+    else if (key === 'EndIf:') {
+      if (skipped) skipped--
+      else if (open) open--
+    } else if (!skipped) used.push(i)
+  })
+  return used
+}
+
+test('blocks in any order are read as Equalizer APO reads them', () => {
+  const kinds = ['If: 1', 'If: 0', 'If: 1 +', 'ElseIf: 1', 'ElseIf: 0', 'ElseIf: )', 'Else:', 'EndIf:', 'Preamp: 1', 'Preamp: 1']
+  let seed = 1
+  const random = () => (seed = (seed * 48271) % 2147483647)
+  for (let round = 0; round < 500; round++) {
+    const config = Array.from({ length: 24 }, () => kinds[random() % kinds.length])
+    const used = run(config.join('\n')).rows.filter((r) => r.command?.kind === 'preamp' && r.state === 'applied')
+    assert.deepEqual(used.map((r) => r.line), linesUsed(config), config.join('\n'))
+  }
+})
+
+test('a block with a mistake says so', () => {
+  const problems = (config: string) =>
+    run(config).rows.filter((r) => r.message && r.state !== 'idle').map((r) => `${r.key} ${r.state} ${r.message}`)
+  assert.deepEqual(problems('Else:\nPreamp: -1 dB\nEndIf:'), [
+    '0 problem There is no "If:" before this line.',
+    '2 problem There is no "If:" before this line.',
+  ])
+  assert.deepEqual(problems('If: 1\nPreamp: -1 dB'), ['0 applied The "EndIf:" for this is missing.'])
+  // Without the hint everything after it would be left out in silence.
+  assert.deepEqual(problems('If: 0\nPreamp: -1 dB\nEndif:\nPreamp: -2 dB'), ['2 problem Write "EndIf". Capitals matter.'])
+  // As in Equalizer APO, neither side is used when the condition cannot be read.
+  const unknown = 'If: connectionName == "Headphones"\nPreamp: -1 dB\nElse:\nPreamp: -2 dB\nEndIf:\nPreamp: -3 dB'
+  assert.deepEqual(gains(unknown), ['-3@01'])
+  assert.deepEqual(problems(unknown), ['0 problem "connectionName" is about a Windows device and is not known here.'])
+})
+
+test('a block does not hide a Device line, and ends with its file', () => {
+  const config = 'If: 0\nDevice: Speakers\nPreamp: -1 dB\nEndIf:\nPreamp: -2 dB\nDevice: Headphones\nPreamp: -3 dB'
+  assert.deepEqual(gains(config, { device: 'Speakers' }), ['-2@01'])
+  assert.deepEqual(gains({ 'config.txt': 'Include: a.txt\nPreamp: -1 dB', 'a.txt': 'If: 0\nPreamp: -2 dB' }), ['-1@01'])
+  assert.deepEqual(states({ 'config.txt': 'If: 0\nInclude: a.txt\nEndIf:', 'a.txt': 'Preamp: -2 dB' }), [
+    '0 idle', '1 idle', '2 applied',
+  ])
+})
+
+test('Eval gives names a value for all lines and files after it', () => {
+  const config = {
+    'config.txt': 'Eval: cut = -3\nInclude: a.txt\nPreamp: `cut` dB\nDelay: `sampleRate / 1000` samples',
+    'a.txt': 'Preamp: `cut` dB\nEval: cut = cut * 2',
+  }
+  assert.deepEqual(gains(config), ['-3@01', '-6@01', 'delay'])
+  assert.deepEqual(run(config).ops.at(-1), { kind: 'delay', channels: [0, 1], samples: 48 })
+  assert.deepEqual(gains({ 'config.txt': 'Eval: name = "b"\nInclude: `name`.txt', 'b.txt': 'Preamp: -4 dB' }), ['-4@01'])
+})
+
+test('a filter made of expressions is the filter they describe', () => {
+  const config = 'Eval: k = tan(pi * 1000 / sampleRate)\nFilter: ON IIR Order 1 Coefficients `k` `k` `k + 1` `k - 1`'
+  const { ops, rows } = run(config)
+  const k = Math.tan((Math.PI * 1000) / 48000)
+  const op = ops[0]
+  if (op.kind !== 'iir') return assert.fail('no filter')
+  const expected = [k / (k + 1), k / (k + 1), 1, (k - 1) / (k + 1)]
+  ;[...op.b, ...op.a].forEach((c, i) => assert.ok(Math.abs(c - expected[i]) < 1e-13, `coefficient ${i}`))
+  assert.equal(rows[1].calculated, true)
+  assert.equal(rows[1].command?.kind, 'iir')
+})
+
+test('an expression that fails is told on its line, also when the line works without it', () => {
+  const { ops, rows } = run('Preamp: `cut` dB\nPreamp: -2 dB `cut`\nEval: cut = \nPreamp: `1 +` dB')
+  assert.equal(ops.length, 1)
+  assert.deepEqual(rows.map((r) => [r.state, r.message]), [
+    ['problem', '"cut" has no value.'],
+    ['applied', '"cut" has no value.'],
+    ['problem', 'Something is missing at the end.'],
+    ['problem', 'Something is missing at the end.'],
+  ])
+})
+
+test('a condition on the stage opens a file in that stage only, and its lines are listed', () => {
+  const config = {
+    'config.txt': 'Stage: pre-mix post-mix\nIf: stage == "pre-mix"\nInclude: a.txt\nElse:\nPreamp: -1 dB\nEndIf:',
+    'a.txt': 'Preamp: -2 dB',
+  }
+  assert.deepEqual(gains(config), ['-2@01', '-1@01'])
+  assert.deepEqual(states(config), ['0 applied', '1 applied', '2 applied', '2/0 applied', '3 applied', '4 applied', '5 applied'])
+})
+
+test('what is not for this stage is not a problem', () => {
+  assert.deepEqual(states('Stage: capture\nVSTPlugin: Library x.dll\nStage: `"post-mix"`\nPreamp: -1 dB'), [
+    '0 applied', '1 idle', '2 applied', '3 applied',
+  ])
+})
+
+test('files that open each other over and over stop', () => {
+  const twice = (name: string) => Array(100).fill(`Include: ${name}`).join('\n')
+  const started = performance.now()
+  const { rows } = run({ 'a.txt': twice('b.txt'), 'b.txt': twice('c.txt'), 'c.txt': twice('d.txt'), 'd.txt': 'Eval: 1' })
+  assert.match(rows.find((r) => r.state === 'problem')?.message ?? '', /too large/)
+  assert.ok(performance.now() - started < 1000)
 })
 
 test('a delay in milliseconds is rounded to whole samples', () => {

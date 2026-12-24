@@ -97,8 +97,10 @@ test('a line Equalizer APO drops says why', () => {
   assert.match(problem('Filter: on PK Fc 100 Hz Gain 3 dB Q 1'), /capitals/)
   assert.match(problem('preamp: -6 dB'), /Write "Preamp"/)
   assert.match(problem('Preamp: loud'), /gain is missing/)
-  assert.match(problem('Convolution: room.wav'), /not supported/)
+  assert.match(problem('Convolution:'), /file name/)
   assert.match(problem('VSTPlugin: Library x.dll'), /Windows/)
+  assert.match(problem('EndIf'), /colon/)
+  assert.match(problem('Endif:'), /Write "EndIf"/)
 })
 
 test('switched-off lines, empty slots and notes', () => {
@@ -107,6 +109,8 @@ test('switched-off lines, empty slots and notes', () => {
   assert.equal(state('##Preamp: -3 dB'), 'off')
   assert.equal(state('Filter 1: OFF PK Fc 100 Hz Gain 3 dB Q 1'), 'off')
   assert.equal(state('# Convolution: room.wav'), 'off')
+  assert.equal(state('# If: sampleRate == 48000'), 'off')
+  assert.equal(state('# If: you like more bass, raise this'), 'note')
   assert.equal(state('Filter 15: ON  None'), 'empty')
   assert.equal(state('Filter 15: OFF  None'), 'empty')
   assert.equal(state('   '), 'empty')
@@ -166,6 +170,27 @@ test('Delay, Channel, Stage, Include and Device', () => {
   assert.match(problem('Stage: loud'), /pre-mix/)
   assert.equal(command('Include:  sub\\room 1.txt', 'include').path, 'sub\\room 1.txt')
   assert.equal(command('Device: Speakers; Headphones', 'device').pattern, 'Speakers; Headphones')
+})
+
+test('If, Eval and a line with expressions', () => {
+  assert.equal(command('If: sampleRate == 48000 ', 'if').test, 'sampleRate == 48000')
+  assert.equal(command('ElseIf: x', 'elseif').test, 'x')
+  assert.equal(command('Else: anything', 'else').kind, 'else')
+  assert.equal(command(' EndIf:', 'endif').kind, 'endif')
+  assert.equal(command('Eval: gain = -6', 'eval').expression, 'gain = -6')
+  // It still opens its block, so it stays an If.
+  const broken = readApoLine('If: sampleRate ==')
+  assert.equal(broken.command?.kind, 'if')
+  assert.match(broken.problem ?? '', /missing at the end/)
+
+  const raw = command('Filter 2: ON PK Fc `f` Hz Gain 3 dB Q 1', 'calculated')
+  assert.deepEqual([raw.name, raw.value], ['Filter', 'ON PK Fc `f` Hz Gain 3 dB Q 1'])
+  assert.equal(readApoLine('Filter: OFF PK Fc `f` Hz Gain 3 dB Q 1').state, 'off')
+  assert.equal(readApoLine('# Preamp: `g` dB').state, 'off')
+  assert.equal(readApoLine('# Tip: use `sampleRate` here').state, 'note')
+  // Equalizer APO calculates nothing in these.
+  assert.equal(command('Device: `x`', 'device').pattern, '`x`')
+  assert.match(problem('If: `x`'), /"`" does not fit/)
 })
 
 test('IIR needs two coefficients per order and one more pair', () => {

@@ -7,6 +7,7 @@
  * on the row.
  */
 
+import { expressionFault } from './apoExpression'
 import type { EqPoint } from './eqTypes'
 
 export type FilterShape =
@@ -57,6 +58,14 @@ export type ApoCommand =
   | { kind: 'include'; path: string }
   | { kind: 'device'; pattern: string }
   | { kind: 'stage'; stages: string[] }
+  | { kind: 'convolution'; path: string }
+  | { kind: 'if'; test: string }
+  | { kind: 'elseif'; test: string }
+  | { kind: 'else' }
+  | { kind: 'endif' }
+  | { kind: 'eval'; expression: string }
+  /** A line with `expressions` in it, before they are calculated. */
+  | { kind: 'calculated'; name: string; value: string }
   | { kind: 'unsupported'; name: string }
 
 export interface ApoLine {
@@ -318,6 +327,15 @@ function parseStage(raw: string): ApoLine {
   return on({ kind: 'stage', stages }, unknown && `"${unknown}" is not a stage.`)
 }
 
+/** An If that is written wrongly still opens its block, so the command stays with the problem. */
+function withExpression(command: ApoCommand, expression: string): ApoLine {
+  const problem = expressionFault(expression)
+  return problem ? { state: 'on', command, problem } : on(command)
+}
+
+const parsePath = (kind: 'include' | 'convolution', example: string) => (raw: string): ApoLine =>
+  raw.trim() ? on({ kind, path: raw.trim() }) : broken(`Write the file name, like "${example}".`)
+
 const unsupported = (name: string, problem: string) => (): ApoLine => ({
   state: 'on',
   command: { kind: 'unsupported', name },
@@ -331,24 +349,21 @@ const COMMANDS: Record<string, (raw: string) => ApoLine> = {
   Channel: (raw) => on({ kind: 'channel', names: words(raw.trim().toUpperCase()) }),
   Copy: parseCopy,
   Delay: parseDelay,
-  Include: (raw) =>
-    raw.trim()
-      ? on({ kind: 'include', path: raw.trim() })
-      : broken('Write the file name, like "Include: headphones.txt".'),
+  Include: parsePath('include', 'Include: headphones.txt'),
+  Convolution: parsePath('convolution', 'Convolution: room.wav'),
   Device: (raw) => on({ kind: 'device', pattern: raw.trim() }),
   Stage: parseStage,
-  Convolution: unsupported('Convolution', 'Impulse response files are not supported.'),
-  If: unsupported('If', 'Conditions are not supported.'),
-  ElseIf: unsupported('ElseIf', 'Conditions are not supported.'),
-  Else: unsupported('Else', 'Conditions are not supported.'),
-  EndIf: unsupported('EndIf', 'Conditions are not supported.'),
-  Eval: unsupported('Eval', 'Expressions are not supported.'),
+  If: (raw) => withExpression({ kind: 'if', test: raw.trim() }, raw),
+  ElseIf: (raw) => withExpression({ kind: 'elseif', test: raw.trim() }, raw),
+  Else: () => on({ kind: 'else' }),
+  EndIf: () => on({ kind: 'endif' }),
+  Eval: (raw) => withExpression({ kind: 'eval', expression: raw.trim() }, raw),
   VSTPlugin: unsupported('VSTPlugin', 'VST plugins only run in Equalizer APO on Windows.'),
   LoudnessCorrection: unsupported('LoudnessCorrection', 'Loudness correction is not supported.'),
 }
 
 /** The command a line's key names. Filters may carry a number: `Filter 3`. */
-export function commandName(key: string): string | null {
+function commandName(key: string): string | null {
   if (key.startsWith('Filter')) return 'Filter'
   return Object.hasOwn(COMMANDS, key) ? key : null
 }
@@ -359,6 +374,19 @@ export function parseApoCommand(key: string, value: string): ApoLine {
   const meant = Object.keys(COMMANDS).find((c) => c.toLowerCase() === key.toLowerCase())
   return meant ? broken(`Write "${meant}". Capitals matter.`) : NOTE
 }
+
+/** Equalizer APO reads these as they are written, backticks included. */
+const TAKEN_LITERALLY = ['Device', 'If', 'ElseIf', 'Else', 'EndIf']
+
+/** What a line with backticks says is only known when the config runs (apoProgram). */
+function parseCalculated(key: string, value: string): ApoLine {
+  const name = commandName(key)
+  if (!name || TAKEN_LITERALLY.includes(name)) return parseApoCommand(key, value)
+  const off = name === 'Filter' && /^\s*OFF\s/.test(value)
+  return { state: off ? 'off' : 'on', command: { kind: 'calculated', name, value: value.trim() } }
+}
+
+export const isCalculated = (text: string) => readApoLine(text).command?.kind === 'calculated'
 
 export interface ApoLineParts {
   /** The `#` marks in front and the spaces around them, or ''. */
@@ -381,9 +409,10 @@ export function splitApoLine(text: string): ApoLineParts {
 export function readApoLine(text: string): ApoLine {
   if (!text.trim()) return EMPTY
   const { marks, key, value } = splitApoLine(text)
-  if (value === null) return NOTE
-  const line = parseApoCommand(key, value)
+  if (value === null) return !marks && /^(Else|EndIf)$/i.test(key) ? broken('A colon is missing at the end.') : NOTE
+  const line = value.includes('`') ? parseCalculated(key, value) : parseApoCommand(key, value)
   if (!marks) return line
   // A comment is a switched-off command only if it would do something when on.
-  return line.command ? { state: 'off', command: line.command } : NOTE
+  const { command, problem } = line
+  return command && (!problem || command.kind === 'unsupported') ? { state: 'off', command } : NOTE
 }

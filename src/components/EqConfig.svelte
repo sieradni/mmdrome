@@ -284,7 +284,7 @@
     {#each shown as row (row.key)}
       {@const text = textOf(row.file, row.line).trim()}
       {@const words = row.command ? describeCommand(row.command) : { name: text, value: '' }}
-      <li class="border-t border-white/10" style:padding-left="{row.depth}rem" data-eq-line={row.key} data-state={row.state}>
+      <li class="border-t border-white/10" style:padding-left="{Math.min(row.depth, 5)}rem" data-eq-line={row.key} data-state={row.state}>
         {#if row.state === 'note'}
           <p class="truncate py-2 text-xs text-muted">{text}</p>
         {:else}

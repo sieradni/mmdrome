@@ -63,6 +63,20 @@ export function describeCommand(command: ApoCommand): { name: string; value: str
       return { name: 'Device', value: deviceLabel(command.pattern) }
     case 'stage':
       return { name: 'Stage', value: command.stages.join(' ') }
+    case 'convolution':
+      return { name: 'Convolution', value: command.path }
+    case 'if':
+      return { name: `If ${command.test}`, value: '' }
+    case 'elseif':
+      return { name: `ElseIf ${command.test}`, value: '' }
+    case 'else':
+      return { name: 'Else', value: '' }
+    case 'endif':
+      return { name: 'EndIf', value: '' }
+    case 'eval':
+      return { name: `Eval ${command.expression}`, value: '' }
+    case 'calculated':
+      return { name: command.name, value: command.value }
     case 'unsupported':
       return { name: command.name, value: '' }
   }
@@ -76,10 +90,10 @@ function termText({ channel, factor }: CopyTerm): string {
 
 const sideOf = ({ channels }: ApoRow) => (channels[0] === 1 ? 1 : 0)
 
-/** The point of a filter on the curve. Only a filter that is heard has one. */
+/** The point of a filter on the curve. Only a filter that is heard and can be moved has one. */
 export function filterDot(row: ApoRow): CurveDot | null {
-  const { command, state, channels } = row
-  if (state !== 'applied' || command?.kind !== 'filter' || !channels.length) return null
+  const { command, state, channels, calculated } = row
+  if (state !== 'applied' || calculated || command?.kind !== 'filter' || !channels.length) return null
   const { name, value } = describeCommand(command)
   const db = filterHasGain(command.shape) ? command.gainDb : null
   return { key: row.key, hz: command.fc, db, side: sideOf(row), label: `${name}  ${value}`.trim() }
@@ -87,7 +101,7 @@ export function filterDot(row: ApoRow): CurveDot | null {
 
 /** The points of a `GraphicEQ` line. Their frequencies are fixed. */
 export function pointDots(row: ApoRow): CurveDot[] {
-  if (row.command?.kind !== 'graphic') return []
+  if (row.calculated || row.command?.kind !== 'graphic') return []
   return row.command.points.map(({ frequency, gainDb }, i) => ({
     key: `${i}`,
     hz: frequency,

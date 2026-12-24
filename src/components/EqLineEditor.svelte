@@ -1,7 +1,7 @@
 <script lang="ts">
   /** One line of a config: its numbers, its curve and its text. Every change is heard at once. */
   import { describeCommand, filterDot, pointDots, SHAPE_NAMES } from '../lib/eq/apoDescribe'
-  import { filterHasGain, type ApoCommand, type FilterShape, type FilterWidth } from '../lib/eq/apoLine'
+  import { filterHasGain, isCalculated, type ApoCommand, type FilterShape, type FilterWidth } from '../lib/eq/apoLine'
   import {
     FILTER_SHAPES,
     setFilterFrequency,
@@ -42,6 +42,8 @@
   })
 
   const broken = $derived(!row.command)
+  /** Its numbers are made by `expressions`. There is nothing in the text to put another one in. */
+  const calculated = $derived(isCalculated(text))
   const title = $derived(row.command ? describeCommand(row.command).name : 'Config line')
   const dots = $derived(command?.kind === 'graphic' ? pointDots(row) : [filterDot(row)].filter((d) => d !== null))
   const drawn = $derived(command?.kind === 'filter' || command?.kind === 'graphic' || command?.kind === 'preamp')
@@ -76,7 +78,9 @@
       </div>
     {/if}
 
-    {#if command?.kind === 'filter'}
+    {#if calculated}
+      <p class="text-xs text-muted">Values on this line are calculated from expressions. Change them in its text.</p>
+    {:else if command?.kind === 'filter'}
       {@const width = shownWidth(command)}
       <div class="space-y-1">
         <label class="flex items-center gap-2 pb-2 text-sm text-primary">
