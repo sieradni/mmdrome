@@ -3133,3 +3133,9 @@ A reload still starts at Songs. Restoring a deeper screen would reopen a player 
 **Mapping.** The new names win and the plain ones stay as a fallback for other servers. A performer has one row per instrument, so names are deduplicated and the instrument (`subRole`) is dropped: a search for "guitar" should not return every song with a guitarist. The composer can still carry a sub-role, because the server builds that string itself. The other roles are not mapped; no Track field, search or filter uses them.
 
 **No refresh is needed.** The library cache stores the raw `search3` payload and maps it on every start, so a cache written by 0.55 or later already holds both fields. A cache from an older server is replaced on the first connect after the upgrade by the server-version gate (D14).
+
+## 2026-12-24 — The 1.13.0 web app did not work offline on GitHub Pages
+
+- Pages runs a branch deployment through Jekyll, which leaves out files whose names start with an underscore. `assets/__vite-browser-external-*.js` answered 404, the service worker installs its shell complete or not at all, so it never installed. Downloads were not touched and the app worked online. The browser tests missed it because their server serves every file.
+- `deploy-web.mjs` now publishes `.nojekyll`. `verify-surfaces.mjs`, the last gate of a release, now also asks the live site for every file in the worker's own list (`missingShellFiles`) and fails naming the ones that are missing.
+- The iOS app has no service worker and was not affected.

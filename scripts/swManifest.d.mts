@@ -12,3 +12,7 @@ export function entryScript(html: string): string
 export function injectBuild(source: string, build: ServiceWorkerBuild): string
 export function writeServiceWorker(outDir: string, excluded?: string[]): void
 export function serviceWorkerManifest(): Plugin
+export function missingShellFiles(
+  base: string,
+  get: (url: string) => Promise<{ ok: boolean; text(): Promise<string> }>,
+): Promise<string[]>

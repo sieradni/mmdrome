@@ -59,8 +59,12 @@ if (broken.length > 0) {
 mkdirSync(join('dist', 'sidestore'), { recursive: true })
 copyFileSync('sidestore/apps.json', join('dist', 'sidestore', 'apps.json'))
 
+// `nojekyll`: by default Pages runs the site through Jekyll, which leaves out
+// every file whose name starts with an underscore. The bundler makes one
+// (`assets/__vite-browser-external-*.js`), and a single missing file keeps the
+// service worker from installing, so nothing works offline (1.13.0).
 await new Promise((resolve, reject) => {
-  ghpages.publish('dist', { push: false }, (err) => (err ? reject(err) : resolve()))
+  ghpages.publish('dist', { push: false, nojekyll: true }, (err) => (err ? reject(err) : resolve()))
 })
 
 // The clone lives at <cache>/<filenamified repo URL> — getCacheDir() with no

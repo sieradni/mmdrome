@@ -26,6 +26,7 @@
  *     [--pages-timeout-sec N] [--converge-timeout-sec N] [--poll-sec N]
  */
 import { execFileSync } from 'node:child_process'
+import { missingShellFiles } from './swManifest.mjs'
 import { decideSurfaceVerification, manifestHasSize, pagesStateForCommit } from './releasePhaseCore.mjs'
 
 const die = (msg) => {
@@ -77,6 +78,9 @@ const surfaces = opt.surfaces.length
   : [
       { name: 'jsDelivr CDN', url: `https://cdn.jsdelivr.net/gh/${repo}@main/sidestore/apps.json` },
       { name: 'gh-pages mirror', url: `https://${owner}.github.io/${name}/sidestore/apps.json` },
+      // After the mirror: both come from one deployment, so a current mirror
+      // means this reads the new build.
+      { name: 'web app', url: `https://${owner}.github.io/${name}/`, check: webAppCheck },
     ]
 
 // ── GitHub observations (the Pages build for the deployed gh-pages commit) ──
@@ -108,6 +112,18 @@ async function surfaceCheck(url) {
   }
 }
 
+/** The web app on the same Pages site: is every file its offline shell needs served? */
+async function webAppCheck(url) {
+  try {
+    const missing = await missingShellFiles(url, (file) =>
+      fetch(`${file}?_=${Date.now()}`, { headers: { 'Cache-Control': 'no-cache' } }),
+    )
+    return { ok: missing.length === 0, label: missing.length === 0 ? 'complete' : `missing ${missing.join(', ')}` }
+  } catch (err) {
+    return { ok: false, label: `unreachable (${err?.message ?? err})` }
+  }
+}
+
 // ── wait loop ──────────────────────────────────────────────────────────────
 const started = Date.now()
 let pagesBuiltElapsedMs = null
@@ -120,7 +136,7 @@ for (;;) {
   const pending = []
   const seen = []
   for (const surface of surfaces) {
-    const { ok, label } = await surfaceCheck(surface.url)
+    const { ok, label } = await (surface.check ?? surfaceCheck)(surface.url)
     seen.push(`${surface.name}=${label}`)
     if (!ok) pending.push(surface.name)
   }
