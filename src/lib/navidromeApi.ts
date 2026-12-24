@@ -255,10 +255,32 @@ function buildRepeatedUrl(baseUrl: string, endpoint: string, params: Record<stri
 
 const FETCH_TIMEOUT = 30000
 
-function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<Response> {
+/**
+ * GET with an INACTIVITY timeout that covers the whole response. A server that
+ * sends headers and then stalls is as dead as one that never answers, while a
+ * large page still arriving over a slow link is not: every chunk restarts the
+ * clock.
+ */
+export async function fetchText(url: string, timeoutMs = FETCH_TIMEOUT): Promise<{ res: Response; text: string }> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer))
+  const expire = () => controller.abort(createSubsonicError(0, 'The server did not respond in time'))
+  let timer = setTimeout(expire, timeoutMs)
+  try {
+    const res = await fetch(url, { method: 'GET', signal: controller.signal })
+    const reader = res.body?.getReader()
+    if (!reader) return { res, text: await res.text() }
+    const decoder = new TextDecoder()
+    let text = ''
+    for (;;) {
+      clearTimeout(timer)
+      timer = setTimeout(expire, timeoutMs)
+      const { done, value } = await reader.read()
+      if (done) return { res, text: text + decoder.decode() }
+      text += decoder.decode(value, { stream: true })
+    }
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function callSubsonic(
@@ -281,7 +303,7 @@ async function callSubsonicWithPairs(
     ? buildRepeatedUrl(config.baseUrl, endpoint, params, pairs)
     : buildUrl(config.baseUrl, endpoint, params)
 
-  const res = await fetchWithTimeout(url, { method: 'GET' }, FETCH_TIMEOUT)
+  const { res, text } = await fetchText(url)
 
   if (!res.ok) {
     if (res.status === 0) throw createSubsonicError(0, 'Network request failed or timed out')
@@ -295,7 +317,7 @@ async function callSubsonicWithPairs(
 
   let data: any
   try {
-    data = await res.json()
+    data = JSON.parse(text)
   } catch {
     throw createSubsonicError(0, 'Failed to parse server response as JSON')
   }

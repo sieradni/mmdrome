@@ -489,10 +489,36 @@ export async function connectNavidrome(
 
   if (songs.length > 0) {
     await saveSongLibraryCache({ tracks: songs, lastScan, baseKey, serverVersion: connection.serverVersion })
+    savedLibrary = null
     dbgAlways("sync", `library cache persisted: ${songs.length} songs @ server ${connection.serverVersion ?? "unknown"}`)
   }
 
   return { connection, songs, loadResult: result, lastScan }
+}
+
+/** The tracks `showSavedLibrary` put on screen, while the saved copy they came
+ *  from is still the current one. */
+let savedLibrary: Track[] | null = null
+
+/**
+ * Boot: put the library saved by the last load on screen without waiting for
+ * the server. Returns false when there is none for the configured server.
+ *
+ * Provisional by design: the queue and metadata are NOT reconciled against it
+ * (`complete = false`), because only the load that follows knows what the
+ * server holds now. That load also applies the server-version gate (D14).
+ */
+export async function showSavedLibrary(): Promise<boolean> {
+  const config = await getNavidromeConfig()
+  if (!config) return false
+  const cached = await getSongLibraryCache()
+  if (!cached || !cachedLibraryUsable(cached, authBaseKey(config.baseUrl, config.username))) return false
+  navidromeSetCachedConfig(config)
+  savedLibrary = cached.tracks.map(navidromeSongToTrack)
+  setLibrary(savedLibrary, false)
+  initMetadataForTracks(savedLibrary)
+  dbgAlways("sync", `saved library shown: ${savedLibrary.length} tracks, refreshing in the background`)
+  return true
 }
 
 /**
@@ -506,6 +532,7 @@ export async function loadLibraryFromNavidrome(forceRefresh = false): Promise<Na
   // long operation starts, so cancel always targets the newest run.
   const { handle, isCancelled } = newCancelHandle()
   activeCancel = handle
+  const askedFrom = get(metadataCache)
   let result: NavidromeConnectResult
   try {
     result = await connectNavidrome(forceRefresh, { isCancelled })
@@ -550,14 +577,16 @@ export async function loadLibraryFromNavidrome(forceRefresh = false): Promise<Na
     `plan: apply=${plan.tracks.length} tracks scanWebdav=${scanLabel} seedFeedback=${plan.seedFeedback ? "yes" : "no"}${cacheLabel}${result.loadResult.error ? ` error=${result.loadResult.error}` : ""}`,
   )
 
-  setLibrary(plan.tracks)
-  initMetadataForTracks(plan.tracks)
-  if (plan.seedFeedback) seedNavidromeFeedback(plan.tracks)
+  // A cached result is the saved copy that may already be on screen.
+  const tracks = result.loadResult.cached && savedLibrary && savedLibrary === get(library) ? savedLibrary : plan.tracks
+  setLibrary(tracks)
+  initMetadataForTracks(tracks)
+  if (plan.seedFeedback) seedNavidromeFeedback(tracks, askedFrom)
   // A full load may have orphaned pending edits (an id migration re-encodes
   // ids while edits sit keyed by the OLD id). The keep-rule in pruneStaleMetadata
   // preserved them; re-link them onto the surviving song ids BEFORE anything
   // can display them as raw-id rows (Push dialog, File Matching).
-  const relink = await relinkPendingMetadata(plan.tracks, webdavBaseKey(s.webdavUrl ?? "", s.webdavUser ?? ""))
+  const relink = await relinkPendingMetadata(tracks, webdavBaseKey(s.webdavUrl ?? "", s.webdavUser ?? ""))
   if (relink.moved > 0 || relink.unmatched > 0) {
     dbgAlways(
       "sync",

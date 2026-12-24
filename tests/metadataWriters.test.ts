@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { get } from 'svelte/store'
 import { metadataCache, settings, seedNavidromeFeedback, type Track } from '../src/stores/appState'
 import { commitFeedback } from '../src/lib/feedbackService'
 import { db, type LocalMetadataStore } from '../src/lib/db'
@@ -97,6 +98,20 @@ test('seedNavidromeFeedback preserves matchSource + ignored', () => {
   assert.equal(bulkWrites.length, 1)
   assert.equal(bulkWrites[0].matchSource, 'manual')
   assert.equal(bulkWrites[0].ignored, true)
+})
+
+test('a server answer never overwrites a rating made after the server was asked', () => {
+  seed(existingRow({ rating: 20, loved: false }))
+  const askedFrom = get(metadataCache)
+  seed(existingRow({ rating: 80, loved: true }))
+  settings.set({ ratingSource: 'navidrome' })
+  seedNavidromeFeedback([{ ...track, starred: false, userRating: 1 }], askedFrom)
+  assert.equal(get(metadataCache).get(track.trackId)?.rating, 80)
+  assert.equal(get(metadataCache).get(track.trackId)?.loved, true)
+  // An untouched row still follows the server.
+  seedNavidromeFeedback([{ ...track, starred: false, userRating: 1 }], get(metadataCache))
+  assert.equal(get(metadataCache).get(track.trackId)?.rating, 20)
+  settings.set({})
 })
 
 test('commitFeedback preserves an unset (undefined) matching intent', () => {

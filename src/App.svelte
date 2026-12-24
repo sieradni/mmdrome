@@ -5,7 +5,7 @@
   import { initEqStore } from './lib/eq/eqStore'
   import { startEqEngineSync } from './lib/eq/eqEngineSync'
   import { sleepTimerManager } from './lib/sleepTimer'
-  import { loadLibraryFromNavidrome } from './lib/syncEngine'
+  import { loadLibraryFromNavidrome, showSavedLibrary } from './lib/syncEngine'
   import { ensureTagProbeAfterRestore, tagProbeState } from './lib/metadataScanner'
   import { deriveActivityStatus } from './lib/activityStatus'
   import { shouldOpenShortcuts } from './lib/keyboardHelp'
@@ -137,6 +137,67 @@
     }
   }
 
+  /** Ask the server for the current library, then start the background work
+   *  that must see its answer. Never rejects. */
+  async function refreshLibraryAtBoot(configured: boolean): Promise<void> {
+    if (configured) {
+      const s = $settings
+      setCachedConfig({ baseUrl: s.navidromeUrl!, username: s.navidromeUser!, password: s.navidromePassword! })
+      navidromeConnection.set({ connected: false, checking: true })
+      navidromeLoadStatus.set({ loading: true, loaded: 0, failed: 0 })
+      try {
+        // Shared pipeline: connect → library + metadata seeding → server
+        // lastScan → automatic incremental WebDAV scan when configured.
+        const result = await loadLibraryFromNavidrome()
+        navidromeConnection.set({ ...result.connection, checking: false })
+        navidromeLoadStatus.set({
+          loading: false,
+          loaded: result.loadResult.loaded,
+          failed: result.loadResult.failed,
+          error: result.loadResult.error,
+          cached: result.loadResult.cached,
+          cancelled: result.loadResult.cancelled,
+          failure: result.loadResult.failure,
+        })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        navidromeConnection.set({ connected: false, error: msg, checking: false })
+        navidromeLoadStatus.set({ loading: false, loaded: 0, failed: 0, error: msg })
+      }
+      // Codec capability probe for the chosen transcode format, using a real
+      // song id — a fake one would 404 and read as a decode failure. Verdicts
+      // persist; a failed probe falls back to mp3 and says so in Settings.
+      const probeTrack = $library.find((t) => t.trackId.startsWith('navidrome-'))
+      if (probeTrack) {
+        void ensureFormatProbe($settings.transcodeFormat ?? 'opus', probeTrack.trackId.replace(/^navidrome-/, '')).catch(() => {})
+      }
+    }
+
+    // Restore the tag-evidence cache. Online reconnect scans already own the
+    // lifecycle; the helper waits for that scan/tail and deduplicates through
+    // the probe mutex. Offline startup is intentionally a no-op.
+    if ($settings.webdavUrl && $settings.webdavUser && $settings.webdavToken
+        && navigator.onLine !== false && !get(effectiveLowData)) {
+      void ensureTagProbeAfterRestore().catch((err) => {
+        console.warn('[metadata] restore tag probe failed:', err)
+      })
+    }
+
+    // Offline downloads: verify stored bytes, reconcile against the library,
+    // sync native pins. A storage failure degrades to "no downloads".
+    void initOfflineDownloads()
+      .then(() => {
+        // SECOND, idempotent floor pass (2026-12-12): the reconcile above can
+        // still mark a `ready` row stale (library-missing) or failed (its bytes
+        // are gone), which the early boot trim could not know yet. Skipped once
+        // the user has started something: the press owns the queue from then on.
+        if (!get(currentTrack)) applyOfflineQueueFloorAtBoot()
+      })
+      .catch((err) => {
+        console.warn('[offline] init failed:', err)
+      })
+  }
+
   onMount(async () => {
     checkDebugHud()
     // Lyrics/art split gate — keep in sync with the md: breakpoint (768px).
@@ -205,68 +266,18 @@
     // owns the flip + the one-kick-on-lift in the correct order.
     scrobbleFlushEngine.setAutoFlushEnabled(!get(effectiveLowData))
 
-    const s = $settings
-    if (s.navidromeUrl && s.navidromeUser && s.navidromePassword) {
-      setCachedConfig({ baseUrl: s.navidromeUrl, username: s.navidromeUser, password: s.navidromePassword })
-      navidromeConnection.set({ connected: false, checking: true })
-      navidromeLoadStatus.set({ loading: true, loaded: 0, failed: 0 })
-      try {
-        // Shared pipeline: connect → library + metadata seeding → server
-        // lastScan → automatic incremental WebDAV scan when configured.
-        const result = await loadLibraryFromNavidrome()
-        navidromeConnection.set({ ...result.connection, checking: false })
-        navidromeLoadStatus.set({
-          loading: false,
-          loaded: result.loadResult.loaded,
-          failed: result.loadResult.failed,
-          error: result.loadResult.error,
-          cached: result.loadResult.cached,
-          cancelled: result.loadResult.cancelled,
-          failure: result.loadResult.failure,
-        })
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        navidromeConnection.set({ connected: false, error: msg, checking: false })
-        navidromeLoadStatus.set({ loading: false, loaded: 0, failed: 0, error: msg })
-      }
-      // Fire-and-forget codec capability probe for the chosen transcode
-      // format (opus default), using a real song id — a fake one would 404
-      // and read as decode failure. Verdicts persist in the settings store;
-      // a failed probe auto-falls back to mp3 and surfaces a settings notice.
-      const probeTrack = get(library).find((t) => t.trackId.startsWith('navidrome-'))
-      if (probeTrack) {
-        void ensureFormatProbe($settings.transcodeFormat ?? 'opus', probeTrack.trackId.replace(/^navidrome-/, '')).catch(() => {})
-      }
-    }
-
-    // Restore the tag-evidence cache in the background when a library was
-    // recovered from local state. Online reconnect scans already own the
-    // lifecycle; the helper waits for that scan/tail and deduplicates through
-    // the probe mutex. Offline startup is intentionally a no-op.
-    if ($settings.webdavUrl && $settings.webdavUser && $settings.webdavToken
-        && (typeof navigator === 'undefined' || navigator.onLine !== false)
-        && !get(effectiveLowData)) {
-      void ensureTagProbeAfterRestore().catch((err) => {
-        console.warn('[metadata] restore tag probe failed:', err)
-      })
-    }
-
-    // Offline downloads (2026-12-07): mirror the table, verify stored bytes,
-    // reconcile against the freshly loaded library, sync native pins. Never
-    // blocks boot — a storage failure degrades to "no downloads".
-    void initOfflineDownloads()
-      .then(() => {
-        // SECOND, idempotent floor pass (2026-12-12): the reconcile above can
-        // still mark a `ready` row stale (library-missing) or failed (its bytes
-        // are gone), which the early boot trim could not know yet. A removed
-        // row after that point leaves a row that only LOOKS playable — exactly
-        // what the cold-boot floor exists to prevent. Skipped once the user has
-        // started something: the press owns the queue from then on.
-        if (!get(currentTrack)) applyOfflineQueueFloorAtBoot()
-      })
-      .catch((err) => {
-        console.warn('[offline] init failed:', err)
-      })
+    // The library saved by the last load goes on screen first; the server is
+    // asked afterwards. Playback starts only once the library is there: the
+    // native reload reconcile PAUSES an engine that plays a track the library
+    // does not know. With nothing saved there is nothing to show or play, so
+    // the first load is waited for.
+    const configured = Boolean($settings.navidromeUrl && $settings.navidromeUser && $settings.navidromePassword)
+    const saved = configured && await showSavedLibrary().catch((err) => {
+      console.warn('[sync] could not read the saved library:', err)
+      return false
+    })
+    const refreshed = refreshLibraryAtBoot(configured)
+    if (!saved) await refreshed
 
     await playbackManager.init()
 

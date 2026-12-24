@@ -3084,3 +3084,14 @@ Albums listed and played their songs by year and then **title**, so "Zebra Intro
 **Known, not changed here.** The same naming gap affects credits: `composer` is sent as `displayComposer`, and lyricist/producer/performer only as `contributors[]`. Those searches rely on file tags today.
 
 **Behaviour change to expect.** Albums the server considers separate (for example two release dates) are now separate cards, matching Navidrome's own UI.
+
+## 2026-12-23b — Startup shows the saved library and asks the server afterwards
+
+The boot awaited the whole Navidrome load before starting playback, although the library was in IndexedDB. Measured on the built app with a mocked server: 6.5 s with a normally slow server, 30.5 s with one that never answers, and no end at all with one that sends headers and stalls (the timeout was cleared when the headers arrived).
+
+- `syncEngine.showSavedLibrary()` puts the saved copy on screen, then `playbackManager.init()` runs, and `App.svelte`'s `refreshLibraryAtBoot` does the ordinary load in the background. Starting playback *without* the library would have been wrong: `_reconcileNativeReload` pauses an engine that plays a track the library does not know. With no saved copy the first load is still awaited, for the same reason.
+- The saved copy is provisional: `setLibrary(…, false)` skips the queue reconcile and the metadata GC. The load that follows owns both, and the server-version gate (D14). If it confirms the saved copy, the same array is reused, so no view re-derives.
+- **The race this opens:** the user can now rate a song while a load runs, and in navidrome mode the answer would have put the old rating back. `seedNavidromeFeedback` takes the metadata map from when the server was asked and skips rows whose rating or heart changed since.
+- `fetchText` times out on 30 s of *silence*, over the whole body. A total limit would have cut off a large page on a slow link.
+
+The review also proposed a shorter ping timeout. It is still 30 s on purpose: nothing waits for it any more, nothing retries after it, and a server waking from sleep would be declared unreachable for the whole session.

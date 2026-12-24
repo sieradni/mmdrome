@@ -493,7 +493,8 @@ export function setLibrary(tracks: Track[], complete = true): void {
     reconcileQueueWithLibrary(tracks)
     pruneStaleMetadata(tracks)
   }
-  library.set(tracks)
+  // A refresh that confirmed the list on screen must not re-derive every view.
+  if (get(library) !== tracks) library.set(tracks)
 }
 
 function reconcileQueueWithLibrary(tracks: Track[]): void {
@@ -902,8 +903,12 @@ export function initMetadataForTracks(tracks: Track[]): void {
  * overwrites entries that were not locally modified (`syncStatus: 'synced'`).
  * In 'webdav' mode, existing WebDAV ratings take precedence over Navidrome's
  * integer-rounded star ratings.
+ *
+ * `askedFrom` is `metadataCache` as it was when the server was asked. A row
+ * whose rating or heart has changed since is newer than the answer and is left
+ * alone: the library is usable while a load runs, so a song can be rated then.
  */
-export function seedNavidromeFeedback(tracks: Track[]): void {
+export function seedNavidromeFeedback(tracks: Track[], askedFrom?: ReadonlyMap<string, LocalMetadataStore>): void {
   const cache = get(metadataCache)
   const source = get(settings).ratingSource ?? 'webdav'
   const updates: LocalMetadataStore[] = []
@@ -913,6 +918,10 @@ export function seedNavidromeFeedback(tracks: Track[]): void {
     if (starred === undefined && userRating === undefined) continue
     const existing = cache.get(t.trackId)
     if (existing && existing.syncStatus === 'pending_sync') continue
+    if (askedFrom && existing) {
+      const before = askedFrom.get(t.trackId)
+      if (existing.rating !== (before?.rating ?? 0) || existing.loved !== (before?.loved ?? false)) continue
+    }
 
     let rating = existing?.rating ?? 0
     if (source === 'navidrome' || !existing || (!existing.webdavPath && rating === 0)) {
