@@ -23,7 +23,7 @@
 
 /* The build replaces this line (scripts/swManifest.mjs). The unbuilt worker is
    inert: main.ts never registers one on a development host. */
-const BUILD = {"version":"475a5b6c6a1c","entry":"assets/index-CQtNXa6v.js","files":["index.html","manifest.webmanifest","icon-192.png","soundtouch-processor.js","eq-processor.js","assets/App-CRtmdhW7.css","assets/App-CmSRM-9E.js","assets/__vite-browser-external-BRyEmtFe.js","assets/index-CQtNXa6v.js","assets/index-DdcZ_ptl.css","assets/nativePlugin-DFDT0lGq.js","assets/playbackManager-ChAkcwos.js","assets/rolldown-runtime-Bh1tDfsg.js","assets/secureStore-CQa0HtE8.js","assets/space-grotesk-latin-wght-normal-BhU9QXUp.woff2"]}
+const BUILD = {"version":"16b7a056a0d2","entry":"assets/index-DjBxv6t1.js","files":["index.html","manifest.webmanifest","icon-192.png","soundtouch-processor.js","eq-processor.js","assets/App-Bmn5wF4h.js","assets/App-CRtmdhW7.css","assets/__vite-browser-external-BRyEmtFe.js","assets/index-DdcZ_ptl.css","assets/index-DjBxv6t1.js","assets/nativePlugin-cc6c8mlo.js","assets/playbackManager-D0HIatp5.js","assets/rolldown-runtime-Bh1tDfsg.js","assets/secureStore-C6dVmgAA.js","assets/space-grotesk-latin-wght-normal-BhU9QXUp.woff2"]}
 
 const SHELL_PREFIX = 'mmdrome-shell-'
 /** The single unversioned shell bucket used before 2026-12-23. */
