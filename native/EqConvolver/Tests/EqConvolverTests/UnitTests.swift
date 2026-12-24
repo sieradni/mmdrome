@@ -69,11 +69,17 @@ final class UnitTests: XCTestCase {
 
     /// Falling noise that starts at full level, like a real response.
     private func response(_ count: Int, seed: Float) -> [Float] {
-        (0..<count).map { i in i == 0 ? 0.8 : 0.3 * sin(seed * Float(i * i % 9973)) * exp(-4 * Float(i) / Float(count)) }
+        // In steps, because the compiler gives up on it as one expression.
+        (0..<count).map { (i: Int) -> Float in
+            if i == 0 { return 0.8 }
+            let noise: Float = sin(seed * Float(i * i % 9973))
+            let level: Float = exp(-4 * Float(i) / Float(count))
+            return 0.3 * noise * level
+        }
     }
 
     private func assertEqual(_ out: [Float], _ expected: [Float], _ note: String, line: UInt = #line) {
-        let worst = zip(out, expected).map { abs($0 - $1) }.max() ?? .infinity
+        let worst: Float = zip(out, expected).map { abs($0 - $1) }.max() ?? .infinity
         XCTAssertLessThan(worst, 1e-3, note, line: line)
     }
 
@@ -137,7 +143,7 @@ final class UnitTests: XCTestCase {
         XCTAssertEqual(out[0], 0.5, accuracy: 1e-3)
         XCTAssertEqual(out[720], 0.375, accuracy: 2e-3, "half way after 15 ms")
         XCTAssertEqual(out[2000], 0.25, accuracy: 1e-4)
-        let steps = zip(out, out.dropFirst()).map { abs($0 - $1) }.max()!
+        let steps: Float = zip(out, out.dropFirst()).map { abs($0 - $1) }.max()!
         XCTAssertLessThan(steps, 1e-3, "no step that could click")
     }
 
