@@ -11,6 +11,8 @@ Read before changing: `ios/`, `scripts/build-ios.mjs`, `scripts/release-*.mjs`, 
 - `BackgroundAudioCore` MUST stay its own SPM package: `swift test` builds every package target, and the plugin target fails on macOS (`import Capacitor` — XCFrameworks have no macOS slices).
 - **Boundary tests around FP percentages must keep a margin (2026-09-12, run 140)**: a Core XCTest used `abs(0.41 - 0.4) >= 0.01` as its "above the window" case — binary FP gives 0.00999…95, JUST below the window, so the pure core correctly gated the sample and the test failed in CI. Pick values comfortably past the boundary (0.42) and note why; never test an FP threshold AT the threshold. Same lesson mirrors the JS side (`snapPitchToSemitone` half-away-from-zero).
 
+- **What CI runs of the Swift code**: `swift test` on macOS for `native/BackgroundAudioCore`, `native/StreamFileSupport` and `native/EqConvolver`, the last one with the audio unit inside a real, offline `AVAudioEngine`. Then the app is built. The app target itself has no tests, so logic belongs in the packages.
+
 ## Rules
 
 - **E5 — iOS build invariants**: `VITE_BASE=./`; `sync:ios` chain; `BackgroundAudioCore` = own SPM package; native verification = `ios.yml` only (§3.5).

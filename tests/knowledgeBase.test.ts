@@ -7,12 +7,12 @@ const areas = readdirSync('docs/knowledge').map((file) => ({
   file,
   text: readFileSync(`docs/knowledge/${file}`, 'utf8'),
 }))
-const idsIn = (text: string) => [...text.matchAll(/^- \*\*([A-F]\d+[a-z]?) — /gm)].map((m) => m[1])
+const idsIn = (text: string) => [...text.matchAll(/^- \*\*([A-G]\d+[a-z]?) — /gm)].map((m) => m[1])
 
 /** "A4–A8 A10" → A4 A5 A6 A7 A8 A10 */
 function expand(cell: string): string[] {
   return cell.trim().split(/\s+/).filter(Boolean).flatMap((part) => {
-    const range = /^([A-F])(\d+)–[A-F](\d+)$/.exec(part)
+    const range = /^([A-G])(\d+)–[A-G](\d+)$/.exec(part)
     if (!range) return [part]
     const [, letter, from, to] = range
     return Array.from({ length: Number(to) - Number(from) + 1 }, (_, i) => `${letter}${Number(from) + i}`)

@@ -3123,3 +3123,18 @@ A reload still starts at Songs. Restoring a deeper screen would reopen a player 
 - New rules for this branch: A24 (service worker), C13 (album identity), C14 (navigation), C15 (startup).
 - Dropped: the "active field-reliability register" paragraph, which still called shipped work open. The register itself is in `docs/plans/`, and `docs/README.md` states its status.
 - `tests/knowledgeBase.test.ts` checks the core's size, that the table lists exactly the rules each file holds, that no number is used twice, and that no rule points at a line number.
+
+## 2026-12-24 — The equalizer has two modes and one engine
+
+The old equalizer was one editor for two jobs, on four engines that did not agree. An imported Equalizer APO file lost filters: one with 15 peaks and a `GraphicEQ` line played up to 8 dB off. iOS stopped at 24 bands and had no curves. The ten sliders overlapped, so +5 dB on the screen was +9.9 dB in the ear. The [plan](plans/2026-12-23-equalizer-two-modes.md) has the design; the rules are G1–G13 and E14.
+
+- **Bands** is ten sliders and the line through them. **Config** is an Equalizer APO config, kept as text: paste or pick it, switch lines, drag points. Every command works that can be expressed as an impulse response, `If`, `Eval` and `Convolution` included.
+- **One TypeScript compiler makes one impulse response, and the engines only play it.** That is why web and iOS cannot differ in what a config means. A bank of biquads would have been cheaper on the processor but would have needed a second implementation of every filter in Swift, and that is where the old differences came from.
+- iOS has no zero-latency convolver to use, so `native/EqConvolver` is our own, in C, in our own audio unit. The usual response costs about 1 % of a desktop core and the longest one allowed (2.5 s, both sides mixed) about 7 %.
+- Compared with what Equalizer APO itself renders, the worst difference is 0.27 dB, from 20 Hz to 20 kHz.
+- **`ConvolverNode` starts empty.** Fading to a new one at once made narrow bass filters sag on every change, so a new one plays unheard until it has built up.
+- **A long impulse response made dragging slow**, 130 ms for each step with a file of 2 s. Order does not matter for linear steps, so the filters now run over the file itself instead of being convolved with it, and the curve of a file is measured once. It takes 20 ms.
+- Making the Fourier transform work in blocks that fit the cache was measured as well. It gained a fifth and was left out.
+- Built-in presets keep their numbers and sound milder, because the bands no longer add up. Saved presets become configs that sound as before. Files imported earlier were already changed on import and have to be imported again.
+
+Not measured: Safari's `ConvolverNode`, which has no test host here.

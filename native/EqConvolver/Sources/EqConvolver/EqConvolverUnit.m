@@ -6,7 +6,7 @@
 
 #import "eq_convolver.h"
 
-/** The longest response the compiler makes: four times 16384 samples at 44.1 kHz, and a second of delay. */
+/** The longest response JavaScript makes (LONGEST_SECONDS in eqCompile.ts). The memory is reserved before it comes. */
 static const double kLongestSeconds = 2.5;
 static const double kFadeSeconds = 0.03;
 

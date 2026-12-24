@@ -1,6 +1,6 @@
 # Equalizer: two modes, one engine
 
-Status: agreed with the maintainer on 2026-12-23, in progress on the `equalizer-two-modes` branch.
+Status: built as described, 2026-12-24. The rules that keep it this way are in [equalizer](../knowledge/equalizer.md) (G1–G13) and [native-audio](../knowledge/native-audio.md) (E14).
 
 ## Why
 
@@ -17,11 +17,11 @@ The old equalizer had one editor for two different jobs and four engines behind 
 
 **Config.** An Equalizer APO config. The text is the source of truth and is stored exactly as pasted.
 
-- Paste text, or pick one or more `.txt` files. A picked `config.txt` brings its `Include` files with it.
+- Paste text, or pick one or more files. A picked `config.txt` brings its `Include` files and the WAV files of its `Convolution` lines with it. WAV files alone become a config that uses them.
 - The lines are listed with a switch each. Off adds `#`, on removes it. Tapping a line edits its values and rewrites only that line. Dragging a dot in the graph does the same.
 - A line that cannot be applied says so on its own row, with the reason. Nothing is skipped silently.
 - One `Device` name applies everywhere. With several, the app asks which to use.
-- Copy or export gives the text back.
+- Copy gives the text back.
 
 **Headroom.** On by default in both modes. It lowers the level by however far the curve rises above 0 dB, on top of the file's own `Preamp`, and shows the number. Off is Equalizer APO's own level.
 
@@ -34,7 +34,8 @@ Each mode keeps its own settings when the user switches.
 | `Preamp`, `Filter` (all types, `IIR` included), `GraphicEQ` | applied |
 | `Channel`, `Copy`, `Delay` | applied, for stereo |
 | `Include`, `Device`, `Stage` | applied. `Stage: capture` lines are for recording and stay out |
-| `Convolution`, `If`, `ElseIf`, `Else`, `EndIf`, `Eval`, inline `` `expressions` `` | second part of this plan |
+| `If`, `ElseIf`, `Else`, `EndIf`, `Eval`, inline `` `expressions` `` | applied, and a line whose values are calculated can only be edited as text |
+| `Convolution` | applied, WAV with 8 to 32 bits, or 32 and 64 bits floating point |
 | `VSTPlugin`, `LoudnessCorrection`, registry functions | shown as not supported |
 
 The rules follow Equalizer APO's own source, read for behaviour only. It is GPLv2 and mmdrome is Apache 2.0: this is an independent implementation, no code is copied.
@@ -49,6 +50,9 @@ Rules that are easy to get wrong:
 - `GraphicEQ` is linear in dB over log frequency, holds its end values, and is a 16,384-sample minimum-phase filter with a falling half-Hann window.
 - `Channel` lasts until the next `Channel` line. After an `Include` the selection from before it is back. `Copy` ignores the selection, reads every source before it writes, and can create channels.
 - `Device` skips the rest of its file until the next `Device` line that matches.
+- `Convolution` gives the selected channels the channels of the file in turn, starting over after the last. Nothing is normalised.
+
+One difference is on purpose. Equalizer APO passes over an impulse response whose sample rate is not the one of the device. Nobody can choose the rate of a phone, so mmdrome converts the file. Configs often list the same correction once for each rate, though, and all of them together would be too much. Of files with different rates only the one that fits best is used: the rate in use, else the next higher one.
 
 ## How it works
 
@@ -64,21 +68,28 @@ Every supported command is linear, so a whole config is one stereo impulse respo
 | --- | --- |
 | `apoLine` | one line of text to values, and why a line is not valid |
 | `apoLineEdit` | writing one changed value back into its line |
+| `apoExpression` | the language of `If`, `Eval` and inline expressions |
 | `apoProgram` | files and device to an ordered list of operations, and the state of every line |
+| `apoDescribe`, `eqGraph` | what the screen shows of a line, and the axes of the graph |
+| `eqFiles`, `eqWav` | picked files to a config, and impulse responses at the rate in use |
+| `eqBands`, `eqOps` | the ten bands, and the list of operations both modes end up as |
 | `eqBiquad`, `eqGraphic`, `eqFft` | the maths of one filter |
 | `eqResponse` | operations to the curve, its peak and the headroom |
 | `eqCompile` | operations to the impulse response |
+| `eqSound` | what a setting sounds like, for the screen and the engines |
 | `eqModel`, `eqSession`, `eqStore` | presets, the working copy, saving |
+| `eqLegacy` | the settings of the equalizer before this one |
 | `eqEngineSync` | the one path from the session to the engine |
-| `webEqNode` | two `ConvolverNode` slots and the fade between them |
+| `webEqNode` | a `ConvolverNode`, and the fade to the next one |
+| `nativeEqSender` | what is sent to iOS, and for which sample rates |
 
-All but the last two are pure and tested in Node.
+All of it runs in Node, where it is tested.
 
-**Impulse response.** 16,384 samples up to 48 kHz, in proportion above that. A narrow filter in the bass rings longer, so the length doubles, up to four times, until cutting it off costs less than 0.1 dB at the filter's centre. Delays add their own length. One path when both sides are equal, two when left and right differ, four when `Copy` mixes them.
+**Impulse response.** 16,384 samples up to 48 kHz, in proportion above that. A narrow filter in the bass rings longer, so the length doubles, up to four times, until cutting it off costs less than 0.1 dB at the filter's centre. Delays and files add their own length, 2 seconds at most together, and no response is longer than 2.5. One path when both sides are equal, two when left and right differ, four when `Copy` mixes them.
 
-**Web.** The browser's `ConvolverNode`. A change goes into the idle slot and fades in over 30 ms, so nothing clicks. With the equalizer off, or a flat curve, no convolver runs.
+**Web.** The browser's `ConvolverNode`. A change gets a convolver of its own. That one starts empty, so it plays unheard until it has built up, at most 0.3 s with narrow bass filters, and then fades in over 30 ms. Nothing clicks and the bass does not sag. With the equalizer off, or a flat curve, no convolver runs.
 
-**iOS.** `native/EqConvolver`: a small convolver in C (no allocation, no locks and no added delay on the audio thread) inside an `AUAudioUnit` that takes the place of `AVAudioUnitEQ`. JavaScript sends the impulse for 44.1 and 48 kHz, so the unit can follow the engine's rate while JavaScript sleeps in the background.
+**iOS.** `native/EqConvolver`: a small convolver in C (no allocation, no locks and no added delay on the audio thread) inside an `AUAudioUnit` that takes the place of `AVAudioUnitEQ`. JavaScript sends the impulse for 44.1 and 48 kHz, so the unit can follow the engine's rate while JavaScript sleeps in the background. A new response sees the sound of before, so it needs no time to build up.
 
 ## Saved settings
 
