@@ -36,6 +36,13 @@ export interface ReplayGainValues {
   albumGain: number
 }
 
+export interface NavidromeContributor {
+  role: string
+  /** What the person did within the role, e.g. a performer's instrument. */
+  subRole?: string
+  artist: { id: string; name: string }
+}
+
 export interface NavidromeSong {
   id: string
   title: string
@@ -57,6 +64,12 @@ export interface NavidromeSong {
   /** The OpenSubsonic name for the album artist, and the only one Navidrome
    *  sends (server/subsonic/responses `OpenSubsonicChild`). */
   displayAlbumArtist?: string
+  /** Every composer in one string; Navidrome sends no `composer`. */
+  displayComposer?: string
+  /** Every other credit, one row per person and role. Navidrome sends no
+   *  `lyricist`/`producer`/`performer` fields; the role values are lowercase
+   *  (model/participants.go). */
+  contributors?: NavidromeContributor[]
   composer?: string
   performer?: string
   lyricist?: string
@@ -610,6 +623,13 @@ function deriveFileType(song: NavidromeSong): Track['fileType'] {
   return 'mp3'
 }
 
+/** The names credited with a role, joined the way Navidrome joins
+ *  `displayComposer`. A performer has one row per instrument, so names repeat. */
+function creditedNames(song: NavidromeSong, role: string): string | undefined {
+  const names = (song.contributors ?? []).filter((c) => c.role === role).map((c) => c.artist?.name)
+  return [...new Set(names.filter(Boolean))].join(' • ') || undefined
+}
+
 export function navidromeSongToTrack(song: NavidromeSong): Track {
   const fileType = deriveFileType(song)
   const albumArtist = song.displayAlbumArtist || song.albumArtist || undefined
@@ -623,10 +643,10 @@ export function navidromeSongToTrack(song: NavidromeSong): Track {
     year: song.year,
     duration: song.duration || 0,
     fileType,
-    composer: song.composer,
-    lyricist: song.lyricist,
-    producer: song.producer,
-    performer: song.performer,
+    composer: song.displayComposer || creditedNames(song, 'composer') || song.composer || undefined,
+    lyricist: creditedNames(song, 'lyricist') || song.lyricist || undefined,
+    producer: creditedNames(song, 'producer') || song.producer || undefined,
+    performer: creditedNames(song, 'performer') || song.performer || undefined,
     bitrate: song.bitRate,
     size: song.size,
     createdAt: song.created ? new Date(song.created).getTime() : undefined,
