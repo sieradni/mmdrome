@@ -17,7 +17,7 @@ const ASSETS = [
 
 test('the shell is every script and stylesheet plus the default font, without the tag library', () => {
   const files = selectShellFiles(ASSETS, ['taglib-wrapper-XD.js'])
-  for (const needed of ['index.html', 'manifest.webmanifest', 'soundtouch-processor.js', 'eq-processor.js']) {
+  for (const needed of ['index.html', 'manifest.webmanifest', 'soundtouch-processor.js']) {
     assert.ok(files.includes(needed), needed)
   }
   assert.deepEqual(

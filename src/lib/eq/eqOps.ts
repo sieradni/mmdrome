@@ -28,6 +28,14 @@ export function bandsOps(gains: number[]): EqOp[] {
   return [{ kind: 'graphic', channels: STEREO, points }]
 }
 
+/** True for a step that leaves the sound as it is, like a filter with a gain of 0 dB. */
+export function isNeutral(op: EqOp): boolean {
+  if (op.kind === 'gain') return op.db === 0
+  if (op.kind === 'graphic') return op.points.every((p) => p.gainDb === 0)
+  if (op.kind === 'iir') return op.b.every((b, i) => b === op.a[i])
+  return op.kind === 'delay' && op.samples === 0
+}
+
 /** Only `Copy` makes one side depend on the other. */
 export function mixesChannels(ops: EqOp[]): boolean {
   return ops.some((op) => op.kind === 'copy')

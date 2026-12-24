@@ -5,7 +5,6 @@ import { playbackSpeed, pitchOctaves, tapeMode, snapTolerance, masterGain } from
 import { snapPitchToSemitone } from './playbackCore/pitchSnap'
 import { mapBinsToBandsInto } from './eq/spectrumCore'
 import {
-  liveBandChanges,
   resolveAppliedEq,
   NATIVE_EQ_PLATFORM,
   WEB_EQ_PLATFORM,
@@ -13,6 +12,8 @@ import {
   type EqPlatform,
 } from './eq/eqEffective'
 import type { EqPreset } from './eq/eqTypes'
+import { legacyConfig } from './eq/eqLegacy'
+import { settingImpulse } from './eq/eqSound'
 
 /**
  * Engine facade shared by views (EQ, pitch/speed, volume) and the playback
@@ -178,11 +179,8 @@ class EngineFacade {
    * All, preset deletion) and every bypass flip, so a state change cannot
    * forget to reach the audio.
    *
-   * `resolveAppliedEq` decides WHAT runs (disabled bands skipped, iOS's band
-   * cap, bypassed preamp); `liveBandChanges` decides HOW it lands — same band
-   * set → per-band writes with no chain rebuild, otherwise a full
-   * re-materialization. Native takes the whole snapshot: AVAudioUnitEQ has no
-   * live rewire worth maintaining, and its snapshot is already band-limited.
+   * The web engine gets one response for the whole setting. Native still takes
+   * the bands (`resolveAppliedEq`: disabled bands skipped, iOS's band cap).
    */
   applyEq(state: EqPreset, bypassed: boolean): void {
     const applied = resolveAppliedEq(state, this.eqPlatform, bypassed)
@@ -194,26 +192,8 @@ class EngineFacade {
       return
     }
 
-    audioManager.setEqBypass(bypassed)
-    audioManager.setPreampDb(applied.preampDb)
-
-    const live =
-      previous &&
-      previous.applied.path === applied.path &&
-      previous.state.graphicEqCurves === state.graphicEqCurves
-        ? liveBandChanges(previous.state.filters, state.filters)
-        : null
-    if (live) {
-      for (const i of live) {
-        const f = state.filters[i]
-        audioManager.setEqBandParams(i, f.frequency, f.gain, f.q)
-      }
-      return
-    }
-    // A curve stack plays its stored points verbatim; the band list is only
-    // context there, so the FULL model goes over (bands off must not drop it).
-    if (applied.path === 'curve') audioManager.applyGraphicEQ(state.filters, state.graphicEqCurves)
-    else audioManager.applyFiltersConfig(state.filters)
+    const setting = legacyConfig(state)
+    audioManager.setEq((sampleRate) => (bypassed ? null : settingImpulse(setting, sampleRate, false)))
   }
 
   /**
