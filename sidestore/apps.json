@@ -27,7 +27,8 @@
           "date": "2026-12-24T01:10:38.597Z",
           "localizedDescription": "Albums play in disc and track order, and albums that share a name are no longer merged. Your library shows straight away at startup and refreshes in the background. Songs link to their album and artist, and you can rate and love the playing song from the player. The player artwork no longer covers the controls on small phones. In the web app, Back closes the top screen, the app opens without a connection after one visit, and downloads survive updates.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.13.0/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5326593
         },
         {
           "version": "1.12.7",
