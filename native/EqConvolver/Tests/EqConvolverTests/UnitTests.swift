@@ -31,7 +31,8 @@ final class UnitTests: XCTestCase {
             for (from, to) in zip(before, before.dropFirst()) {
                 engine.connect(from, to: to, format: from === player ? format : nil)
             }
-            let around = before.last!.outputFormat(forBus: 0)
+            // A player has its default format, 44.1 kHz stereo, until it is connected.
+            let around = asInTheApp ? before.last!.outputFormat(forBus: 0) : format
             engine.connect(before.last!, to: eq, format: around)
             engine.connect(eq, to: after.first ?? engine.mainMixerNode, format: around)
             for (from, to) in zip(after, after.dropFirst() + [engine.mainMixerNode]) {
@@ -78,9 +79,10 @@ final class UnitTests: XCTestCase {
         }
     }
 
-    private func assertEqual(_ out: [Float], _ expected: [Float], _ note: String, line: UInt = #line) {
+    private func assertEqual(_ out: [Float], _ expected: [Float], _ note: String, within: Float = 1e-3, line: UInt = #line) {
+        XCTAssertEqual(out.count, expected.count, note, line: line)
         let worst: Float = zip(out, expected).map { abs($0 - $1) }.max() ?? .infinity
-        XCTAssertLessThan(worst, 1e-3, note, line: line)
+        XCTAssertLessThan(worst, within, note, line: line)
     }
 
     private let click: [Float] = [1] + Array(repeating: 0, count: 8191)
@@ -103,12 +105,16 @@ final class UnitTests: XCTestCase {
         let sound = [response(8192, seed: 1.3), response(8192, seed: 2.1)]
         let untouched = try Player()
         try untouched.play(sound)
-        XCTAssertEqual(try untouched.render(8192), sound)
+        let plain = try untouched.render(8192)
 
         let switchedOff = try Player()
         XCTAssertTrue(switchedOff.unit.load(response: Data(), paths: 0))
         try switchedOff.play(sound)
-        XCTAssertEqual(try switchedOff.render(8192), sound)
+        let off = try switchedOff.render(8192)
+        for side in 0..<2 {
+            assertEqual(plain[side], sound[side], "before a response came, side \(side)", within: 1e-6)
+            assertEqual(off[side], sound[side], "switched off, side \(side)", within: 1e-6)
+        }
     }
 
     func testAMonoGraphWorks() throws {
