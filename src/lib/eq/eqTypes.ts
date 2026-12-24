@@ -28,6 +28,12 @@ export interface EqFilterConfig {
   curve?: EqCurveType
 }
 
+/** A config file as it was pasted or picked. The text is never reformatted. */
+export interface EqFile {
+  name: string
+  text: string
+}
+
 /** A single GraphicEQ frequency-gain point */
 export interface EqPoint {
   frequency: number
