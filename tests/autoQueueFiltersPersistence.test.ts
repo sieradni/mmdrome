@@ -107,7 +107,7 @@ test('decodeAutoQueueFilters reads the CURRENT clause shape and ignores stray le
 })
 
 test('scopes never persist: setting a scope writes no scope keys into the Dexie row', () => {
-  autoQueueScope.set({ albumScope: 'The Album', artistScope: undefined })
+  autoQueueScope.set({ albumScope: { key: 'id:al-1', name: 'The Album' } })
   autoQueueFilterFields.update((f) => ({ ...f, minRating: 55 }))
   const saved = rows.get('autoQueueFilters')
   assert.ok(saved !== undefined && typeof saved === 'object' && !Array.isArray(saved), 'a filter write persists the object row')
@@ -116,7 +116,7 @@ test('scopes never persist: setting a scope writes no scope keys into the Dexie 
   assert.ok(!('artistScope' in savedObj), 'artistScope must never reach the persisted row')
   assert.equal(savedObj.minRating, 55)
   // The combined store still exposes the scope to queueManager/playbackManager.
-  assert.equal(get(autoQueueFilters).albumScope, 'The Album')
+  assert.equal(get(autoQueueFilters).albumScope?.name, 'The Album')
 })
 
 test('scope set without a filter write persists nothing (row untouched)', () => {

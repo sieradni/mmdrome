@@ -14,11 +14,10 @@
   import { confirmedOffline } from '../lib/networkMode'
   import { playableOfflineIds } from '../lib/offlineAvailability'
 
-  let { track, showAlbum = true, showDuration = false, showAlbumArtist = false, dataTrackId, ondetails, onplay, highlightTokens = [], playing = false, windowed = false }: {
+  let { track, showAlbum = true, showDuration = false, dataTrackId, ondetails, onplay, highlightTokens = [], playing = false, windowed = false }: {
     track: Track
     showAlbum?: boolean
     showDuration?: boolean
-    showAlbumArtist?: boolean
     dataTrackId?: string
     ondetails?: () => void
     onplay?: (trackId: string) => void
@@ -264,14 +263,6 @@
       <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" /></svg>
     {/if}
   </button>
-
-  <!-- Album-artist column (album/artist detail views): only when it actually
-       DIFFERS from the track artist — on single-artist albums the two are
-       identical and the trailing name read as a duplicate (review
-       2026-09-11). Real use case: compilation various-artists albums. -->
-  {#if showAlbumArtist && track.albumArtist && track.albumArtist !== track.artist}
-    <span class="flex-shrink-0 text-xs text-muted/60 max-w-[120px] truncate">{track.albumArtist}</span>
-  {/if}
 
   <button
     type="button"

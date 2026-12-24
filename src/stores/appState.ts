@@ -56,6 +56,7 @@ export interface Track {
   albumReplayGain?: number
   albumArtist?: string
   trackNumber?: number
+  discNumber?: number
   comments?: string
   genre?: string
   starred?: boolean
@@ -250,7 +251,8 @@ export interface AutoQueueFilterFields extends FilterRuleSet {
 
 /** Session-only auto-queue scoping (B5) — NEVER persisted. */
 export interface AutoQueueScope {
-  albumScope?: string
+  /** `key` decides membership (`albumCore.albumKeyOf`); `name` is the label. */
+  albumScope?: { key: string; name: string }
   artistScope?: string
 }
 

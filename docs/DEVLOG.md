@@ -3072,3 +3072,15 @@ A native offline download could consume two retry attempts for one physical fail
 ## 2026-12-23 — The tag library loads when a file is read, not at boot
 
 `App.svelte` called `getTagLib()` on every start, so a user without WebDAV downloaded 684 KB of WebAssembly (229 KB compressed) for nothing. The three real callers already await it. The package is now a dynamic import too, which moved 38 KB out of the main chunk, and a failed load is no longer cached: the old singleton kept the rejected promise, so one offline start disabled every tag read and write until a reload. Pinned by `tests/taglibSingleton.test.ts` and the network assertion in `tests/e2e/smoke.spec.ts`.
+
+## 2026-12-23 — Albums have an identity and a running order
+
+Albums listed and played their songs by year and then **title**, so "Zebra Intro, Middle Song, An Ending" played backwards. The track number was mapped and used only for display and matching; the disc number was declared on the API type and dropped. Grouping was by album **name**, which merged two different "Greatest Hits", and the card showed the artist of the best-rated song, so one rated guest feature renamed the album.
+
+`src/lib/albumCore.ts` now owns all of it: identity (`albumId`, falling back to name plus album artist), disc/track order, the album artist, natural name order ("Vol. 2" before "Vol. 10"), and the discography order the Artists view uses. Albums, Artists, Downloads and the album auto-queue scope read the same module. The scope carries `{key, name}` instead of a name, and an unsorted fill inside a scope now starts from the scope's own order: starting an album at song 1 used to continue with whichever song came next in the alphabetical library.
+
+**The album artist was never populated on a real server.** The mapper read `song.albumArtist`; Navidrome sends `displayAlbumArtist` (`server/subsonic/responses/responses.go`, `OpenSubsonicChild`). Library caches hold the raw payload, so existing installs gain both fields without a re-sync. The trailing album-artist column in `TrackRow` is gone: it had never been visible, and the album header now carries the name once instead of on every compilation row.
+
+**Known, not changed here.** The same naming gap affects credits: `composer` is sent as `displayComposer`, and lyricist/producer/performer only as `contributors[]`. Those searches rely on file tags today.
+
+**Behaviour change to expect.** Albums the server considers separate (for example two release dates) are now separate cards, matching Navidrome's own UI.

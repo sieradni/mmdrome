@@ -1,4 +1,5 @@
 import type { LibraryFilterState } from './libraryFilters'
+import { albumKeyOf, orderByAlbum } from './albumCore'
 import { parseSearchQuery, trackMatchesQuery } from './searchCore'
 import {
   cloneFilterRuleSet,
@@ -164,7 +165,7 @@ export function matchesAutoQueueFilters(
   }
   if (!matchesFilterRuleSet(track, filters, ctx)) return false
 
-  if (filters.albumScope && track.album !== filters.albumScope) return false
+  if (filters.albumScope && albumKeyOf(track) !== filters.albumScope.key) return false
   if (filters.artistScope && track.artist !== filters.artistScope) return false
 
   if (filters.searchQuery) {
@@ -176,6 +177,22 @@ export function matchesAutoQueueFilters(
   }
 
   return true
+}
+
+/**
+ * The order a fill starts from before any sort applies. Inside an album or
+ * artist scope that is the order the view it was started from shows, so an
+ * album played from its third song goes on to the fourth. Everywhere else it is
+ * the library order.
+ */
+function scopeOrder(library: Track[], filters: AutoQueueFilters): Track[] {
+  const { albumScope, artistScope } = filters
+  if (!albumScope && !artistScope) return library
+  return orderByAlbum(
+    library.filter(
+      (t) => (!albumScope || albumKeyOf(t) === albumScope.key) && (!artistScope || t.artist === artistScope),
+    ),
+  )
 }
 
 /**
@@ -410,7 +427,7 @@ export function planAutoQueueFill(
     if (shuffle) {
       return { kept, pool, shuffle: true, wrapNotice: false, tiers: { 1: tier1, 2: tier2, 3: tier3 } }
     }
-    const orderRank = buildOrderRank(lib, sort, meta)
+    const orderRank = buildOrderRank(scopeOrder(lib, filters), sort, meta)
     // Sort/rotate WITHIN each priority tier. Recycling must never overtake a
     // fresh candidate merely because its rating or library position is earlier.
     const byId = new Map(pool.map((t) => [t.trackId, t]))

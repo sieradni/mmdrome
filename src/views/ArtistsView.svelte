@@ -10,6 +10,7 @@
   import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
+  import { compareNames, orderByAlbum } from '../lib/albumCore'
   import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
 
   import { playbackManager } from '../lib/playbackManager'
@@ -88,10 +89,10 @@
         const r = getRating(t.trackId)
         if (r > bestRating) { bestRating = r; bestTrack = t }
       }
-      const sorted = [...tracks].sort((a, b) => (a.year ?? 0) - (b.year ?? 0) || a.album.localeCompare(b.album) || a.title.localeCompare(b.title))
+      const sorted = orderByAlbum(tracks)
       result.push({ artist, tracks: sorted, thumbnailTrackId: bestTrack.trackId, rating: bestRating, ...makeGroupAggregates(sorted, getRating, getLoved, artist) })
     }
-    result.sort((a, b) => a.artist.localeCompare(b.artist))
+    result.sort((a, b) => compareNames(a.artist, b.artist))
 
     const tokens = parseSearchQuery(searchQuery)
     if (tokens.length > 0) {

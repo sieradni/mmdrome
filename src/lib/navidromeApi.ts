@@ -54,6 +54,9 @@ export interface NavidromeSong {
   albumId?: string
   created?: string
   albumArtist?: string
+  /** The OpenSubsonic name for the album artist, and the only one Navidrome
+   *  sends (server/subsonic/responses `OpenSubsonicChild`). */
+  displayAlbumArtist?: string
   composer?: string
   performer?: string
   lyricist?: string
@@ -587,11 +590,12 @@ function deriveFileType(song: NavidromeSong): Track['fileType'] {
 
 export function navidromeSongToTrack(song: NavidromeSong): Track {
   const fileType = deriveFileType(song)
+  const albumArtist = song.displayAlbumArtist || song.albumArtist || undefined
 
   return {
     trackId: `navidrome-${song.id}`,
     title: song.title || 'Unknown Title',
-    artist: song.artist || song.albumArtist || 'Unknown Artist',
+    artist: song.artist || albumArtist || 'Unknown Artist',
     album: song.album || 'Unknown Album',
     albumId: song.albumId,
     year: song.year,
@@ -608,8 +612,9 @@ export function navidromeSongToTrack(song: NavidromeSong): Track {
     coverArtId: song.coverArt,
     replayGain: song.replayGain?.trackGain,
     albumReplayGain: song.replayGain?.albumGain,
-    albumArtist: song.albumArtist,
+    albumArtist,
     trackNumber: song.track,
+    discNumber: song.discNumber,
     genre: song.genre,
     starred: isStarred(song.starred),
     userRating: song.userRating,
