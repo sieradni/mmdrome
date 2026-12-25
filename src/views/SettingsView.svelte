@@ -48,7 +48,7 @@ import {
   import { eqBypassed } from '../lib/eq/eqStore'
   import type { SettingsMap } from '../stores/appState'
   import type { WebdavFileEntry } from '../lib/db'
-  import { offlineStats, offlineStorage } from '../stores/offlineDownloads'
+  import { offlineStats } from '../stores/offlineDownloads'
   import { formatBytes } from '../lib/offline/offlineCore'
   import { refreshOfflineStorage } from '../lib/offlineManager'
 
@@ -1219,25 +1219,27 @@ import {
 {/snippet}
 
 <div class="flex h-full flex-col">
-  <div class="border-b border-white/10 px-4 py-3">
+  <div class="ui-column border-b border-white/10 py-3">
     {#if tab === null}
       <h2 class="text-sm font-medium uppercase tracking-wider text-muted">Settings</h2>
     {:else}
-      <button
-        onclick={() => navigate.returnTo({ at: 'settings' })}
-        class="flex items-center gap-1.5 rounded-lg px-2 py-2.5 -ml-2 text-sm font-medium text-muted transition-colors hover:bg-white/5 hover:text-primary"
-        aria-label="Back to settings menu"
-      >
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
-        Settings
-      </button>
+      <div class="flex items-center gap-1">
+        <button
+          onclick={() => navigate.returnTo({ at: 'settings' })}
+          class="-ml-2 rounded-full p-2 text-muted transition-colors hover:text-primary"
+          aria-label="Back to settings menu"
+        >
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+        </button>
+        <h2 class="text-lg font-semibold text-primary">{tabs.find((t) => t.id === tab)?.label}</h2>
+      </div>
     {/if}
   </div>
   {#if tab === null}
     <!-- Landing page: the section menu. Everything else renders inside the
          scroll container below when a section is open. -->
-    <div class="flex-1 overflow-y-auto pb-24">
-      <div class="ui-island mx-3 mt-3 overflow-hidden">
+    <div class="ui-column flex-1 overflow-y-auto pb-24">
+      <div class="ui-island mt-3 overflow-hidden">
         {#each tabs as t, i (t.id)}
           <button
             onclick={() => navigate.to({ at: 'settings', open: t.id })}
@@ -1259,7 +1261,7 @@ import {
   {:else}
   <div class="flex-1 overflow-y-auto pb-24" bind:this={scrollContainer} data-testid="settings-scroll"
        onscroll={() => { if (scrollContainer && tab) scrollTops[tab] = scrollContainer.scrollTop }}>
-    <div class="divide-y divide-white/10">
+    <div class="mx-auto max-w-3xl divide-y divide-white/10">
       {#if tab === 'sources'}
         <!-- Navidrome -->
         <section class="px-4 py-4">
@@ -1759,13 +1761,9 @@ import {
                 <p class="text-sm text-muted">Pauses background traffic: metadata scans, tag probes, and scrobble uploads (they queue instead). Streaming, cover art, preloading, and anything you tap yourself are never held back.</p>
               </div>
             </label>
-            <p class="text-sm" data-testid="low-data-status">
-              {#if $effectiveLowData}
-                <span class="text-green-400">Low data mode is active{#if $settings.lowDataMode} (manual toggle){:else if $networkStatusStore.osLowData} (system Low Data Mode){:else} (cellular connection){/if}.</span>
-              {:else}
-                <span class="text-muted">Low data mode is off.</span>
-              {/if}
-            </p>
+            {#if $effectiveLowData}
+              <p class="text-sm text-green-400" data-testid="low-data-status">Low data mode is active{#if $settings.lowDataMode} (manual toggle){:else if $networkStatusStore.osLowData} (system Low Data Mode){:else} (cellular connection){/if}.</p>
+            {/if}
           </div>
         </section>
 
@@ -1780,41 +1778,6 @@ import {
             of {formatBytes($offlineStats.limitBytes)} used · {$offlineStats.count}
             {$offlineStats.count === 1 ? 'song' : 'songs'}
           </p>
-          <p class="mb-2 mt-3 text-sm text-muted">Storage limit</p>
-          <div class="flex flex-wrap gap-2">
-            {#each [1, 2, 5, 10] as gb}
-              <button
-                type="button"
-                onclick={() => updateSetting('offlineByteLimit', gb * 1024 * 1024 * 1024)}
-                class="btn-sm border border-white/15 hover:bg-white/5"
-                class:chip-on={Math.round($offlineStats.limitBytes / (1024 * 1024 * 1024)) === gb}
-                class:text-muted={Math.round($offlineStats.limitBytes / (1024 * 1024 * 1024)) !== gb}
-              >{gb} GB</button>
-            {/each}
-          </div>
-          <label class="mt-3 flex cursor-pointer items-center gap-3">
-            <ToggleSwitch
-              checked={$settings.offlineWifiOnly !== false}
-              onchange={(v: boolean) => updateSetting('offlineWifiOnly', v)}
-              testid="offline-wifi-only-settings"
-            />
-            <div>
-              <p class="text-base text-primary">Download on Wi-Fi only</p>
-              <p class="text-sm text-muted">Downloads wait for Wi-Fi instead of using cellular data.</p>
-            </div>
-          </label>
-          <p class="mt-2 text-xs text-muted">
-            {#if Capacitor.isNativePlatform()}
-              Downloads are saved on this device until you remove them.
-            {:else}
-              Downloads are stored by your browser. Browsers may clear them if storage runs low — keep this app installed for the best offline reliability.
-            {/if}
-          </p>
-          {#if $offlineStorage.quotaBytes}
-            <p class="mt-2 text-xs text-muted">
-              Device storage free: {formatBytes(Math.max(0, $offlineStorage.quotaBytes - ($offlineStorage.usageBytes ?? 0)))}
-            </p>
-          {/if}
           <button
             type="button"
             onclick={ondownloads}
@@ -2507,8 +2470,6 @@ import {
 
       {#if tab === 'appearance'}
         <section class="px-4 py-6">
-          <h3 class="mb-4 text-base font-medium text-primary">Appearance</h3>
-
           <div class="mb-6">
             <p class="mb-2 text-sm font-medium text-muted">Accent</p>
             <div class="flex flex-wrap items-center gap-2">

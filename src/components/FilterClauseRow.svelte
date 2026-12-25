@@ -104,10 +104,7 @@
 
 <div class="rounded-lg border border-white/10 bg-white/[0.03] p-3" data-filter-clause={clause.field}>
   <div class="flex items-center justify-between gap-2">
-    <div class="flex min-w-0 items-baseline gap-2">
-      <span class="text-sm font-medium text-primary">{spec.label}</span>
-      <span class="text-[10px] uppercase tracking-wider text-muted/60">{spec.hint}</span>
-    </div>
+    <span class="min-w-0 text-sm font-medium text-primary">{spec.label}</span>
     <button
       type="button"
       onclick={onremove}
@@ -177,15 +174,10 @@
           />
         </div>
       {/if}
-      <p class="mt-1 text-[11px] text-muted/60">
-        {#if clause.field === 'length'}
-          ${formatDuration(rangeView.lo)} – {formatDuration(rangeView.hi)} (total length)
-        {:else if rangeView.any}
-          Whole range — no bound
-        {:else}
-          Both sides editable; a handle at either edge means no bound on that side.
-        {/if}
-      </p>
+      {#if clause.field === 'length'}
+        <!-- The fields take seconds. -->
+        <p class="mt-1 text-xs tabular-nums text-muted">{formatDuration(rangeView.lo)} – {formatDuration(rangeView.hi)}</p>
+      {/if}
     </div>
   {:else if clause.kind === 'text'}
     <input

@@ -93,7 +93,7 @@ test('a rating edit in the UI is pushed to the WebDAV file via PUT-temp + MOVE',
   const details = page.getByRole('dialog', { name: 'Song One', exact: true })
   await expect(details).toBeVisible()
   await expect(details.getByRole('button', { name: 'Set rating to 100' })).toBeVisible()
-  await expect(details.getByText('Album Artist', { exact: true })).toBeVisible()
+  await expect(details.getByText('Length', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(details).toHaveCount(0)
   await expect(pushDialog).toBeVisible()

@@ -4,7 +4,6 @@ import {
   SORT_MAX_TIERS,
   SORT_TIER_KEYS,
   classifySortChange,
-  clearSort,
   defaultDirection,
   describeSort,
   isRandomSort,
@@ -138,7 +137,7 @@ test('setTier: pick, flip, move between slots and clear', () => {
   s = setTier(s, 1, 'year')
   s = setTier(s, 0, null)
   assert.deepEqual(tiers(s), ['year+'], 'clearing the primary promotes the secondary')
-  assert.deepEqual(tiers(clearSort(s)), [], 'clear removes both tiers')
+  assert.deepEqual(tiers(setTier(s, 0, null)), [], 'clearing the last key leaves the library order')
 })
 
 test('setTier(random) collapses the stack and remembers what it replaced', () => {

@@ -33,7 +33,6 @@
   import TrackOptionsView from './views/TrackOptionsView.svelte'
   import PitchSpeedView from './views/PitchSpeedView.svelte'
   import EQView from './views/EQView.svelte'
-  import VolumeView from './views/VolumeView.svelte'
   import DetailView from './views/DetailView.svelte'
   import DownloadsView from './views/DownloadsView.svelte'
   import { offlineNotice, offlineStats } from './stores/offlineDownloads'
@@ -659,7 +658,7 @@
     })
   )
 
-  const sheetLabels = { trackOptions: 'Track options', pitchSpeed: 'Pitch and speed', eq: 'Equalizer', volume: 'Volume', detail: 'Track details' }
+  const sheetLabels = { trackOptions: 'Options', pitchSpeed: 'Pitch and speed', eq: 'Equalizer', detail: 'Track details' }
 
   const tabs: { id: Tab; label: string; icon: string }[] = [
     { id: 'songs', label: 'Songs', icon: 'M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z' },
@@ -1104,8 +1103,6 @@
         <!-- Reached from Track Options and from Settings. Its X returns to
              whichever opened it; its home button always means the library. -->
         <EQView onback={closeLayer} oncloseall={() => navigate.tab('songs')} />
-      {:else if topLayer === 'volume'}
-        <VolumeView onback={closeLayer} oncloseall={navigate.closeLayers} />
       {:else}
         <DetailView onclose={closeLayer} oncloseall={navigate.closeLayers} />
       {/if}

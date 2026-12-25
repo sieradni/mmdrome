@@ -1,6 +1,7 @@
 <script lang="ts">
   import { engine } from '../lib/engineFacade'
   import AppSlider from '../components/AppSlider.svelte'
+  import SheetHeader from '../components/SheetHeader.svelte'
 
   let { onback, oncloseall }: { onback: () => void; oncloseall: () => void } = $props()
 
@@ -53,24 +54,15 @@
 </script>
 
 <div class="flex h-full flex-col bg-background">
-  <div class="flex items-center justify-between px-4 py-3">
-    <span class="text-sm font-medium text-primary">Pitch & Speed</span>
-    <div class="flex items-center gap-2">
-      <button
-        onclick={resetAll}
-        class="rounded-lg px-2 py-1 text-xs text-muted transition-colors hover:text-primary"
-        aria-label="Reset speed and pitch"
-      >Reset</button>
-      <button onclick={oncloseall} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Library">
-        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
-      </button>
-      <button onclick={onback} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Close">
-        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6l-12 12" /></svg>
-      </button>
-    </div>
-  </div>
+  <SheetHeader title="Pitch & Speed" onhome={oncloseall} onclose={onback}>
+    <button
+      onclick={resetAll}
+      class="rounded-lg px-2 py-1 text-xs text-muted transition-colors hover:text-primary"
+      aria-label="Reset speed and pitch"
+    >Reset</button>
+  </SheetHeader>
 
-  <div class="flex-1 overflow-y-auto px-6 space-y-8">
+  <div class="ui-column flex-1 space-y-8 overflow-y-auto">
     <!-- Speed -->
     <div class="space-y-3">
       <div class="flex items-center justify-between">
@@ -87,7 +79,7 @@
         onInput={updateSpeed}
         class="w-full"
       />
-      <div class="flex justify-between text-[10px] text-muted/50">
+      <div class="flex justify-between text-xs text-muted">
         <span>0.2x</span>
         <span>1x</span>
         <span>4x</span>
@@ -111,7 +103,7 @@
         disabled={tapeMode}
         class="w-full"
       />
-      <div class="flex justify-between text-[10px] text-muted/50">
+      <div class="flex justify-between text-xs text-muted">
         <span>-2</span>
         <span>0</span>
         <span>+2</span>
@@ -137,7 +129,7 @@
         disabled={tapeMode}
         class="w-full"
       />
-      <div class="flex justify-between text-[10px] text-muted/50">
+      <div class="flex justify-between text-xs text-muted">
         <span>Off</span>
         <span>0.25 st</span>
         <span>Always</span>

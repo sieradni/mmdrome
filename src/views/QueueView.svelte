@@ -1001,15 +1001,6 @@
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
             <div class="flex flex-shrink-0 items-center gap-0.5" onclick={(e) => e.stopPropagation()} role="presentation">
               <button
-                onclick={() => detailsTrack = item.track}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-primary"
-                aria-label="View details"
-              >
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
-                </svg>
-              </button>
-              <button
                 onclick={() => queueManager.moveRowToNext(itemIndex)}
                 class="rounded-lg p-2 text-muted/70 transition-colors hover:text-green-400"
                 aria-label="Move to next"
@@ -1193,15 +1184,6 @@
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
             <div class="flex flex-shrink-0 items-center gap-0.5" onclick={(e) => e.stopPropagation()} role="presentation">
               <button
-                onclick={() => detailsTrack = item.track}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-primary"
-                aria-label="View details"
-              >
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
-                </svg>
-              </button>
-              <button
                 onclick={() => queueManager.promoteToUserNext(autoIndexOf(item))}
                 class="rounded-lg p-2 text-muted/70 transition-colors hover:text-green-400"
                 aria-label="Play next"
@@ -1237,7 +1219,7 @@
       <!-- D9: an OFF auto queue is not an empty one — the switch row above
            already says "Auto queue off", and stacking an empty-section line on
            top of it reads as a fault. -->
-      <p role="status" class="px-6 py-4 text-center text-sm text-muted/50">Auto queue is empty</p>
+      <p role="status" class="px-6 py-4 text-center text-sm text-muted">Auto queue is empty</p>
     {/if}
 
     <!-- End-of-queue terminus: extra scroll length past the last row so the
@@ -1280,51 +1262,51 @@
         use:tooltip
         onclick={jumpToCurrent}
         disabled={!$currentTrack}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30"
+        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30"
         aria-label="Jump to currently playing track"
       >
         <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d={ICONS.locate}/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Current</span>
+        <span class="w-full truncate text-center text-[10px] font-medium leading-tight tracking-tight">Current</span>
       </button>
       <button
         use:tooltip
         onclick={jumpToBoundary}
         disabled={$queue.userQueue.length === 0 || previewAutoItems.length === 0}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30"
+        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30"
         aria-label="Jump to the user and auto queue boundary"
       >
         <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Boundary</span>
+        <span class="w-full truncate text-center text-[10px] font-medium leading-tight tracking-tight">Auto queue</span>
       </button>
       <button
         use:tooltip
         onclick={() => filterOpen = !filterOpen}
-        class={"flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 transition-colors hover:bg-accent-soft hover:text-accent " + (filterOpen ? 'chip-on' : 'text-muted ring-1 ring-white/10')}
+        class={"flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 transition-colors hover:bg-accent-soft hover:text-accent " + (filterOpen ? 'chip-on' : 'text-muted ring-1 ring-white/10')}
         aria-label="Auto queue filters"
         aria-expanded={filterOpen}
       >
         <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Filters</span>
+        <span class="w-full truncate text-center text-[10px] font-medium leading-tight tracking-tight">Filters</span>
       </button>
       <button
         use:tooltip
         onclick={clearAbove}
         disabled={aboveCount === 0}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30 disabled:hover:bg-transparent"
+        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30 disabled:hover:bg-transparent"
         aria-label={`Clear ${aboveCount} played track${aboveCount === 1 ? '' : 's'} above the current song`}
       >
         <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Clear above{#if aboveCount > 0}&nbsp;{aboveCount}{/if}</span>
+        <span class="w-full truncate text-center text-[10px] font-medium leading-tight tracking-tight">Clear above</span>
       </button>
       <button
         use:tooltip
         onclick={clearBelow}
         disabled={belowCount === 0}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30 disabled:hover:bg-transparent"
+        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30 disabled:hover:bg-transparent"
         aria-label={`Clear ${belowCount} track${belowCount === 1 ? '' : 's'} below the current song`}
       >
         <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Clear below{#if belowCount > 0}&nbsp;{belowCount}{/if}</span>
+        <span class="w-full truncate text-center text-[10px] font-medium leading-tight tracking-tight">Clear below</span>
       </button>
     </div>
     {/if}
@@ -1338,7 +1320,7 @@
     <div class="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-3">
       <span class="text-base font-bold text-primary">Auto queue filters</span>
       <button onclick={() => (filterOpen = false)} class="rounded-full p-1.5 text-muted transition-colors hover:text-primary" aria-label="Close filters">
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
       </button>
     </div>
     <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">

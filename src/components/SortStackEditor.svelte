@@ -10,8 +10,6 @@
    * restore-on-random-off) live in `sortCore`; this file is markup only.
    */
   import {
-    clearSort,
-    describeSort,
     isRandomSort,
     reRollRandom,
     setTier,
@@ -133,16 +131,4 @@
       </span>
     </div>
   {/if}
-
-  <div class="flex items-center justify-between gap-2 border-t border-white/5 pt-2 text-xs">
-    <span class="text-muted" data-testid="sort-summary">{describeSort(state) || 'Library order'}</span>
-    {#if state.tiers.length > 0}
-      <button
-        type="button"
-        class="rounded px-1 py-0.5 text-muted transition-colors hover:text-primary"
-        onclick={() => onchange(clearSort(state))}
-        data-testid="clear-sort"
-      >Clear sort</button>
-    {/if}
-  </div>
 </div>

@@ -168,7 +168,7 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-  <header class="flex items-center gap-2 px-4 py-2">
+  <header class="ui-column flex items-center gap-2 py-2">
     <button
       type="button"
       onclick={onclose}
@@ -206,7 +206,7 @@
     </span>
   </header>
 
-  <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+  <div class="ui-column min-h-0 flex-1 overflow-y-auto pb-8">
     {#if $offlineNotice}
       <div class="mb-3 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-200 ring-1 ring-amber-500/30" role="status">
         <span class="flex-1">{$offlineNotice}</span>

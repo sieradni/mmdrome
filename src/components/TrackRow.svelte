@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { starSegments } from '../lib/stars'
+  import { starCount } from '../lib/stars'
+  import { CONTEXT_MENU_ICONS } from '../lib/contextMenuCore'
   import { autoQueueScope } from '../stores/appState'
   import { metadataCache } from '../stores/appState'
   import { playbackManager } from '../lib/playbackManager'
@@ -199,39 +200,14 @@
   <OfflineBadge trackId={track.trackId} class="-ml-0.5" />
 
   <div class="-ml-1 flex flex-shrink-0 items-center gap-0.5" aria-hidden="true">
-    <!-- Ratings render ONLY when there is something to show (2026-09-23 scroll
-         review): the old unconditional block put 5 star SVGs (+ a gradient
-         <defs> per half-star) on EVERY row — a library of unrated tracks was
-         hundreds of invisible gray-stroke SVGs and unique gradient defs, all
-         repainted on every scroll frame. Rated rows render stars; a loved
-         row without a rating renders just the heart. Row height is
-         unchanged; the trailing area is empty for the common unrated case
-         (same as Spotify/Apple Music). Decorative: aria-hidden (C8 / the
-         ContextMenu.svelte pattern) + ONE shared defs for the half-star
-         gradient (a single id per mounted row, never per segment). -->
+    <!-- Only when there is something to show, and as one star with a number:
+         five stars took a third of a phone's width from the title. Decorative
+         (aria-hidden): the row's menu names the rating. -->
     {#if getRating(track.trackId) > 0}
-      {@const segments = starSegments(getRating(track.trackId))}
-      {@const gradientId = `tr-half-star-${track.trackId}`}
-      {#if segments.includes('half')}
-        <svg width="0" height="0" aria-hidden="true" style="position:absolute">
-          <defs>
-            <linearGradient id={gradientId}>
-              <stop offset="50%" stop-color="#facc15" />
-              <stop offset="50%" stop-color="transparent" />
-            </linearGradient>
-          </defs>
-        </svg>
-      {/if}
-      {#each segments as seg}
-        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26Z"
-            fill={seg === 'full' ? '#facc15' : seg === 'half' ? `url(#${gradientId})` : 'none'}
-            stroke={seg === 'empty' ? '#555' : '#facc15'}
-            stroke-width="1"
-          />
-        </svg>
-      {/each}
+      <span class="flex items-center gap-0.5 text-xs tabular-nums text-muted" data-testid="row-rating">
+        {starCount(getRating(track.trackId))}
+        <svg class="h-3.5 w-3.5 text-yellow-400" viewBox="0 0 24 24" fill="currentColor"><path d={CONTEXT_MENU_ICONS.star} /></svg>
+      </span>
     {/if}
     {#if getLoved(track.trackId)}
       <svg class="ml-0.5 h-3.5 w-3.5 text-red-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

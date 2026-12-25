@@ -192,16 +192,10 @@
   class:opacity-40={disabled}
   class:pointer-events-none={disabled}
 >
-  <div class="flex items-center justify-between text-xs tabular-nums text-muted">
-    <span class="rounded bg-white/5 px-1.5 py-0.5 text-primary">{format(lo)}</span>
-    <span class="text-muted/50">–</span>
-    <span class="rounded bg-white/5 px-1.5 py-0.5 text-primary">{format(hi)}</span>
-  </div>
-
   <div
     role="group"
     aria-label={`${label} slider`}
-    class="relative mt-1 flex h-12 cursor-pointer items-center"
+    class="relative flex h-12 cursor-pointer items-center"
     onpointerdown={handlePointerDown}
     onpointermove={handlePointerMove}
     onpointerup={handlePointerUp}

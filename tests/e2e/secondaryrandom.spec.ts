@@ -22,6 +22,9 @@ function openSortMenu(page: Page) {
 
 const sortDialog = (page: Page) => page.getByRole('dialog', { name: 'Library sort' })
 
+/** The chosen keys, in order, as the editor's own chips show them. */
+const chosen = (page: Page) => sortDialog(page).locator('[data-sort-key][aria-pressed="true"]')
+
 test('Random is offered as a secondary tier, and a random primary still stands alone', async ({ page }) => {
   await bootWithMockLibrary(page)
   await openSortMenu(page)
@@ -32,7 +35,7 @@ test('Random is offered as a secondary tier, and a random primary still stands a
   await expect(secondaryRandom).toBeVisible()
   await secondaryRandom.click()
 
-  await expect(sortDialog(page).getByTestId('sort-summary')).toHaveText('Year ↑ · Random')
+  await expect(chosen(page)).toHaveText([/^\s*Year\s*↑\s*$/, /^\s*Random\s*$/])
   await expect(sortDialog(page).getByText('Tied songs are shuffled.')).toBeVisible()
   await expect(sortDialog(page).getByTestId('reroll-random')).toBeVisible()
   await expect(sortDialog(page).getByRole('button', { name: 'Secondary Random', exact: true })).toHaveAttribute(
@@ -42,7 +45,7 @@ test('Random is offered as a secondary tier, and a random primary still stands a
 
   // Promotion to primary random collapses the stack: no ties are left to break.
   await sortDialog(page).getByRole('button', { name: 'Random', exact: true }).click()
-  await expect(sortDialog(page).getByTestId('sort-summary')).toHaveText('Random')
+  await expect(chosen(page)).toHaveText([/^\s*Random\s*$/])
   await expect(sortDialog(page).getByRole('group', { name: 'Secondary sort' })).toHaveCount(0)
 })
 
@@ -55,11 +58,11 @@ test('the secondary scramble survives a new primary pick and a relaunch', async 
 
   // Replacing the key ABOVE the scramble keeps the tie-break (the user chose it).
   await sortDialog(page).getByRole('button', { name: 'Rating', exact: true }).click()
-  await expect(sortDialog(page).getByTestId('sort-summary')).toHaveText('Rating ↓ · Random')
+  await expect(chosen(page)).toHaveText([/^\s*Rating\s*↓\s*$/, /^\s*Random\s*$/])
   await sortDialog(page).getByRole('button', { name: 'Close sort' }).click()
 
   await page.reload({ waitUntil: 'networkidle' })
   await expect(page.locator('[data-track-id]').first()).toBeVisible({ timeout: 15_000 })
   await openSortMenu(page)
-  await expect(sortDialog(page).getByTestId('sort-summary')).toHaveText('Rating ↓ · Random')
+  await expect(chosen(page)).toHaveText([/^\s*Rating\s*↓\s*$/, /^\s*Random\s*$/])
 })

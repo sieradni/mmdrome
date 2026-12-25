@@ -63,7 +63,7 @@
   <div class="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-3">
     <span class="text-base font-bold text-primary">Keyboard shortcuts</span>
     <button onclick={onclose} class="rounded-full p-1.5 text-muted transition-colors hover:text-primary" aria-label="Close shortcuts">
-      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
     </button>
   </div>
   <div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">

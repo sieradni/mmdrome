@@ -47,8 +47,6 @@ export interface FilterFieldSpec {
   key: FilterFieldKey
   label: string
   kind: FilterFieldKind
-  /** Short type description shown in the Add-filter picker. */
-  hint: string
   /** Placeholder used by the text clause editor. */
   example?: string
   /** Switch copy when the boolean clause is ON / OFF. */
@@ -64,21 +62,20 @@ export interface FilterFieldSpec {
  * control for one value.
  */
 export const FILTER_FIELD_SPECS: Record<FilterFieldKey, FilterFieldSpec> = {
-  genre: { key: 'genre', label: 'Genre', kind: 'text', hint: 'Fuzzy text', example: 'indie' },
-  artist: { key: 'artist', label: 'Artist', kind: 'text', hint: 'Fuzzy text', example: 'beatles' },
-  album: { key: 'album', label: 'Album', kind: 'text', hint: 'Fuzzy text', example: 'abbey' },
-  title: { key: 'title', label: 'Title', kind: 'text', hint: 'Fuzzy text', example: 'hey jude' },
-  albumArtist: { key: 'albumArtist', label: 'Album artist', kind: 'text', hint: 'Fuzzy text', example: 'various' },
-  composer: { key: 'composer', label: 'Composer', kind: 'text', hint: 'Fuzzy text', example: 'lennon' },
-  year: { key: 'year', label: 'Year', kind: 'range', hint: 'Range' },
-  length: { key: 'length', label: 'Length', kind: 'range', hint: 'Range' },
-  added: { key: 'added', label: 'Date added', kind: 'range', hint: 'Date range' },
-  rating: { key: 'rating', label: 'Rating', kind: 'range', hint: 'Range' },
+  genre: { key: 'genre', label: 'Genre', kind: 'text', example: 'indie' },
+  artist: { key: 'artist', label: 'Artist', kind: 'text', example: 'beatles' },
+  album: { key: 'album', label: 'Album', kind: 'text', example: 'abbey' },
+  title: { key: 'title', label: 'Title', kind: 'text', example: 'hey jude' },
+  albumArtist: { key: 'albumArtist', label: 'Album artist', kind: 'text', example: 'various' },
+  composer: { key: 'composer', label: 'Composer', kind: 'text', example: 'lennon' },
+  year: { key: 'year', label: 'Year', kind: 'range' },
+  length: { key: 'length', label: 'Length', kind: 'range' },
+  added: { key: 'added', label: 'Date added', kind: 'range' },
+  rating: { key: 'rating', label: 'Rating', kind: 'range' },
   loved: {
     key: 'loved',
     label: 'Loved',
     kind: 'boolean',
-    hint: 'On / off',
     onLabel: 'Only loved tracks',
     offLabel: 'Exclude loved tracks',
   },
@@ -86,7 +83,6 @@ export const FILTER_FIELD_SPECS: Record<FilterFieldKey, FilterFieldSpec> = {
     key: 'offline',
     label: 'Available offline',
     kind: 'boolean',
-    hint: 'On / off',
     onLabel: 'Only downloaded tracks',
     offLabel: 'Exclude downloaded tracks',
   },

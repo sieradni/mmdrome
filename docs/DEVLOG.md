@@ -3154,3 +3154,19 @@ Found by photographing every screen at 320, 390 and 1280 px before changing anyt
 - **Icons**: Albums was a globe, Pitch & Speed a person. Shared glyphs live in `src/lib/icons.ts`.
 - **Settings** server and token fields have visible labels; the equalizer's blue Save buttons use the app's neutral buttons (C8).
 - Not checked on an iPhone or in Safari; the browser tests run Chromium.
+
+## 2026-12-25b — Second interface pass, with a full library; lyrics were unreachable
+
+Every screen was photographed again with a realistic library: 192 songs, 32 albums, long and Japanese titles, a compilation, classical works, ratings, hearts, downloads, a playing queue.
+
+- **Lyrics could not be opened.** Since `102eb4c` (2026-09-14) the toggle and the pane were shown only for a song with loaded lyrics, while the load was started by `LyricsView`, inside that pane. Nothing ever started it. The service tests call the load themselves, so they passed. `App.svelte` now starts the load while the player is open, and `tests/e2e/lyrics.spec.ts` goes through the button. The last answer stands while the next song loads, so the pane does not blink between two songs with lyrics.
+- **Length filter** printed a stray `$` before the time.
+- **Row ratings** are one star and a number. Five stars took about 80 px and cut the titles on a phone.
+- **Options** repeated the artwork, rating and heart that the player and Details have. It is now a list of links. The Volume page is gone: its one slider was the player's own volume control.
+- **Queue rows** lost the eye button (Details is in the row's menu), which gives the title the room.
+- **Details** shows only fields that have a value; the server id is only under Technical Info, and "Created" is "Added" with a date.
+- **Filter and Sort dialogs** said each value up to three times and carried type labels such as "FUZZY TEXT". The fields and chips say it once. `clearSort` went with the Sort footer; each tier has its own Clear.
+- **Settings** sections are headed by their own name. The storage limit and Wi-Fi switch for downloads are only on the Downloads page, one press from Playback.
+- **Wide windows**: Settings, Downloads and the player's sheets use a readable column (`.ui-column`), not sliders 1400 px long.
+- Left as they are: the classical works whose titles differ only at the end still read alike on a phone, and the floating Filter and Sort buttons still cover part of a row.
+- Not checked on an iPhone or in Safari.

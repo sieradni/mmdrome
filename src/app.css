@@ -196,6 +196,13 @@ input[type="checkbox"]:checked::before {
   overflow-anchor: none;
 }
 
+/* Side padding for a page of controls or text: full width on a phone, a
+   readable column on a wide window, where a slider or a button stretched to
+   1400px is hard to use. Padding, not max-width, so the whole width scrolls. */
+.ui-column {
+  padding-inline: max(1rem, calc(50% - 24rem));
+}
+
 /* iOS Safari safe-area helpers (activated by viewport-fit=cover) */
 .safe-area-top {
   padding-top: env(safe-area-inset-top, 0px);

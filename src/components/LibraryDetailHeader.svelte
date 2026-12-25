@@ -24,8 +24,8 @@
       <p class="truncate text-xs text-muted">{line}</p>
     {/each}
   </div>
-  <button onclick={onplayall} class="flex flex-shrink-0 items-center gap-1.5 rounded-full bg-surface-hover px-4 py-2 text-sm font-medium text-primary transition-opacity hover:opacity-80" aria-label="Play all">
+  <button onclick={onplayall} class="flex flex-shrink-0 items-center gap-1.5 rounded-full bg-surface-hover px-4 py-2 text-sm font-medium text-primary transition-opacity hover:opacity-80">
     <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={ICONS.play} /></svg>
-    Play All
+    Play all
   </button>
 </div>

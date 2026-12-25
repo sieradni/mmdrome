@@ -38,17 +38,29 @@
     return `${s.toFixed(1)} ${units[i]}`
   }
 
-  function formatDate(ts?: number): string {
-    if (ts == null) return '\u2014'
-    return new Date(ts).toLocaleString()
-  }
-
   function formatTime(sec: number): string {
     if (!isFinite(sec) || sec < 0) return '0:00'
     const m = Math.floor(sec / 60)
     const s = Math.floor(sec % 60)
     return `${m}:${s.toString().padStart(2, '0')}`
   }
+
+  /** What is known about the song; a field nobody filled in is left out. */
+  const facts = $derived(([
+    ['Artist', track.artist],
+    ['Album artist', track.albumArtist],
+    ['Album', track.album],
+    ['Track', track.trackNumber],
+    ['Composer', track.composer],
+    ['Year', track.year],
+    ['Length', formatTime(track.duration)],
+    ['Format', track.fileType.toUpperCase()],
+    ['Bitrate', track.bitrate && `${track.bitrate} kbps`],
+    ['Size', track.size && formatSize(track.size)],
+    ['Track gain', track.replayGain != null && `${track.replayGain} dB`],
+    ['Album gain', track.albumReplayGain != null && `${track.albumReplayGain} dB`],
+    ['Added', track.createdAt && new Date(track.createdAt).toLocaleDateString()],
+  ] as const).filter(([, value]) => value))
 
   function formatReplayGain(rg: unknown): string {
     if (rg == null) return '\u2014'
@@ -86,79 +98,26 @@
 </script>
 
 <div class="space-y-4">
-  <div class="grid grid-cols-2 gap-x-4 gap-y-3">
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Artist</p>
-      <p class="truncate text-sm text-primary">{track.artist}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Album Artist</p>
-      <p class="truncate text-sm text-primary">{track.albumArtist || '\u2014'}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Album</p>
-      <p class="truncate text-sm text-primary">{track.album}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Track #</p>
-      <p class="text-sm text-primary">{track.trackNumber ?? '\u2014'}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Composer</p>
-      <p class="truncate text-sm text-primary">{track.composer || '\u2014'}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Year</p>
-      <p class="text-sm text-primary">{track.year ?? '\u2014'}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Duration</p>
-      <p class="text-sm text-primary">{formatTime(track.duration)}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Format</p>
-      <p class="text-sm text-primary uppercase">{track.fileType}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Bitrate</p>
-      <p class="text-sm text-primary">{track.bitrate != null ? `${track.bitrate} kbps` : '\u2014'}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Size</p>
-      <p class="text-sm text-primary">{formatSize(track.size)}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Track Gain</p>
-      <p class="text-sm text-primary">{track.replayGain != null ? `${track.replayGain} dB` : '\u2014'}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Album Gain</p>
-      <p class="text-sm text-primary">{track.albumReplayGain != null ? `${track.albumReplayGain} dB` : '\u2014'}</p>
-    </div>
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Created</p>
-      <p class="text-sm text-primary">{formatDate(track.createdAt)}</p>
-    </div>
-  </div>
+  <dl class="grid grid-cols-2 gap-x-4 gap-y-3">
+    {#each facts as [label, value] (label)}
+      <div class="min-w-0">
+        <dt class="text-xs text-muted">{label}</dt>
+        <dd class="text-sm text-primary [overflow-wrap:anywhere]">{value}</dd>
+      </div>
+    {/each}
+  </dl>
 
   {#if track.comments}
     <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Comments</p>
+      <p class="text-xs text-muted">Comments</p>
       <p class="text-sm text-primary whitespace-pre-wrap">{track.comments}</p>
     </div>
   {/if}
 
   {#if meta?.comments}
     <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">File Comments</p>
+      <p class="text-xs text-muted">File comments</p>
       <p class="text-sm text-primary whitespace-pre-wrap">{meta.comments}</p>
-    </div>
-  {/if}
-
-  {#if track.trackId}
-    <div>
-      <p class="text-[10px] font-medium text-muted uppercase tracking-wider">Navidrome ID</p>
-      <p class="truncate text-xs text-muted/70">{track.trackId.replace(/^navidrome-/, '')}</p>
     </div>
   {/if}
 
