@@ -5,8 +5,8 @@
 
   /**
    * Saved library views as chips — ONE tap applies a stored view without opening
-   * the filter dialog. Horizontally scrollable so a long list never widens the
-   * bar; the active view is highlighted.
+   * the filter dialog. They follow Filter and Sort in the same row, which
+   * scrolls sideways; the active view is highlighted.
    *
    * Applying writes `libraryFilters` ONLY (see `filterPresets`): a stored view
    * can never re-rank or refill the auto queue.
@@ -19,7 +19,7 @@
 
 {#if $filterPresets.length > 0}
   <div
-    class="absolute bottom-[4.5rem] left-4 right-4 z-20 flex gap-2 overflow-x-auto pb-0.5"
+    class="flex flex-shrink-0 gap-2 border-l border-white/15 pl-2"
     role="group"
     aria-label="Saved views"
   >
@@ -29,7 +29,7 @@
         onclick={() => applySavedView(preset.id)}
         aria-pressed={active}
         data-preset-id={preset.id}
-        class="shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 {active ? 'bg-accent-soft text-accent ring-accent-ring/40' : 'bg-[#0f0f0f] text-muted ring-white/10 hover:text-primary hover:ring-white/20'}"
+        class="h-9 shrink-0 rounded-full px-3.5 text-sm font-medium transition-colors {active ? 'chip-on' : 'bg-surface-hover text-muted hover:text-primary'}"
       >{preset.name}</button>
     {/each}
   </div>

@@ -15,7 +15,6 @@ import {
   resolveHandOrder,
   planAutoQueueFill,
   planRepeatPass,
-  autoQueueSettingsDiffer,
   planApplyLibraryToAutoQueue,
   type AutoQueuePlanState,
 } from '../src/lib/autoQueuePlan'
@@ -379,6 +378,9 @@ const autoFields = (over: Partial<AutoQueueFilterFields> = {}): AutoQueueFilterF
 })
 
 const autoSortOf = (key: LibrarySortKey | null, asc = true) => sortOf(key, asc)
+
+const autoQueueSettingsDiffer = (...args: Parameters<typeof planApplyLibraryToAutoQueue>): boolean =>
+  Object.keys(planApplyLibraryToAutoQueue(...args)).length > 0
 
 test('differ: identical settings → false; any shared field drift → true', () => {
   const f = autoFields()

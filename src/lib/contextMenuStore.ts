@@ -43,6 +43,7 @@ export type ContextMenuTarget =
       tracks: Track[]
       onPlayAll?: () => void
     }
+  | { kind: 'clearQueue' }
 
 export interface ContextMenuRequest {
   target: ContextMenuTarget

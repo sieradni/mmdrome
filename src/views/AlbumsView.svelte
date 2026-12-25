@@ -21,8 +21,8 @@
   import LazyThumb from '../components/LazyThumb.svelte'
   import TrackRow from '../components/TrackRow.svelte'
   import FilterSortBar from '../components/FilterSortBar.svelte'
-  import JumpToCurrentButton from '../components/JumpToCurrentButton.svelte'
-  import ScrollTopButton from '../components/ScrollTopButton.svelte'
+  import ListFrame from '../components/ListFrame.svelte'
+  import { HEAD_PX } from '../lib/scrollAway'
   import { contextMenuTrigger } from '../lib/contextMenuTrigger'
   import { openContextMenu } from '../lib/contextMenuStore'
   import { selection, syncSelectionOrder } from '../stores/selectionStore'
@@ -133,7 +133,7 @@
         scrollTop,
         viewportH,
         rowPx: rowH,
-        gridPadTop: 16,
+        gridPadTop: 16 + HEAD_PX,
       }),
     measure: (el, currentRowPx) => {
       const grid = el.querySelector<HTMLElement>('.grid')
@@ -187,7 +187,7 @@
     } else {
       const idx = currentKey ? visibleGroups.findIndex((g) => g.key === currentKey) : -1
       if (idx >= 0 && scrollContainer) {
-        scrollContainer.scrollTop = scrollTopForCell(idx, scrollContainer.clientHeight, { totalCells: visibleGroups.length, cols: gridCols, rowPx: gridRowPx, gridPadTop: 16 })
+        scrollContainer.scrollTop = scrollTopForCell(idx, scrollContainer.clientHeight, { totalCells: visibleGroups.length, cols: gridCols, rowPx: gridRowPx, gridPadTop: 16 + HEAD_PX })
         gridMachine.deriveNow()
       }
     }
@@ -342,8 +342,9 @@
       onplayall={() => { if (selectedAlbum) playAlbum(selectedAlbum) }}
       onmenu={openSelectedAlbumMenu}
     />
+    <ListFrame target={detailScrollContainer} currentRow={canJumpDetail && $currentTrack ? `[data-track-id="${CSS.escape($currentTrack.trackId)}"]` : null} rows={selectedTracks} onjump={jumpToCurrent}>
     <div bind:this={detailScrollContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24"
-         onscroll={detailMachine.onScroll}>    <div class="px-4 pt-2 pb-1">
+         onscroll={detailMachine.onScroll}>    <div class="px-4 pt-3 pb-1">
         <div style="height:{detailTopPad}px" aria-hidden="true"></div>
         {#each detailRows as track (track.trackId)}
           <TrackRow {track} showAlbum={false} windowed playing={track.trackId === $currentTrack?.trackId} ondetails={() => detailsTrack = track} onplay={handlePlayFromAlbum} highlightTokens={searchTokens} />
@@ -351,8 +352,7 @@
         <div style="height:{detailBottomPad}px" aria-hidden="true"></div>
       </div>
     </div>
-    <JumpToCurrentButton show={canJumpDetail} onclick={jumpToCurrent} />
-    <ScrollTopButton target={detailScrollContainer} posClass={canJumpDetail ? 'bottom-20 right-4' : 'bottom-5 right-4'} />
+    </ListFrame>
     {#if $selection.mode && $selection.surface === 'library'}
       <SelectionBar variant="library" class="absolute inset-x-3 bottom-2 z-20 shadow-2xl" />
     {/if}
@@ -363,11 +363,9 @@
 {/if}
 {:else}
   <div class="relative flex h-full flex-col">
-    <FilterSortBar />
-    <div class="border-b border-white/10 px-4 py-3">
-      <h2 class="text-xs font-medium uppercase tracking-wider text-muted">Albums · {visibleGroups.length}</h2>
-    </div>
-    <div bind:this={scrollContainer} bind:clientWidth={gridViewportW} class="flex-1 overflow-y-auto overflow-anchor-none pb-24"
+    <ListFrame target={scrollContainer} currentRow={canJumpList && currentKey ? `[data-album-key="${CSS.escape(currentKey)}"]` : null} rows={visibleGroups} onjump={jumpToCurrent}>
+    {#snippet head()}<FilterSortBar noun="album" count={visibleGroups.length} />{/snippet}
+    <div bind:this={scrollContainer} bind:clientWidth={gridViewportW} class="flex-1 overflow-y-auto overflow-anchor-none pb-24 pt-12"
          onscroll={gridMachine.onScroll}>
       <div style="height:{gridTopGap}px" aria-hidden="true"></div>
       <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -401,7 +399,6 @@
       <div style="height:{gridBottomGap}px" aria-hidden="true"></div>
       <LibraryEmptyState noun="albums" count={visibleGroups.length} {searchQuery} />
     </div>
-    <JumpToCurrentButton show={canJumpList} onclick={jumpToCurrent} />
-    <ScrollTopButton target={scrollContainer} posClass={canJumpList ? 'bottom-20 right-4' : 'bottom-5 right-4'} />
+    </ListFrame>
   </div>
 {/if}

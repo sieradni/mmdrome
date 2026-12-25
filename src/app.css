@@ -3,8 +3,12 @@
 @theme {
   --color-background: #000000;
   --color-surface: #121212;
-  --color-surface-hover: #1e1e1e;
+  --color-surface-hover: #1c1c1c;
+  /* Controls. Fills of #0f0f0f–#1e1e1e on black measured 1.08–1.26:1 and
+     could not be told from the page; #333 (1.66:1) was more than it takes and
+     looked grey. This is 1.46:1 on black, 1.18:1 on a panel. */
   --color-surface-raised: #2a2a2a;
+  --color-surface-raised-hover: #363636;
   --color-primary: #ffffff;
   --color-muted: #a3a3a3;
   /* Accent is user-configurable (Appearance tab) — runtime CSS variables set
@@ -102,6 +106,11 @@ body {
    Tailwind's `rounded-full` (the search bar stayed square, review
    2026-09-11). Inside the base layer, Tailwind utilities always win. */
 @layer base {
+  /* A press answers at once. Hover brightens, but a finger has no hover, so
+     nothing told it which control it had hit. (iOS needs the touchstart
+     listener in main.ts before it applies :active.) */
+  :where(button:active:not(:disabled)) { opacity: 0.6; }
+
   :where(input[type="text"],
   input[type="search"],
   input[type="number"],
@@ -203,6 +212,40 @@ input[type="checkbox"]:checked::before {
   padding-inline: max(1rem, calc(50% - 24rem));
 }
 
+/* Where a list meets what lies over it, rows fade out over 0.75rem instead of
+   being cut by a line nobody can see. The bar above a list carries the top edge
+   itself; the first row starts 0.75rem lower, so at rest nothing is dimmed.
+   Painted over the list, not a mask on it: a masked scroller is redrawn on
+   every frame. */
+.ui-edge-top::after,
+.ui-edge-bottom::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 0.75rem;
+  pointer-events: none;
+}
+.ui-edge-top::after {
+  top: 100%;
+  background: linear-gradient(var(--color-background), transparent);
+}
+.ui-edge-bottom::before {
+  bottom: 100%;
+  background: linear-gradient(transparent, var(--color-background));
+}
+
+/* A row that scrolls sideways under its own fade: no scrollbar, and what
+   continues to the right fades out there. */
+.ui-strip {
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 1rem), transparent);
+}
+.ui-strip::-webkit-scrollbar { display: none; }
+/* The pills are 36px high; the whole height of the row answers. */
+.ui-strip button { position: relative; }
+.ui-strip button::after { content: ''; position: absolute; inset: -0.375rem 0; }
+
 /* iOS Safari safe-area helpers (activated by viewport-fit=cover) */
 .safe-area-top {
   padding-top: env(safe-area-inset-top, 0px);
@@ -211,8 +254,8 @@ input[type="checkbox"]:checked::before {
 .safe-area-bottom {
   /* Composable: extra local padding rides --safe-area-extra so a consumer
      can add breathing room on top of the device inset (a plain pb-* utility
-     would be overridden by this env() padding — the queue dock's flush
-     bottom was exactly that bug). */
+     would be overridden by this env() padding — a queue bar flush with
+     the screen edge was exactly that bug). */
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--safe-area-extra, 0px));
 }
 
@@ -276,19 +319,14 @@ input[type="search"]::-webkit-search-cancel-button {
 
 /* ═════════════════════════════════════════════════════════════════
    Attention system + control scale
-   Three visual levels so solid white means ONE thing (the primary
-   action in view) instead of competing with selections:
+   Three visual levels. None of them is white: the one bright shape in the
+   app is the button that plays and pauses, and the accent marks state (C8).
 
-   • btn-primary  — solid accent bg, dark text. At most one per view:
-                    the action that advances the flow (Connect & Load,
-                    Push Changes, Start timer). Transport play buttons
-                    and the filter's active state also use it.
-   • btn-secondary — quiet fill + hairline border. Confirmations and
-                    other important-but-not-primary actions (Test
-                    Connection, Rescan, Disconnect, Reset & re-link's
-                    Cancel). Reads as a peer to primary, not a spotlight.
-   • btn-quiet    — transparent, borderless. Tertiary/rare actions
-                    (debug HUD toggle).
+   • btn-primary  — filled. At most one per view: the action that advances
+                    the flow (Connect & Load, Push Changes, Save).
+   • btn-secondary — outlined. Confirmations and other peers (Test
+                    Connection, Rescan, Cancel).
+   • btn-quiet    — text only. Rare or undoing actions (Undo, debug HUD).
    Selected pills (preload counts, formats, bitrates, sort options)
    use .chip-on: soft accent wash + ring, never solid — selection is
    state, not an action, and must not out-shout the primary button.
@@ -304,12 +342,12 @@ input[type="search"]::-webkit-search-cancel-button {
   justify-content: center;
   gap: 0.5rem;
   font-weight: 500;
-  background: var(--app-accent);
-  color: #000;
+  background: var(--color-surface-raised);
+  color: #fff;
   border-radius: 0.5rem;
-  transition: opacity 0.15s;
+  transition: background 0.15s;
 }
-.btn-primary:hover { opacity: 0.85; }
+.btn-primary:hover { background: var(--color-surface-raised-hover); }
 .btn-primary:disabled { opacity: 0.5; cursor: default; }
 
 .btn-secondary {
@@ -356,13 +394,17 @@ input[type="search"]::-webkit-search-cancel-button {
   border: 1px solid var(--app-accent-ring);
 }
 
+/* Permanent deletion. Unlayered like the levels above, whose fill a utility
+   class cannot override. */
+.btn-danger { background: #b91c1c; }
+.btn-danger:hover { background: #dc2626; }
+
 /* ═══ Shared design primitives (UI review — A2 baseline) ═══
    Safe defaults keep every un-themed build byte-identical at rest; the
    direction themes above only raise the intensity where the rules allow.
    Hover language (review 2026-09-11): hover BRIGHTENS text (muted →
    primary) — accent is a STATE color, not a hover color. */
 .ui-island {
-  background: #0b0b0b;
-  border: 1px solid rgb(255 255 255 / 0.08);
+  background: var(--color-surface-hover);
   border-radius: 1rem;
 }

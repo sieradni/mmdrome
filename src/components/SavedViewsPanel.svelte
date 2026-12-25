@@ -61,7 +61,7 @@
     />
     <button
       onclick={saveCurrentView}
-      class="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-black transition-opacity hover:opacity-90"
+      class="btn-primary btn-md shrink-0"
     >Save</button>
   </div>
   {#if saveError}

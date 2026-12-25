@@ -763,3 +763,12 @@ export function clearUserBelowActive(q: QueueState): QueueMutation | null {
   const userQueue = q.userQueue.slice(0, q.activeIndex + 1)
   return userQueue.length === q.userQueue.length ? null : { userQueue, anchorIndex: q.activeIndex }
 }
+
+/** How many rows each clear would take, read off the clears themselves. */
+export function clearCounts(q: QueueState): { above: number; below: number } {
+  const left = (m: QueueMutation | null) => m?.userQueue?.length ?? q.userQueue.length
+  return {
+    above: q.userQueue.length - left(clearUserAboveActive(q)),
+    below: q.userQueue.length - left(clearUserBelowActive(q)),
+  }
+}

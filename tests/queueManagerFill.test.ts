@@ -108,7 +108,6 @@ function repeatTo(unique: string[], total = 50): string[] {
 /** Minimal engine surface the `_subscribeShared` reactions can touch under Node. */
 class FakeEngine {
   setSpeed(): void {}
-  setSnapTolerance(): void {}
   setPitchOctaves(): void {}
   setMasterVolume(): void {}
   setTapeMode(): void {}
@@ -496,7 +495,7 @@ test('the filter subscription drives the FRESH CONTEXT through the real reaction
 })
 
 test('a filter edit and a sort pick in ONE task collapse into a single fresh-context write (D7)', async () => {
-  // The FilterSortBar apply writes BOTH stores synchronously. Without the
+  // Both stores can be written synchronously in one task. Without the
   // shared rule-change timer each write would rebuild (two fresh contexts, two
   // window resets); the contract is ONE queue write carrying BOTH new rules.
   reset()

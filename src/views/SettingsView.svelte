@@ -2569,7 +2569,7 @@ import {
           >Cancel</button>
           <button
             onclick={performReset}
-            class="btn-primary btn-md bg-red-500/90"
+            class="btn-primary btn-md btn-danger"
           >Reset &amp; re-link</button>
         </div>
       </div>

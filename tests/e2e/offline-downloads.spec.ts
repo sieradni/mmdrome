@@ -204,7 +204,7 @@ test('a download survives a reload on its own bytes, and removal is explicit', a
 
 /** Open the shared Filters dialog (Songs/Albums/Artists all render it). */
 async function openFilters(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /^Filter$/ }).click()
+  await page.getByRole('button', { name: /^Filter( · \d+)?$/ }).click()
   await expect(page.getByRole('dialog', { name: 'Library filters' })).toBeVisible()
 }
 

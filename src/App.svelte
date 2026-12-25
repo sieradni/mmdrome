@@ -1,10 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { Capacitor, SystemBars, SystemBarType, SystemBarsStyle } from '@capacitor/core'
-  import { currentTrack, queue, playbackState, initStores, settings, library, navidromeConnection, navidromeLoadStatus, metadataScanState, pushState, shuffleEnabled, currentTime, effectiveDuration, toggleShuffle, loopMode, sleepTimer } from './stores/appState'
+  import { currentTrack, queue, playbackState, initStores, settings, library, navidromeConnection, navidromeLoadStatus, metadataScanState, pushState, shuffleEnabled, currentTime, effectiveDuration, toggleShuffle, loopMode } from './stores/appState'
   import { initEqStore } from './lib/eq/eqStore'
   import { startEqEngineSync } from './lib/eq/eqEngineSync'
-  import { sleepTimerManager } from './lib/sleepTimer'
   import { loadLibraryFromNavidrome, showSavedLibrary } from './lib/syncEngine'
   import { ensureTagProbeAfterRestore, tagProbeState } from './lib/metadataScanner'
   import { deriveActivityStatus } from './lib/activityStatus'
@@ -15,12 +14,13 @@
   import { clearSelection, selection } from './stores/selectionStore'
   import { tooltip } from './lib/tooltip'
   import ActivityStrip from './components/ActivityStrip.svelte'
+  import SleepTimerControl from './components/SleepTimerControl.svelte'
+  import VolumeControl from './components/VolumeControl.svelte'
   import { setCachedConfig } from './lib/navidromeApi'
   import { restoreLfmSession } from './lib/lastfmAuth'
   import { scrobbleFlushEngine } from './lib/scrobbleFlush'
   import { playbackManager } from './lib/playbackManager'
   import { audioManager } from './lib/audioManager'
-  import { engine } from './lib/engineFacade'
   import { initNetworkMode, effectiveLowData } from './lib/networkMode'
   import { ensureFormatProbe } from './lib/formatProbe'
   import { installGlobalDebugCatches } from './lib/debugLog'
@@ -52,7 +52,6 @@
   import TrackFeedback from './components/TrackFeedback.svelte'
   import BufferSpinner from './components/BufferSpinner.svelte'
   import PreloadSegments, { type PreloadSegment } from './components/PreloadSegments.svelte'
-  import AppSlider from './components/AppSlider.svelte'
   import ClearableSearch from './components/ClearableSearch.svelte'
   import { bufferedRanges, preloadEntries } from './stores/loadStatus'
   import { currentLoadedFraction } from './lib/loadStatus'
@@ -321,8 +320,8 @@
       closeContextMenu()
       return true
     }
-    if (volOpen || sleepOpen) {
-      volOpen = sleepOpen = false
+    if (playerPanel) {
+      playerPanel = null
       return true
     }
     const dialog = [...document.querySelectorAll('dialog[open]')].at(-1)
@@ -380,9 +379,16 @@
     loopMode.update((m) => m === 'none' ? 'one' : m === 'one' ? 'all' : 'none')
   }
 
-  let volOpen = $state(false)
-  let volValue = $state(engine.volume)
-  let volTriggerEl = $state<HTMLButtonElement | null>(null)
+  /** The small panel open over the player's utility row. */
+  let playerPanel = $state<'volume' | 'sleep' | null>(null)
+  function togglePanel(name: 'volume' | 'sleep') {
+    playerPanel = playerPanel === name ? null : name
+  }
+  /** Only its own: a press on the other button closes this one after it has
+   *  opened that one. */
+  function closePanel(name: 'volume' | 'sleep') {
+    if (playerPanel === name) playerPanel = null
+  }
   let shortcutsOpen = $state(false)
   let shortcutsTriggerEl = $state<HTMLButtonElement | null>(null)
 
@@ -423,147 +429,6 @@
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  })
-
-  /** The volume button's click: capture the trigger for focus return (the
-   *  popover effect reads volTriggerEl when the popover closes). */
-  function toggleVolumePopover(e: MouseEvent) {
-    e.stopPropagation()
-    volTriggerEl = e.currentTarget as HTMLButtonElement
-    sleepOpen = false
-    volOpen = !volOpen
-  }
-
-  function updateVolumePopover() {
-    engine.setMasterVolume(volValue)
-  }
-
-  $effect(() => {
-    if (!volOpen) return
-    volValue = engine.volume
-    function handler(e: MouseEvent) {
-      if (!(e.target as HTMLElement).closest('[data-volume-popover]')) {
-        volOpen = false
-        if (volTriggerEl?.isConnected) volTriggerEl.focus({ preventScroll: true })
-      }
-    }
-    tick().then(() => {
-      const first = document.querySelector<HTMLElement>('[data-volume-popover] [role="slider"]')
-      first?.focus({ preventScroll: true })
-    })
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        volOpen = false
-        if (volTriggerEl?.isConnected) volTriggerEl.focus({ preventScroll: true })
-        return
-      }
-      if (e.key === 'Tab') {
-        // `role="dialog"` implies a focus trap: keep Tab cycling inside the
-        // popover while it is open (Escape/blur still close it).
-        const popover = document.querySelector<HTMLElement>('[data-volume-popover]')
-        if (!popover) return
-        const focusables = Array.from(popover.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]:not([tabindex="-1"])'))
-          .filter((el) => !el.hasAttribute('disabled'))
-        if (focusables.length === 0) return
-        const first = focusables[0]
-        const last = focusables[focusables.length - 1]
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault()
-          last.focus({ preventScroll: true })
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault()
-          first.focus({ preventScroll: true })
-        }
-      }
-    }
-    document.addEventListener('click', handler)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('click', handler)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  })
-
-  let sleepOpen = $state(false)
-  let sleepMinutes = $state(30)
-  let sleepTriggerEl = $state<HTMLButtonElement | null>(null)
-
-  function toggleSleepPopover(e: MouseEvent) {
-    e.stopPropagation()
-    sleepMinutes = $sleepTimer.minutes || 30
-    sleepOpen = !sleepOpen
-    volOpen = false
-    sleepTriggerEl = e.currentTarget as HTMLButtonElement
-  }
-
-  function askSleepTimer() {
-    sleepTimerManager.set('minutes', sleepMinutes, true)
-    sleepOpen = false
-  }
-
-  function sleepEndOfTrack() {
-    sleepTimerManager.set('endOfTrack', 0, true)
-    sleepOpen = false
-  }
-
-  function cancelSleepTimer() {
-    sleepTimerManager.set('minutes', sleepMinutes, false)
-    sleepOpen = false
-  }
-
-  $effect(() => {
-    if (!sleepOpen) return
-    function handler(e: MouseEvent) {
-      if (!(e.target as HTMLElement).closest('[data-sleep-popover]')) {
-        sleepOpen = false
-        if (sleepTriggerEl?.isConnected) sleepTriggerEl.focus({ preventScroll: true })
-      }
-    }
-    tick().then(() => {
-      const first = document.querySelector<HTMLElement>('[data-sleep-popover] input, [data-sleep-popover] button')
-      first?.focus({ preventScroll: true })
-    })
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        sleepOpen = false
-        if (sleepTriggerEl?.isConnected) sleepTriggerEl.focus({ preventScroll: true })
-        return
-      }
-      if (e.key === 'Tab') {
-        // `role="dialog"` implies a focus trap: keep Tab cycling inside the
-        // popover while it is open (Escape/blur still close it).
-        const popover = document.querySelector<HTMLElement>('[data-sleep-popover]')
-        if (!popover) return
-        const focusables = Array.from(popover.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]:not([tabindex="-1"])'))
-          .filter((el) => !el.hasAttribute('disabled'))
-        if (focusables.length === 0) return
-        const first = focusables[0]
-        const last = focusables[focusables.length - 1]
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault()
-          last.focus({ preventScroll: true })
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault()
-          first.focus({ preventScroll: true })
-        }
-      }
-    }
-    document.addEventListener('click', handler)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('click', handler)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  })
-
-  let sleepDisplay = $derived.by(() => {
-    const t = $sleepTimer
-    if (!t.active) return ''
-    if (t.mode === 'endOfTrack') return 'End of track'
-    const m = Math.ceil(t.remainingSeconds / 60)
-    return `${m} min`
   })
 
  function seekValue(t: number) {
@@ -703,11 +568,11 @@
           type="button"
           use:tooltip
           onclick={() => navigate.to({ at: 'downloads' })}
-          class="rounded-full p-2 text-muted transition-colors hover:text-primary"
+          class="-mr-2 rounded-full p-2.5 text-muted transition-colors hover:text-primary"
           aria-label="Downloads"
           data-testid="open-downloads"
         >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" /></svg>
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" /></svg>
         </button>
         <!-- Not on touch-only devices, which have no keyboard to use them with.
              `?` still opens the sheet when one is attached. -->
@@ -715,12 +580,12 @@
           type="button"
           use:tooltip
           onclick={openShortcuts}
-          class="hidden rounded-full p-2 any-pointer-fine:block text-muted transition-colors hover:text-primary"
+          class="-mr-2 hidden rounded-full p-2.5 any-pointer-fine:block text-muted transition-colors hover:text-primary"
           aria-label="Keyboard shortcuts"
           aria-keyshortcuts="?"
           aria-haspopup="dialog"
         >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
         </button>
       </div>
       <ActivityStrip status={activityStatus} onclick={() => { if (activityStatus) goTo.settings(activityStatus.targetTab) }} />
@@ -773,9 +638,9 @@
 
   <!-- ─── Bottom Bar: Mini Player + Tab Nav ─── -->
   <div class="flex flex-col overflow-hidden">
-    <!-- Mini-player island: rounded card floating on a padded strip (matching
-         the queue view's action island) instead of an edge-to-edge band. -->
-    <div class="px-3 pb-2.5 pt-1">
+    <!-- Mini-player island: rounded card floating on a padded strip instead of
+         an edge-to-edge band. -->
+    <div class="px-3 pb-1 pt-1">
     <!-- The play target is one real button stretched over the island; the
          transport buttons are its siblings above it. Nested in a button-role
          container they were invalid, and pressing one with the keyboard also
@@ -815,29 +680,31 @@
         </div>
       {/if}
       </button>
-      <div class="relative flex flex-shrink-0 items-center gap-1">
-        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30" aria-label="Previous track" disabled={!canPlay} onclick={() => playbackManager.prev()}>
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+      <div class="relative flex flex-shrink-0 items-center">
+        <!-- Not on a phone: the title needs the room more, and Previous is one
+             press away in the player and on the lock screen. -->
+        <button use:tooltip data-no-context-menu class="hidden rounded-full p-2.5 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30 sm:block" aria-label="Previous track" disabled={!canPlay} onclick={() => playbackManager.prev()}>
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
         </button>
-        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2 text-black transition-transform hover:scale-105 disabled:pointer-events-none disabled:opacity-30" aria-label={transportToggleLabel($playbackState)} disabled={!canPlay} onclick={() => playbackManager.togglePlayPause()}>
+        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2.5 text-black transition-transform hover:scale-105 disabled:pointer-events-none disabled:opacity-30" aria-label={transportToggleLabel($playbackState)} disabled={!canPlay} onclick={() => playbackManager.togglePlayPause()}>
           {#if $playbackState === 'playing' || $playbackState === 'buffering'}
-            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
+            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
           {:else}
-            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           {/if}
         </button>
-        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30" aria-label="Next track" disabled={!canPlay} onclick={() => playbackManager.next()}>
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z"/></svg>
+        <button use:tooltip data-no-context-menu class="rounded-full p-2.5 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30" aria-label="Next track" disabled={!canPlay} onclick={() => playbackManager.next()}>
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z"/></svg>
         </button>
       </div>
     </div>
     </div>
 
-    <nav class="flex bg-surface safe-area-bottom">
+    <nav class="flex safe-area-bottom">
       {#each tabs as tab (tab.id)}
         <button
           onclick={() => navigate.tab(tab.id)}
-          class="flex flex-1 flex-col items-center gap-1 py-3 text-xs font-medium transition-colors hover:text-primary"
+          class="flex flex-1 flex-col items-center gap-1 py-2.5 text-xs font-medium transition-colors hover:text-primary"
           class:text-accent={view === tab.id}
           class:text-muted={view !== tab.id}
           aria-current={view === tab.id ? 'page' : undefined}
@@ -905,7 +772,7 @@
         {#if !isWide && hasLyrics}
           <button
             onclick={() => (lyricsPaneMode = !lyricsPaneMode)}
-            class="absolute right-2 top-0 flex items-center gap-1.5 rounded-full bg-surface/95 px-4 py-2 text-xs font-medium text-muted shadow-lg ring-1 ring-white/15 transition-colors hover:text-primary"
+            class="absolute right-2 top-0 flex items-center gap-1.5 rounded-full bg-surface-raised px-4 py-2.5 text-xs font-medium text-primary shadow-lg transition-colors hover:bg-surface-raised-hover"
             aria-label={lyricsPaneMode ? 'Show artwork' : 'Show lyrics'}
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -923,14 +790,14 @@
       <!-- Utility Row: preload strip + Loop + Volume + Sleep. The strip is a
         fixed w-24 box pushed left (buttons stay end-anchored in both states),
         so fills never move the existing controls. -->
-      <div class="flex w-full items-center gap-1 px-6 pt-2">
+      <div class="relative flex w-full items-center gap-1 px-6 pt-2">
         {#if preloadSegments.length > 0}
           <div class="mr-auto w-24">
             <PreloadSegments segments={preloadSegments} />
           </div>
         {/if}
         <div class="ml-auto flex items-center gap-1">
-        <button use:tooltip onclick={toggleLoop} class="rounded-full p-2 transition-colors" class:text-accent={$loopMode !== 'none'} class:text-muted={$loopMode === 'none'} aria-label={loopToggleLabel($loopMode)} aria-pressed={$loopMode !== 'none'}>
+        <button use:tooltip onclick={toggleLoop} class="rounded-full p-2.5 transition-colors" class:text-accent={$loopMode !== 'none'} class:text-muted={$loopMode === 'none'} aria-label={loopToggleLabel($loopMode)} aria-pressed={$loopMode !== 'none'}>
           <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor">
             <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
             {#if $loopMode === 'one'}
@@ -940,65 +807,8 @@
             {/if}
           </svg>
         </button>
-        <div class="relative" data-volume-popover>
-          <button use:tooltip onclick={toggleVolumePopover} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Volume" aria-haspopup="dialog" aria-expanded={volOpen}>
-            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
-            </svg>
-          </button>
-          {#if volOpen}
-            <div role="dialog" aria-label="Volume" class="absolute bottom-full right-0 z-50 mb-2 w-52 rounded-lg bg-surface px-3 py-3 shadow-xl ring-1 ring-white/10">
-              <span class="mb-2 block min-w-[4ch] text-center text-xs tabular-nums text-muted">{(volValue * 100).toFixed(0)}%</span>
-              <!-- Horizontal AppSlider (the popover already opens on tap): a
-                   horizontal drag is more thumb-real-estate than the old
-                   rotated 32px-wide track, and matches every other slider. -->
-              <AppSlider
-                bind:value={volValue}
-                min={0}
-                max={2}
-                step={0.01}
-                label="Volume"
-                onInput={updateVolumePopover}
-              />
-            </div>
-          {/if}
-        </div>
-        <div class="relative" data-sleep-popover>
-          <button use:tooltip onclick={toggleSleepPopover} class="rounded-full p-2 transition-colors" class:text-accent={$sleepTimer.active} class:text-muted={!$sleepTimer.active} aria-label="Sleep timer" aria-haspopup="dialog" aria-expanded={sleepOpen}>
-            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2a10 10 0 100 20 10 10 0 000-20zm.5 6a.5.5 0 011 0v4.25l3 1.8a.5.5 0 01-.25.93.5.5 0 01-.25-.07l-3.25-1.95a.5.5 0 01-.25-.43V8a.5.5 0 01.5-.5z"/>
-            </svg>
-          </button>
-          {#if sleepOpen}
-            <div role="dialog" aria-label="Sleep timer" class="absolute bottom-full right-0 z-50 mb-2 w-56 rounded-lg bg-surface p-3 shadow-xl ring-1 ring-white/10">
-              <p class="mb-2 text-sm font-medium text-primary">Sleep Timer</p>
-              {#if $sleepTimer.active}
-                <p class="mb-2 text-sm text-muted">Active — {$sleepTimer.mode === 'endOfTrack' ? 'end of track' : sleepDisplay}</p>
-              {/if}
-              <div class="space-y-2">
-                <div class="flex items-center gap-2">
-                  <label for="sleep-minutes" class="sr-only">Minutes</label>
-                  <input
-                    id="sleep-minutes"
-                    type="number"
-                    min="1"
-                    max="120"
-                    bind:value={sleepMinutes}
-                    class="w-20 rounded bg-surface-hover px-2 py-1.5 text-sm text-primary ring-1 ring-white/10 outline-none"
-                  />
-                  <span class="text-sm text-muted" aria-hidden="true">minutes</span>
-                  <button onclick={askSleepTimer} class="btn-primary btn-sm">Start</button>
-                </div>
-                <div class="flex items-center gap-2">
-                  <button onclick={sleepEndOfTrack} class="btn-secondary btn-sm flex-1">End of Track</button>
-                  {#if $sleepTimer.active}
-                    <button onclick={cancelSleepTimer} class="rounded-lg px-3 py-1.5 text-sm font-medium text-red-400 hover:bg-surface-hover">Cancel</button>
-                  {/if}
-                </div>
-              </div>
-            </div>
-          {/if}
-        </div>
+        <VolumeControl open={playerPanel === 'volume'} ontoggle={() => togglePanel('volume')} onclose={() => closePanel('volume')} />
+        <SleepTimerControl open={playerPanel === 'sleep'} ontoggle={() => togglePanel('sleep')} onclose={() => closePanel('sleep')} />
         </div>
       </div>
 

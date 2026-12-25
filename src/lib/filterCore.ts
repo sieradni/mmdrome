@@ -248,14 +248,15 @@ export function cloneFilterRuleSet(rules: FilterRuleSet): FilterRuleSet {
   }
 }
 
-/** True when the rule set narrows anything (drives the pill's active dot). */
+/** How many rules narrow the list: rating, loved, and each added field. */
+export function filterRuleCount(rules: Pick<FilterRuleSet, 'minRating' | 'maxRating' | 'lovedOnly' | 'clauses'>): number {
+  const rating = rules.minRating > RATING_MIN || rules.maxRating < RATING_MAX
+  return Number(rating) + Number(rules.lovedOnly) + rules.clauses.length
+}
+
+/** True when the rule set narrows anything. */
 export function filterRuleSetActive(rules: Pick<FilterRuleSet, 'minRating' | 'maxRating' | 'lovedOnly' | 'clauses'>): boolean {
-  return (
-    rules.minRating > RATING_MIN ||
-    rules.maxRating < RATING_MAX ||
-    rules.lovedOnly ||
-    rules.clauses.length > 0
-  )
+  return filterRuleCount(rules) > 0
 }
 
 /**

@@ -16,7 +16,8 @@ function filterDialog(page: Page) {
 }
 
 async function openFilters(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  // It counts the rules that are set: "Filter · 1".
+  await page.getByRole('button', { name: /^Filter( · \d+)?$/ }).click()
 }
 
 async function closeFilters(page: Page): Promise<void> {

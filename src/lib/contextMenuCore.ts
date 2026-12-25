@@ -36,6 +36,9 @@ export type ContextMenuIcon =
   | 'convertUp'
   | 'shuffle'
   | 'download'
+  | 'above'
+  | 'below'
+  | 'trash'
 
 export const CONTEXT_MENU_ICONS: Record<ContextMenuIcon, string> = {
   play: ICONS.play,
@@ -65,6 +68,9 @@ export const CONTEXT_MENU_ICONS: Record<ContextMenuIcon, string> = {
   convertUp: 'M12 3L7.41 7.59 8.83 9 11 6.83V15h2V6.83L15.17 9l1.41-1.41L12 3zM5 19h14v2H5z',
   /** Offline download (2026-12-07) — the conventional arrow-into-tray glyph. */
   download: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z',
+  above: 'M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z',
+  below: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z',
+  trash: ICONS.trash,
 }
 
 /** A non-interactive heading (the target's title/artist). Never focusable. */
@@ -265,6 +271,18 @@ export function buildGroupMenu(ctx: GroupMenuContext): ContextMenuEntry[] {
     ...(ctx.trackCount > 0
       ? ([{ type: 'action', id: 'download', label: `Download ${noun}`, icon: 'download' }] satisfies ContextMenuEntry[])
       : []),
+  ]
+}
+
+/** The queue's Clear button. A menu, because each of these empties rows for
+ *  good: the press that opens it removes nothing, and it says how much goes. */
+export function buildClearQueueMenu(ctx: { above: number; below: number; hasCurrent: boolean }): ContextMenuEntry[] {
+  const songs = (n: number) => (n === 1 ? '1 song' : `${n} songs`)
+  return [
+    { type: 'label', id: 'menu-context', label: 'Clear queue' },
+    { type: 'action', id: 'clearAbove', label: `Above: ${songs(ctx.above)}`, icon: 'above', disabled: ctx.above === 0 },
+    { type: 'action', id: 'clearBelow', label: `Below: ${songs(ctx.below)}`, icon: 'below', disabled: ctx.below === 0 },
+    { type: 'action', id: 'clearAll', label: ctx.hasCurrent ? 'All but the current song' : 'Everything', icon: 'trash', danger: true },
   ]
 }
 

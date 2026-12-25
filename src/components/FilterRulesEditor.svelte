@@ -183,7 +183,7 @@
       <span class="text-base font-bold text-primary">Add filter</span>
       <button
         onclick={() => (addOpen = false)}
-        class="rounded-full p-1.5 text-muted transition-colors hover:text-primary"
+        class="-my-1 -mr-2.5 rounded-full p-2.5 text-muted transition-colors hover:text-primary"
         aria-label="Close add filter"
       >
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>

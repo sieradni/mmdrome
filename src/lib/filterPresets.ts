@@ -5,7 +5,7 @@
  * deliberately independent of both queue rule sets: applying a preset rewrites
  * `libraryFilters` only, so a library view change can never silently re-rank or
  * refill the auto queue (the 2026-09-29 decoupling; see QUEUE-INVARIANTS E9 and
- * `FilterSortBar`'s explicit apply-to-auto-queue button for the deliberate path).
+ * `UseForAutoQueue.svelte` for the deliberate path).
  *
  * Persistence, DOM and Dexie stay out of this module so every rule here is
  * table-testable in Node: the store layer decodes untrusted saved JSON through

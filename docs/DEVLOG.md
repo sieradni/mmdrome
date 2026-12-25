@@ -3170,3 +3170,29 @@ Every screen was photographed again with a realistic library: 192 songs, 32 albu
 - **Wide windows**: Settings, Downloads and the player's sheets use a readable column (`.ui-column`), not sliders 1400 px long.
 - Left as they are: the classical works whose titles differ only at the end still read alike on a phone, and the floating Filter and Sort buttons still cover part of a row.
 - Not checked on an iPhone or in Safari.
+
+## 2026-12-25c — Third interface pass: one scale of fills, a head for the lists, rebuilt panels
+
+The maintainer named what felt primitive: pills that blend in, white buttons, small icons, the volume and sleep popups, Pitch & Speed, Play all, the composition of the home pages. Measured before changing anything, most of it had one cause. Button fills were 1.08 to 1.26:1 against the page or 11 to 19:1, with nothing between, so every control was either invisible or a white slab.
+
+- **Fills**: one step for buttons (`surface-raised`, 1.66:1) replaces the ad-hoc near-blacks on buttons and bars. `.btn-primary` is that fill, not the accent; the accent is for state (C8), and the one bright shape left is play/pause. `.btn-danger` is new: the red on "Reset & re-link" had never shown, because an unlayered class beats a Tailwind one.
+- **Lists**: Songs, Albums and Artists have the same head with name, count, Filter and Sort. This reverses the floating pills of 2026-08-05: they covered two rows, and with saved views three. The nav lost its own band, so the mini player is the only raised thing at the bottom. On a phone the mini player drops Previous for a wider title.
+- **Auto queue**: an icon beside the pills opened a dialog that copied filter and sort together, so a filter alone also replaced the auto queue's sort and could turn shuffle off. Each dialog now offers its own part in words, with Undo in place of the confirmation.
+- **Volume and sleep timer** share one panel. The two popovers had about 120 lines of copied focus code. Sleep is one press on a length instead of a number field, and the button shows the time left. Volume steps by 5% and marks 100%.
+- **Pitch & Speed** showed pitch in octaves with two decimals and a slider for how strongly it snapped to semitones. It now counts semitones, so the snap slider is gone. Speeds have presets. Pitches between two semitones can no longer be chosen; a saved one is kept until changed.
+- **Play all** is a round play button in line with the row buttons, on albums, artists and Downloads.
+- **Targets**: queue row buttons are 40 px wide and as tall as the row, transport and header icons 44 px, dialog close buttons 40 px, and a press dims what it hit.
+- Left alone: the mini player as an island, the search field without a placeholder, and volume up to 200% are earlier decisions that still hold.
+- Not checked on an iPhone or in Safari.
+
+## 2026-12-25d — Corrections to the third pass, and one rule for scrolling
+
+The maintainer wanted two things back that the third pass had taken away (pitches between semitones, a sleep time of any length), found the new grey too bright, and asked whether the filter row costs too much and how the parts behave together while scrolling. Photographed mid-scroll and measured on 375×667.
+
+- **Yes, the filter row was a real cost**: 52 px always, 96 with saved views, which left the list 56% of the screen. It is one row now whatever is saved, and it leaves while the user scrolls down: 71%.
+- **One rule for everything over a list** (C16): down is reading, so the head and jump buttons go; a little way up returns them. The two buttons used to sit on the + and ⋮ of two rows all the time, also when the song to jump to was on screen. Rows fade at both ends instead of being cut by an unmarked line.
+- **Queue**: the bar was five small tiles with 10 px labels in a tray, mixing places to go, a setting and two deletions, one of them usually disabled. It is now drawn like the tab bar, with the three clears (one was in the header and ran without asking) behind one button that says how much each takes. Section heads stick.
+- **Pitch**: a second slider fine-tunes in cents. Pitch snapping is gone from the web engine and switched off in the Swift one (A10), since it made the pitches next to a semitone unreachable.
+- **Sleep**: a field for any number of minutes under the lengths.
+- **Fills**: `surface-raised` #333 to #2a2a2a (1.46:1 on black), `surface-hover` #1e1e1e to #1c1c1c.
+- Not checked on an iPhone or in Safari; the `setSnapTolerance(0)` call only runs there.

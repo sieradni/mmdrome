@@ -202,13 +202,11 @@ export const navidromeLoadStatus = writable<{ loading: boolean; loaded: number; 
 const _playbackSpeed = persisted<number>('playbackSpeed', 1)
 const _pitchOctaves = persisted<number>('pitchOctaves', 0)
 const _tapeMode = persisted<boolean>('tapeMode', false)
-const _snapTolerance = persisted<number>('snapTolerance', 0.15)
 const _masterGain = persisted<number>('masterGain', 1)
 const _loopMode = persisted<LoopMode>('loopMode', 'none')
 export const currentTime = writable<number>(0)
 export const playbackSpeed = _playbackSpeed.store
 export const tapeMode = _tapeMode.store
-export const snapTolerance = _snapTolerance.store
 export const masterGain = _masterGain.store
 export const loopMode = _loopMode.store
 export const effectiveDuration = derived(
@@ -709,13 +707,12 @@ async function restoreLocalState(): Promise<void> {
   }
   metadataCache.set(map)
 
-  // Restore the engine-bound scalar settings (order-independent here — the
-  // playback manager applies them to the engine in snap-before-pitch order).
+  // Restore the engine-bound scalar settings (the playback manager
+  // applies them to the engine).
   await Promise.all([
     _playbackSpeed.restore(),
     _pitchOctaves.restore(),
     _tapeMode.restore(),
-    _snapTolerance.restore(),
     _masterGain.restore(),
     _loopMode.restore(),
     _autoQueueFilterFields.restore(),

@@ -88,31 +88,12 @@ export interface AutoQueueFillPlan {
 }
 
 /**
- * Compare a `LibraryFilterState` with the auto-queue's filter/sort settings
- * over the shared-semantics fields. Returns true when an apply would change
- * anything — the visibility predicate for the apply button.
+ * What using the library's filter and sort for the auto queue would write.
+ * `filters` is present when the filter rules differ, `sort` when the sort does.
+ * One comparison decides both what is offered and what is written.
  *
- * Defined AS the plan's non-emptiness (single comparison source — the two
- * predicates can never disagree about whether an apply does something).
- *
- * Deliberately ignored: UI flags (filterOpen/sortOpen) and auto-only fields
- * (searchQuery, session scope). The sort is compared by `sortSignature`, so
- * the random SEED is ignored: two random orders are the same RULE.
- */
-export function autoQueueSettingsDiffer(
-  lib: LibraryFilterState,
-  autoFilters: AutoQueueFilterFields,
-  autoSort: AutoQueueSort,
-): boolean {
-  const plan = planApplyLibraryToAutoQueue(lib, autoFilters, autoSort)
-  return plan.filters !== undefined || plan.sort !== undefined
-}
-
-/**
- * The apply plan: which store writes the confirm modal's Apply performs.
- * `filters` is present when the library filter fields differ from the auto
- * filter fields (auto-only fields preserved), `sort` when the shared sort
- * differs. Both absent = nothing to do (the button is hidden in that case).
+ * Ignored: the dialog flags, the auto queue's own search and scope, and the
+ * random SEED (two random orders are the same rule, `sortSignature`).
  */
 export interface ApplyLibraryPlan {
   filters?: FilterRuleSet
@@ -120,9 +101,8 @@ export interface ApplyLibraryPlan {
 }
 
 /**
- * Pure half of the apply button: copy the library filter/sort into the
- * auto-queue settings. Returns ONLY the stores whose values actually differ,
- * so the manager's existing reaction layer picks the right refill semantics
+ * Copies the library filter/sort into the auto-queue settings. Returns ONLY
+ * the stores whose values actually differ, so the manager's existing reaction layer picks the right refill semantics
  * for free (filters-only apply → replenish; a sort change → rebuild, or a
  * random-boundary crossing → rebuild without a window reset).
  */

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { containTab } from '../lib/focusTrap'
 
   /**
    * The app's ONE modal shell (native `<dialog>`).
@@ -65,28 +66,6 @@
     }
   }
 
-  function containTab(event: KeyboardEvent) {
-    if (event.key !== 'Tab') return
-    const node = event.currentTarget as HTMLDialogElement
-    const controls = Array.from(
-      node.querySelectorAll<HTMLElement>(
-        'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
-      ),
-    ).filter((el) => el.getClientRects().length > 0)
-    const first = controls[0]
-    const last = controls.at(-1)
-    if (!first || !last) {
-      event.preventDefault()
-      node.focus()
-    } else if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault()
-      first.focus()
-    }
-  }
-
   function dismissOutside(event: MouseEvent) {
     if (event.target !== event.currentTarget) return
     const rect = (event.currentTarget as HTMLDialogElement).getBoundingClientRect()
@@ -102,7 +81,7 @@
   class="m-auto max-h-[min(80dvh,42rem)] w-[calc(100%-2rem)] max-w-lg flex-col overflow-hidden overscroll-contain rounded-xl border-0 bg-surface p-0 text-primary shadow-2xl outline-none backdrop:bg-black/70 open:flex"
   oncancel={(event) => { event.preventDefault(); onclose() }}
   onclick={dismissOutside}
-  onkeydown={containTab}
+  onkeydown={(event) => containTab(event, event.currentTarget)}
 >
   {@render children()}
 </dialog>

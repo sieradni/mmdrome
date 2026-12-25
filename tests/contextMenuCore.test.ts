@@ -4,6 +4,7 @@ import {
   CONTEXT_MENU_RATING_STEPS,
   SELECTION_MENU_RATING_PREFIX,
   buildBatchRatingMenu,
+  buildClearQueueMenu,
   buildGroupMenu,
   buildRatingMenu,
   buildSelectionMenu,
@@ -359,4 +360,12 @@ test('a song offers the pages it belongs to, next to its details', () => {
   assert.deepEqual(ids(menu).slice(-4), ['menu-sep-details', 'goToAlbum', 'goToArtist', 'details'])
   const onAlbum = ids(buildTrackMenu({ ...baseTrack, goTo: { album: false, artist: true } }))
   assert.equal(onAlbum.includes('goToAlbum'), false, 'the page on screen is not offered')
+})
+
+test('the Clear menu says how much goes, and only offers what would remove something', () => {
+  const menu = buildClearQueueMenu({ above: 1, below: 0, hasCurrent: true })
+  assert.deepEqual(ids(menu), ['menu-context', 'clearAbove', 'clearBelow', 'clearAll'])
+  assert.deepEqual(menuNavigableIds(menu), ['clearAbove', 'clearAll'])
+  assert.deepEqual(actions(menu).map((a) => a.label), ['Above: 1 song', 'Below: 0 songs', 'All but the current song'])
+  assert.equal(actions(buildClearQueueMenu({ above: 0, below: 0, hasCurrent: false })).at(-1)?.label, 'Everything')
 })

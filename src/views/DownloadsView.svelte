@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PlayAllButton from '../components/PlayAllButton.svelte'
   import { onMount } from 'svelte'
   import { get } from 'svelte/store'
   import { autoQueueScope, library, queue, settings, updateSetting } from '../stores/appState'
@@ -193,17 +194,12 @@
         data-testid="pause-downloads"
       >Pause</button>
     {/if}
-    {#if playableOrder.length > 0}
-      <button
-        type="button"
-        onclick={playAllDownloads}
-        class="ml-2 rounded-full px-3 py-1 text-xs font-medium text-accent ring-1 ring-accent-ring hover:bg-accent-soft"
-        data-testid="play-all-downloads"
-      >Play all</button>
-    {/if}
     <span class="ml-auto text-sm text-muted" data-testid="downloads-count">
       {$offlineStats.count} {$offlineStats.count === 1 ? 'song' : 'songs'}
     </span>
+    {#if playableOrder.length > 0}
+      <PlayAllButton onclick={playAllDownloads} testid="play-all-downloads" />
+    {/if}
   </header>
 
   <div class="ui-column min-h-0 flex-1 overflow-y-auto pb-8">
@@ -325,7 +321,7 @@
         <button
           type="button"
           onclick={() => { confirmingRemoveAll = false; void removeAllOfflineDownloads() }}
-          class="btn-md rounded-lg bg-red-500/15 font-medium text-red-300 ring-1 ring-red-400/30 transition-colors hover:bg-red-500/25"
+          class="btn-primary btn-md btn-danger"
         >Remove all</button>
       </div>
     </div>

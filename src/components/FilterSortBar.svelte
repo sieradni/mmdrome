@@ -1,18 +1,28 @@
 <script lang="ts">
   import { libraryFilters, distinctGenres } from '../lib/libraryFilters'
   import { describeSort, type SortState } from '../lib/sortCore'
-  import { addedBoundsOf, filterRuleSetActive, type FilterRuleSet } from '../lib/filterCore'
+  import { addedBoundsOf, filterRuleCount, type FilterRuleSet } from '../lib/filterCore'
   import SortStackEditor from './SortStackEditor.svelte'
   import { library } from '../stores/appState'
-  import { autoQueueFilterFields, autoQueueSort } from '../stores/appState'
-  import { autoQueueSettingsDiffer, planApplyLibraryToAutoQueue } from '../lib/autoQueuePlan'
-  import { tooltip } from '../lib/tooltip'
   import ModalShell from './ModalShell.svelte'
   import SavedViewsPanel from './SavedViewsPanel.svelte'
   import SavedViewsStrip from './SavedViewsStrip.svelte'
   import FilterRulesEditor from './FilterRulesEditor.svelte'
+  import UseForAutoQueue from './UseForAutoQueue.svelte'
 
-  let { onopen }: { onopen?: () => void } = $props()
+  /**
+   * The head of Songs, Albums and Artists: Filter, Sort, the saved views, and
+   * how many rows are left. Always ONE row, however many views are saved: they
+   * scroll sideways. `ListFrame` puts it over the list and takes it away while
+   * the user scrolls down.
+   */
+  let { noun, count, onopen }: {
+    /** What the list holds, in the singular. */
+    noun: string
+    /** How many rows the view shows after search and filters. */
+    count: number
+    onopen?: () => void
+  } = $props()
 
   let genres = $derived(distinctGenres($library))
   let addedBounds = $derived(addedBoundsOf($library))
@@ -44,43 +54,14 @@
   // The stack editor (2026-11-01) writes the WHOLE sort state: picking a key
   // applies it and KEEPS the menu open (flip through directions and compare
   // the list without re-opening). Closing stays on X / backdrop / Esc /
-  // re-tapping the Sort pill.
+  // the Sort button.
   function setSort(next: SortState) {
     libraryFilters.update((f) => ({ ...f, sort: next }))
     onopen?.()
   }
 
-  // Whether any filter narrows anything — drives the Filter pill's active dot
-  // so a set-but-closed filter is never invisible. One predicate (filterCore)
-  // shared by both surfaces.
-  const filterActive = $derived(filterRuleSetActive($libraryFilters))
-
-  // ── Apply-to-auto-queue (2026-09-29) ─────────────────────────────────
-  // The auto queue carries its OWN filter/sort settings; the library sort no
-  // longer silently re-ranks it. When the two settings diverge, this afford-
-  // ance offers the copy. The visibility and the plan are ONE pure predicate
-  // (autoQueuePlan) so the button can never offer an empty apply, and the
-  // popup can never describe a change the plan will not make.
-  let applyOpen = $state(false)
-
-  let applyPlan = $derived(
-    planApplyLibraryToAutoQueue($libraryFilters, $autoQueueFilterFields, $autoQueueSort),
-  )
-
-  let showApplyButton = $derived(
-    autoQueueSettingsDiffer($libraryFilters, $autoQueueFilterFields, $autoQueueSort),
-  )
-
-  function confirmApply() {
-    const plan = planApplyLibraryToAutoQueue($libraryFilters, $autoQueueFilterFields, $autoQueueSort)
-    if (plan.filters) {
-      autoQueueFilterFields.update((f) => ({ ...f, ...plan.filters }))
-    }
-    if (plan.sort) {
-      autoQueueSort.set(plan.sort)
-    }
-    applyOpen = false
-  }
+  // On the button, so a set-but-closed filter is never invisible.
+  const filterCount = $derived(filterRuleCount($libraryFilters))
 </script>
 
 {#if $libraryFilters.filterOpen}
@@ -89,7 +70,7 @@
       <span class="text-base font-bold text-primary">Filters</span>
       <button
         onclick={closeFilter}
-        class="rounded-full p-1.5 text-muted transition-colors hover:text-primary"
+        class="-my-1 -mr-2.5 rounded-full p-2.5 text-muted transition-colors hover:text-primary"
         aria-label="Close filters"
       >
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
@@ -104,6 +85,7 @@
       />
       <SavedViewsPanel />
     </div>
+    <UseForAutoQueue part="filter" />
   </ModalShell>
 {/if}
 
@@ -113,94 +95,34 @@
       <span class="text-base font-bold text-primary">Sort by</span>
       <button
         onclick={closeSort}
-        class="rounded-full p-1.5 text-muted transition-colors hover:text-primary"
+        class="-my-1 -mr-2.5 rounded-full p-2.5 text-muted transition-colors hover:text-primary"
         aria-label="Close sort"
       >
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
       </button>
     </div>
-    <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+    <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
       <SortStackEditor state={$libraryFilters.sort} onchange={setSort} />
     </div>
+    <UseForAutoQueue part="sort" />
   </ModalShell>
 {/if}
 
-<SavedViewsStrip />
-
-<div class="absolute bottom-5 left-4 z-20 flex gap-2">
-  <button
-    onclick={toggleFilter}
-    aria-expanded={$libraryFilters.filterOpen}
-    class={"flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition-colors ring-1 " + ($libraryFilters.filterOpen ? 'text-primary bg-[#191919] ring-white/15' : 'text-muted bg-[#0f0f0f] ring-white/10 hover:text-primary hover:ring-white/20')}
-  >
-    Filter
-    {#if filterActive}
-      <span class="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true"></span>
-    {/if}
-  </button>
-  <button
-    onclick={toggleSort}
-    aria-expanded={$libraryFilters.sortOpen}
-    class={"rounded-full px-5 py-2.5 text-sm font-medium transition-colors ring-1 " + ($libraryFilters.sortOpen ? 'text-primary bg-[#191919] ring-white/15' : 'text-muted bg-[#0f0f0f] ring-white/10 hover:text-primary hover:ring-white/20')}
-  >Sort{$libraryFilters.sort.tiers.length ? `: ${describeSort($libraryFilters.sort)}` : ''}</button>
-  {#if showApplyButton}
-    <!-- Apply-library-filter/sort-to-auto-queue: appears ONLY when the two
-         settings differ (the pure diff predicate). Icon-only round button,
-         same silhouette as the pills. -->
+<div class="flex h-full items-center gap-2 pl-4 pr-2">
+  <div class="ui-strip -ml-4 flex h-full min-w-0 flex-1 items-center gap-2 pl-4 pr-4">
     <button
-      use:tooltip={"Apply to auto queue"}
-      onclick={() => (applyOpen = true)}
-      class="flex h-10 w-10 items-center justify-center rounded-full text-muted bg-[#0f0f0f] ring-1 ring-white/10 transition-colors hover:text-primary hover:ring-white/20"
-      aria-label="Apply the library filter and sort to the auto queue"
-    >
-      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <!-- Two stacked list rows flowing down onto one row: the shared
-             filter/sort flowing into the queue -->
-        <path d="M4 5h10M4 9h7" />
-        <path d="M17 3v10m0 0 3-3m-3 3-3-3" />
-        <path d="M4 15h16M4 19h16" />
-      </svg>
-      <span class="sr-only">Apply filter and sort to auto queue</span>
-    </button>
-  {/if}
+      onclick={toggleFilter}
+      aria-haspopup="dialog"
+      aria-expanded={$libraryFilters.filterOpen}
+      class={'h-9 flex-shrink-0 rounded-full px-3.5 text-sm font-medium transition-colors ' + (filterCount ? 'chip-on' : 'bg-surface-raised text-primary hover:bg-surface-raised-hover')}
+    >Filter{filterCount ? ` · ${filterCount}` : ''}</button>
+    <button
+      onclick={toggleSort}
+      aria-haspopup="dialog"
+      aria-expanded={$libraryFilters.sortOpen}
+      class="h-9 max-w-44 flex-shrink-0 rounded-full bg-surface-raised px-3.5 text-sm font-medium text-primary transition-colors hover:bg-surface-raised-hover"
+    ><span class="block truncate">Sort{$libraryFilters.sort.tiers.length ? `: ${describeSort($libraryFilters.sort)}` : ''}</span></button>
+    <SavedViewsStrip />
+  </div>
+  <h2 class="flex-shrink-0 text-sm tabular-nums text-muted">{count} {noun}{count === 1 ? '' : 's'}</h2>
 </div>
-
-{#if applyOpen}
-  <ModalShell ariaLabel="Apply to auto queue" onclose={() => (applyOpen = false)}>
-    <div class="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-3">
-      <span class="text-base font-bold text-primary">Apply to auto queue</span>
-      <button
-        onclick={() => (applyOpen = false)}
-        class="rounded-full p-1.5 text-muted transition-colors hover:text-primary"
-        aria-label="Close"
-      >
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-      </button>
-    </div>
-    <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-      <p class="text-sm text-muted">Copy the library filter and sort into the auto queue's settings? The auto queue will refill to match.</p>
-      <div class="flex flex-wrap gap-2">
-        {#if applyPlan.filters}
-          <span class="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-primary">Filters</span>
-        {/if}
-        {#if applyPlan.sort}
-          <span class="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-primary">Sort: {describeSort(applyPlan.sort) || 'none'}</span>
-        {/if}
-      </div>
-      {#if applyPlan.sort?.tiers[0]?.key === 'random'}
-        <p class="text-xs text-muted/70">Random: the auto queue samples a new order on every refill.</p>
-      {/if}
-      <p class="text-xs text-muted/70">Only the auto queue's settings change; your search filter and any album/artist scope stay as they are.</p>
-      <div class="flex justify-end gap-2 pt-1">
-        <button
-          onclick={() => (applyOpen = false)}
-          class="rounded-lg px-4 py-2 text-sm font-medium text-muted transition-colors hover:text-primary"
-        >Cancel</button>
-        <button
-          onclick={confirmApply}
-          class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-black transition-opacity hover:opacity-90"
-        >Apply</button>
-      </div>
-    </div>
-  </ModalShell>
-{/if}

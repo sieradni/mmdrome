@@ -48,12 +48,12 @@
   })
 
   const buttonClass =
-    'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent'
+    'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-muted bg-surface-raised transition-colors hover:bg-accent-soft hover:text-accent'
 </script>
 
 {#if active}
   <div
-    class={'flex flex-col gap-1.5 rounded-t-2xl bg-[#090909] p-1.5 ring-1 ring-white/10 ' + className}
+    class={'flex flex-col gap-1.5 rounded-t-2xl bg-surface-hover p-1.5 ' + className}
     role="region"
     aria-label="Selection actions"
     data-testid="selection-bar"
@@ -73,7 +73,7 @@
       <button
         type="button"
         onclick={clearSelection}
-        class="rounded-full p-1.5 text-muted transition-colors hover:text-primary"
+        class="rounded-full p-2.5 text-muted transition-colors hover:text-primary"
         aria-label="Clear selection"
       >
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

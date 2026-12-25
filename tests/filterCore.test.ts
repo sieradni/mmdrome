@@ -17,6 +17,7 @@ import {
   decodeFilterClauses,
   decodeFilterRuleSet,
   emptyFilterRuleSet,
+  filterRuleCount,
   filterRuleSetActive,
   filterRuleSetSignature,
   filterRuleSetsEqual,
@@ -241,6 +242,7 @@ test('clearFilterRuleSet resets rating/loved/clauses; active tracks any narrowin
   const rules: FilterRuleSet = { minRating: 20, maxRating: 90, lovedOnly: true, clauses: [range('year', 1990, null)] }
   assert.equal(filterRuleSetActive(rules), true)
   assert.equal(filterRuleSetActive(emptyFilterRuleSet()), false)
+  assert.equal(filterRuleCount({ ...emptyFilterRuleSet(), minRating: 1, maxRating: 99, lovedOnly: true }), 2, 'a rating range is one rule')
   assert.deepEqual(clearFilterRuleSet(), emptyFilterRuleSet())
   assert.equal(filterRuleSetActive({ ...emptyFilterRuleSet(), minRating: 1 }), true)
   assert.equal(filterRuleSetActive({ ...emptyFilterRuleSet(), maxRating: 99 }), true)
