@@ -3,8 +3,7 @@ import { writable } from 'svelte/store'
 import { audioManager } from './audioManager'
 import { dbgDanger } from './debugLog'
 import { BackgroundAudio } from './nativePlugin'
-import { playbackSpeed, pitchOctaves, tapeMode, snapTolerance, masterGain } from '../stores/appState'
-import { snapPitchToSemitone } from './playbackCore/pitchSnap'
+import { playbackSpeed, pitchOctaves, tapeMode, masterGain } from '../stores/appState'
 import { mapBinsToBandsInto } from './eq/spectrumCore'
 import type { EqImpulse } from './eq/eqCompile'
 import { NativeEqSender } from './eq/nativeEqSender'
@@ -21,7 +20,7 @@ class EngineFacade {
   private _speed = 1
   private _pitchOctaves = 0
   private _tapeMode = false
-  private _snapTolerance = 0.15
+  private _nativeSnapOff = false
   private _volume = 1
   private _nativeEq: NativeEqSender | null = null
   /** The sample rate the equalizer runs at. 48 kHz until an engine has told. */
@@ -43,10 +42,6 @@ class EngineFacade {
     return this.isNative ? this._tapeMode : audioManager.tapeMode
   }
 
-  get snapTolerance(): number {
-    return this.isNative ? this._snapTolerance : audioManager.snapTolerance
-  }
-
   get volume(): number {
     return this.isNative ? this._volume : audioManager.preamp?.gain.value ?? 1
   }
@@ -65,14 +60,17 @@ class EngineFacade {
 
   setPitchOctaves(octaves: number): void {
     if (this.isNative) {
-      // Clamp + snap on the facade so `engine.pitchOctaves` reflects what
-      // actually plays (the plugin re-snaps defensively, but this keeps the
-      // UI/store honest and matches the web/Swift [-2, 2] clamp).
+      // The Swift engine pulls a pitch near a semitone onto it until told not
+      // to (A10): it must hear this before the first pitch.
+      if (!this._nativeSnapOff) {
+        this._nativeSnapOff = true
+        BackgroundAudio.setSnapTolerance({ semitones: 0 }).catch(() => {})
+      }
+      // Clamped as the web and Swift engines clamp, so the store holds what plays.
       const clamped = Math.min(2, Math.max(-2, octaves))
-      const snapped = snapPitchToSemitone(clamped, this._snapTolerance)
-      this._pitchOctaves = snapped
-      pitchOctaves.set(snapped)
-      BackgroundAudio.setPitchOctaves({ octaves: snapped }).catch(() => {})
+      this._pitchOctaves = clamped
+      pitchOctaves.set(clamped)
+      BackgroundAudio.setPitchOctaves({ octaves: clamped }).catch(() => {})
     } else {
       audioManager.setPitchOctaves(octaves)
     }
@@ -85,26 +83,6 @@ class EngineFacade {
       BackgroundAudio.setTapeMode({ enabled }).catch(() => {})
     } else {
       audioManager.setTapeMode(enabled)
-    }
-  }
-
-  setSnapTolerance(value: number): void {
-    const clamped = Math.min(0.5, Math.max(0, value))
-    if (this.isNative) {
-      if (this._snapTolerance === clamped) return
-      this._snapTolerance = clamped
-      snapTolerance.set(clamped)
-      BackgroundAudio.setSnapTolerance({ semitones: clamped }).catch(() => {})
-      // Widening the tolerance can pull an off-grid pitch onto the grid — re-snap
-      // the mirrored pitch so the facade, store, and engine stay in lockstep.
-      const snapped = snapPitchToSemitone(this._pitchOctaves, clamped)
-      if (snapped !== this._pitchOctaves) {
-        this._pitchOctaves = snapped
-        pitchOctaves.set(snapped)
-        BackgroundAudio.setPitchOctaves({ octaves: snapped }).catch(() => {})
-      }
-    } else {
-      audioManager.setSnapTolerance(clamped)
     }
   }
 

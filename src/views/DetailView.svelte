@@ -5,6 +5,7 @@
   import TrackDetailPanel from '../components/TrackDetailPanel.svelte'
   import LazyThumb from '../components/LazyThumb.svelte'
   import AppSlider from '../components/AppSlider.svelte'
+  import SheetHeader from '../components/SheetHeader.svelte'
 
   let { onclose, oncloseall }: { onclose: () => void; oncloseall: () => void } = $props()
 
@@ -52,19 +53,9 @@
 </script>
 
 <div class="flex h-full flex-col bg-background">
-  <div class="flex items-center justify-between px-4 py-2">
-    <span class="text-sm font-medium text-primary">Details</span>
-    <div class="flex items-center gap-1">
-      <button onclick={oncloseall} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Library">
-        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
-      </button>
-      <button onclick={onclose} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Close">
-        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6l-12 12" /></svg>
-      </button>
-    </div>
-  </div>
+  <SheetHeader title="Details" onhome={oncloseall} {onclose} />
 
-  <div class="flex-1 overflow-y-auto px-4">
+  <div class="ui-column flex-1 overflow-y-auto">
     {#if $currentTrack}
       {@const meta = $metadataCache.get($currentTrack.trackId)}
       <div class="flex flex-col items-center pt-2 pb-4">

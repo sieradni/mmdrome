@@ -30,7 +30,7 @@ test('Back closes the queue, the options sheet and the player one at a time', as
   await page.getByRole('button', { name: /Equalizer/ }).first().click()
   await expect(region(page, 'Equalizer')).toBeVisible()
   await page.goBack()
-  await expect(region(page, 'Track options')).toBeVisible()
+  await expect(region(page, 'Options')).toBeVisible()
   await page.goBack()
   await page.goBack()
   await expect(region(page, 'Player')).toBeHidden()

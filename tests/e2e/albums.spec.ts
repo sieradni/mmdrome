@@ -67,3 +67,13 @@ test('albums that share a name open separately', async ({ page }) => {
   expect(await rowOrder(page)).toEqual(['navidrome-g2'])
   await expect(page.locator('main')).toContainText('ABBA')
 })
+
+test('an album page names the album once, and each song keeps its own cover', async ({ page }) => {
+  await openAlbums(page)
+  await page.locator('[data-album="Ordered"]').click()
+  await expect(page.locator('main')).toContainText('2021 · 10 min')
+  const row = page.locator('main [data-track-id="navidrome-t2"]')
+  await expect(row).toContainText('A Guest')
+  await expect(row).not.toContainText('Ordered')
+  await expect(row.locator('img')).toHaveCount(1)
+})

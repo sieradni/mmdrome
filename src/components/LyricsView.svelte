@@ -15,24 +15,13 @@
    * - Unsynced docs render as clean scrollable text; empty state is one
    *   quiet line.
    */
-  import { get } from 'svelte/store'
-  import { lyricsState, loadLyricsForTrack } from '../lib/lyricsService'
+  import { lyricsState } from '../lib/lyricsService'
   import { activeLineIndex, isBreakMarker } from '../lib/lyricsCore'
-  import { currentTime, currentTrack, effectiveDuration } from '../stores/appState'
+  import { currentTime, currentTrack } from '../stores/appState'
   import { playbackManager } from '../lib/playbackManager'
   import { getCachedConfig } from '../lib/navidromeApi'
   import { getCoverUrl } from '../lib/coverArtCache'
   import BufferSpinner from './BufferSpinner.svelte'
-
-  // Self-contained data leg: while mounted (Now Playing open), load lyrics for
-  // the current track. ONLY the trackId is reactive — the duration is read
-  // untracked (get()), or the effect would re-fire when effectiveDuration
-  // resolves asynchronously and flash the loading state on every track.
-  $effect(() => {
-    const track = $currentTrack
-    if (!track) return
-    loadLyricsForTrack(track.trackId, { duration: get(effectiveDuration) || track.duration })
-  })
 
   // A new track's lyrics are fresh content: auto-follow re-engages (a scroll
   // pause made on the previous track must not strand the new one) and the

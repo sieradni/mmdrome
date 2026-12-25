@@ -7,6 +7,7 @@
     type ContextMenuTarget,
   } from '../lib/contextMenuStore'
   import {
+    buildClearQueueMenu,
     buildGroupMenu,
     buildSelectionMenu,
     buildTrackMenu,
@@ -23,6 +24,7 @@
   import { queueManager } from '../lib/queueManager'
   import { playbackManager } from '../lib/playbackManager'
   import { findEntryIndex } from '../lib/queueOccurrence'
+  import { clearCounts } from '../lib/queueMutation'
   // Shared row + selection commands — the same functions the row buttons and
   // the selection bar use.
   import { offlineRows } from '../stores/offlineDownloads'
@@ -35,6 +37,7 @@
     applySelectionRating,
     applySelectionRemove,
     applySelectionSetUserQueue,
+    clearQueueRows,
     convertAutoUpToEntry,
     playLibraryTrack,
     playQueueIndex,
@@ -91,6 +94,10 @@
     const req = request
     if (!req) return null
     const target = req.target
+
+    if (target.kind === 'clearQueue') {
+      return { label: 'Clear queue', entries: buildClearQueueMenu({ ...clearCounts($queue), hasCurrent: $queue.activeIndex >= 0 }) }
+    }
 
     if (target.kind === 'album' || target.kind === 'artist') {
       return {
@@ -160,6 +167,11 @@
   }
 
   function execute(id: string, target: ContextMenuTarget): void {
+    if (target.kind === 'clearQueue') {
+      clearQueueRows(id === 'clearAbove' ? 'above' : id === 'clearBelow' ? 'below' : 'all')
+      return
+    }
+
     if (target.kind === 'album' || target.kind === 'artist') {
       const ids = target.tracks.map((t) => t.trackId)
       if (id === 'play') {

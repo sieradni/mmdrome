@@ -277,12 +277,6 @@ export function setTier(sort: SortInput, slot: SortSlot, key: SortKey | null): S
   return { ...s, tiers: [primary, placed] }
 }
 
-/** Clears both tiers (the "Clear sort" action). */
-export function clearSort(sort: SortInput): SortState {
-  const s = normalizeSort(sort)
-  return { tiers: [], randomSeed: s.randomSeed }
-}
-
 /**
  * The shuffle button's ONE write (2026-11-01): shuffle IS "sort = random".
  * Turning it on remembers the current tiers; turning it on again is a no-op

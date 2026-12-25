@@ -2,10 +2,7 @@
 import { sortOf } from '../src/lib/sortCore'
 // subscriptions. The persisted stores are restored by `initStores` (see
 // tests/persistedStore.test.ts), so the manager only needs to push them to the
-// engine — `_applyPlaybackParams` does that in snap-before-pitch order. The
-// order is pinned BEHAVIORALLY, not by call-sequence strings: the fake engine
-// records the tolerance in force when `setPitchOctaves` runs, so a pitch-first
-// bug reads the 0.15 default and the test fails.
+// engine, which `_applyPlaybackParams` does.
 
 import './stub-audio-worklet-node'
 import { test } from 'node:test'
@@ -14,7 +11,6 @@ import {
   playbackSpeed,
   pitchOctaves,
   tapeMode,
-  snapTolerance,
   masterGain,
   settings,
   autoQueueSort,
@@ -25,34 +21,20 @@ import { get } from 'svelte/store'
 import { PlaybackManager } from '../src/lib/playbackManager'
 import { engine } from '../src/lib/engineFacade'
 import { queueManager } from '../src/lib/queueManager'
-import { snapPitchToSemitone } from '../src/lib/playbackCore/pitchSnap'
 
 // --- fakes -----------------------------------------------------------------
 
-/** Engine facade fake: models the real facade's snap-at-boundary behavior for
- *  pitch (record the tolerance in force, snap the value, keep the effective
- *  pitch readable) so the ordered apply and the snap outcome are observable. */
 class FakeEngine {
   calls: string[] = []
-  private _snap = 0.15
-  private _pitch = 0
-  /** The tolerance in force when setPitchOctaves last ran (0.15 = the bug's default). */
-  snapAtPitchTime: number | null = null
 
   setSpeed(v: number): void { this.calls.push(`setSpeed:${v}`) }
-  setSnapTolerance(v: number): void { this._snap = v; this.calls.push(`setSnapTolerance:${v}`) }
-  setPitchOctaves(v: number): void {
-    this.snapAtPitchTime = this._snap
-    this._pitch = snapPitchToSemitone(v, this._snap)
-    this.calls.push(`setPitchOctaves:${v}`)
-  }
+  setPitchOctaves(v: number): void { this.calls.push(`setPitchOctaves:${v}`) }
   setMasterVolume(v: number): void { this.calls.push(`setMasterVolume:${v}`) }
   setTapeMode(v: boolean): void { this.calls.push(`setTapeMode:${v}`) }
   setCrossfade(v: number): void { this.calls.push(`setCrossfade:${v}`) }
   setAudioMixing(mode: string): void { this.calls.push(`setAudioMixing:${mode}`) }
 
   setSeekEpochs(): void {}
-  get pitchOctaves(): number { return this._pitch }
 }
 
 class FakeQueueManager {
@@ -95,27 +77,15 @@ function resetParamStores(): void {
   playbackSpeed.set(1)
   pitchOctaves.set(0)
   tapeMode.set(false)
-  snapTolerance.set(0.15)
   masterGain.set(1)
   settings.set({})
 }
 
 // --- tests -----------------------------------------------------------------
 
-test('_applyPlaybackParams applies snap tolerance before pitch', () => {
+test('_applyPlaybackParams applies pitch (between semitones too), speed, tape mode, and master gain', () => {
   resetParamStores()
-  snapTolerance.set(0.5)
-  pitchOctaves.set(0.06) // 0.72 semitone → snaps under a 0.5-semitone tolerance
-  const { eng, m } = makeHarness()
-
-  m._applyPlaybackParams()
-
-  assert.equal(eng.snapAtPitchTime, 0.5, 'pitch must snap against the restored tolerance, not the 0.15 default')
-  assert.equal(eng.pitchOctaves, snapPitchToSemitone(0.06, 0.5))
-})
-
-test('_applyPlaybackParams applies speed, tape mode, and master gain', () => {
-  resetParamStores()
+  pitchOctaves.set(2.25 / 12)
   playbackSpeed.set(1.2)
   tapeMode.set(true)
   masterGain.set(0.8)

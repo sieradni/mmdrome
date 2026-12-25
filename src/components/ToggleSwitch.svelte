@@ -25,7 +25,7 @@
   data-testid={testid}
   {disabled}
   onclick={() => onchange?.(!checked)}
-  class={"relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors " +
+  class={"relative inline-flex h-6 w-11 flex-shrink-0 after:absolute after:-inset-y-2.5 after:inset-x-0 items-center rounded-full transition-colors " +
     (checked ? 'bg-accent ' : 'bg-white/15 ') +
     (disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer')}
 >

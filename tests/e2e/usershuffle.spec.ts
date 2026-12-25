@@ -189,7 +189,7 @@ test('the shuffle pill sits on the Up next header, is gated on a non-empty queue
 
   // ── Gating: with NO user rows the header (and so the pill) does not exist.
   await openQueue(page)
-  await expect(page.getByText('Queue is empty')).toBeVisible()
+  await expect(page.getByText('Press play to start').first()).toBeVisible()
   await expect(page.locator('[data-testid="shuffle-user-queue"]')).toHaveCount(0)
   expect(await upNextHeaderLayout(page), 'no Up next header without user rows').toBeNull()
   await page.getByRole('button', { name: 'Close queue' }).click()

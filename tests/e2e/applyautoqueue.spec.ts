@@ -2,14 +2,12 @@ import { test, expect, type Page } from '@playwright/test'
 import { bootApp } from './boot'
 import { installNavidromeMock, seedMockCredentials } from './navidromeMock'
 
-// Pins the apply-to-auto-queue affordance (2026-09-29 decoupling): the button
-// appears only while the library filter/sort differs from the auto queue's
-// own settings, its confirm popup explains and asks, and Apply refills the
-// queue; plus the auto-queue sort editor in the queue filter panel — ALWAYS
-// rendered since 2026-10-24 (shuffle used to hide it and a persisted setting
-// read as missing), still live and persisted while shuffle is on. The shuffle
-// half runs against the Navidrome mock because the toggle needs an ACTIVE
-// track (the same constraint as the shuffle round-trip spec).
+// The library's filter and sort reach the auto queue only when asked (B7). The
+// action stands in the dialog where the filter or sort is made, copies only
+// that one, and can be undone there. Also the auto-queue sort editor in the
+// queue's filter panel: always rendered, live and persisted while shuffle is
+// on. That half runs against the Navidrome mock because the toggle needs an
+// ACTIVE track.
 
 async function openQueueFilter(page: Page, activeTrack = false): Promise<void> {
   // Idle boot: the empty mini-bar opens Now Playing, whose button opens the
@@ -27,44 +25,41 @@ async function openQueueFilter(page: Page, activeTrack = false): Promise<void> {
   await page.getByRole('button', { name: 'Auto queue filters' }).click()
 }
 
-const applyButton = (page: Page) =>
-  page.getByRole('button', { name: 'Apply the library filter and sort to the auto queue' })
+const useFor = (page: Page, part: 'filter' | 'sort') =>
+  page.getByRole('dialog', { name: `Library ${part === 'filter' ? 'filters' : 'sort'}` }).getByRole('button', { name: 'Use for the auto queue' })
 
-test('the apply button is hidden while the settings agree and appears on drift', async ({ page }) => {
+test('a library filter is offered to the auto queue, used, and undone', async ({ page }) => {
   await bootApp(page)
-
-  // Defaults agree on both sides → no button.
-  await expect(applyButton(page)).toHaveCount(0)
-
-  // Drift the LIBRARY filter → the button appears.
   await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await expect(useFor(page, 'filter')).toHaveCount(0)
+
   await page.getByLabel('Loved tracks only').check()
+  await useFor(page, 'filter').click()
+  const dialog = page.getByRole('dialog', { name: 'Library filters' })
+  await expect(dialog.getByText('The auto queue uses this filter.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Undo' }).click()
+  await expect(useFor(page, 'filter')).toBeVisible()
+
+  await useFor(page, 'filter').click()
   await page.getByRole('button', { name: 'Close filters' }).click()
-  await expect(applyButton(page)).toBeVisible()
-})
-
-test('confirm popup explains, applies on confirm, and the button then hides', async ({ page }) => {
-  await bootApp(page)
-
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
-  await page.getByLabel('Loved tracks only').check()
-  await page.getByRole('button', { name: 'Close filters' }).click()
-
-  await applyButton(page).click()
-  const dialog = page.getByRole('dialog', { name: 'Apply to auto queue' })
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByText('Filters')).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Apply' })).toBeVisible()
-
-  await dialog.getByRole('button', { name: 'Apply' }).click()
-  await expect(dialog).toHaveCount(0)
-
-  // The settings now agree → the button disappears.
-  await expect(applyButton(page)).toHaveCount(0)
-
-  // The auto queue's persisted row now carries the applied filter.
+  await expect(page.getByRole('button', { name: 'Filter · 1', exact: true })).toBeVisible()
   await openQueueFilter(page)
   await expect(page.getByLabel('Loved tracks only')).toBeChecked()
+})
+
+test('using the sort leaves the auto queue filter alone', async ({ page }) => {
+  await bootApp(page)
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByLabel('Loved tracks only').check()
+  await page.getByRole('button', { name: 'Close filters' }).click()
+  await page.getByRole('button', { name: /^Sort/ }).click()
+  await page.getByRole('button', { name: 'Year', exact: true }).first().click()
+  await useFor(page, 'sort').click()
+  await page.getByRole('button', { name: 'Close sort' }).click()
+  await openQueueFilter(page)
+  const dialog = page.getByRole('dialog', { name: 'Auto queue filters' })
+  await expect(dialog.getByRole('button', { name: /^Year [↑↓]$/ })).toBeVisible()
+  await expect(page.getByLabel('Loved tracks only')).not.toBeChecked()
 })
 
 test('the auto-queue sort editor stays visible and armed while shuffle is on', async ({ page }) => {

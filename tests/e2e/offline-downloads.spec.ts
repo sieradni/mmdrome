@@ -204,7 +204,7 @@ test('a download survives a reload on its own bytes, and removal is explicit', a
 
 /** Open the shared Filters dialog (Songs/Albums/Artists all render it). */
 async function openFilters(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /^Filter$/ }).click()
+  await page.getByRole('button', { name: /^Filter( · \d+)?$/ }).click()
   await expect(page.getByRole('dialog', { name: 'Library filters' })).toBeVisible()
 }
 
@@ -433,4 +433,31 @@ test('with the connection dead, pressing a song that is not downloaded keeps the
     return els.some((el) => !el.paused && el.currentTime > 0)
   })
   expect(stillPlaying, 'the current song keeps playing').toBe(true)
+})
+
+test('Remove all downloads asks first, and keeping them keeps the bytes', async ({ page }) => {
+  await instrumentMediaSrc(page)
+  await bootApp(page)
+  await mockServer(page)
+  await connectAndLoad(page)
+  await setPreloadOff(page)
+  await page.getByRole('button', { name: 'Songs', exact: true }).click()
+  await downloadSong(page, 'Song One')
+  await downloadSong(page, 'Song Two')
+  const stored = () => cacheUrls(page, 'mmdrome-offline-v1', '/__offline/')
+  await expect.poll(stored, { timeout: 30_000 }).toHaveLength(2)
+
+  await page.getByTestId('open-downloads').click()
+  const dialog = page.getByRole('dialog', { name: 'Remove all downloads' })
+  await page.getByRole('button', { name: 'Remove all downloads' }).click()
+  await expect(dialog).toContainText('This removes 2 songs')
+  await dialog.getByRole('button', { name: 'Keep downloads' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId('downloads-count')).toContainText('2 songs')
+  expect(await stored()).toHaveLength(2)
+
+  await page.getByRole('button', { name: 'Remove all downloads' }).click()
+  await dialog.getByRole('button', { name: 'Remove all', exact: true }).click()
+  await expect(page.getByTestId('downloads-count')).toContainText('0 songs')
+  await expect.poll(stored, { timeout: 15_000 }).toHaveLength(0)
 })

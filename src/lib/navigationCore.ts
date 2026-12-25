@@ -18,7 +18,7 @@ export type Page =
   | { at: 'albums' | 'artists'; open?: string }
   | { at: 'settings'; open?: SettingsSection }
 
-const LAYERS = ['player', 'queue', 'trackOptions', 'pitchSpeed', 'eq', 'volume', 'detail'] as const
+const LAYERS = ['player', 'queue', 'trackOptions', 'pitchSpeed', 'eq', 'detail'] as const
 export type LayerName = (typeof LAYERS)[number]
 export interface Layer {
   at: LayerName

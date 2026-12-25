@@ -1,7 +1,7 @@
 import { derived, get, writable, type Readable } from 'svelte/store'
 import {
   HOME, back, closeLayers, layersOf, openTab, pageOf, push, returnTo, sameScreen, sharedDepth, showLayer, withoutPage,
-  type LayerName, type Page, type Screen, type Stack, type Tab,
+  type LayerName, type Page, type Screen, type SettingsSection, type Stack, type Tab,
 } from './navigationCore'
 import { albumKeyOf } from './albumCore'
 import type { Track } from '../stores/appState'
@@ -145,8 +145,10 @@ export const navigate = {
   drop: (page: Page) => move((s) => withoutPage(s, page)),
 }
 
-/** Open the page a song belongs to. */
+/** Open the page something belongs to. */
 export const goTo = {
   album: (track: Track) => navigate.to({ at: 'albums', open: albumKeyOf(track) }),
   artist: (track: Track) => navigate.to({ at: 'artists', open: track.artist }),
+  /** With the settings menu underneath, so Back leads there first. */
+  settings: (section: SettingsSection) => navigate.to({ at: 'settings' }, { at: 'settings', open: section }),
 }

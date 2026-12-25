@@ -5,7 +5,6 @@ import { WebEqNode } from './eq/webEqNode'
 import { get } from 'svelte/store'
 import { currentTrack } from '../stores/appState'
 import { dbg, dbgAlways, dbgDanger } from './debugLog'
-import { snapPitchToSemitone } from './playbackCore/pitchSnap'
 import {
   evaluateCrossfadeGate,
   isSeekInCrossfadeWindow,
@@ -40,7 +39,6 @@ class AudioManager {
   private _stRebuildTimer: ReturnType<typeof setTimeout> | null = null
   /** True once the SoundTouch node is connected into a running graph (pullable). */
   private _stNodeLive = false
-  private _snapTolerance = 0.15
   /** The equalizer: a setting asked for before the graph exists is kept here
    *  and heard from the first sample. */
   private _eqMake: ((sampleRate: number) => EqImpulse | null) | null = null
@@ -75,7 +73,6 @@ class AudioManager {
   onSpeedChange: ((speed: number) => void) | null = null
   onPitchChange: ((pitch: number) => void) | null = null
   onTapeModeChange: ((enabled: boolean) => void) | null = null
-  onSnapToleranceChange: ((tolerance: number) => void) | null = null
   private _isIOS: boolean
   private _webAudioFailed = false
   /** Estimated latency of the WebAudio processing pipeline (SoundTouch + output buffer).
@@ -143,7 +140,6 @@ class AudioManager {
   get speed(): number { return this._speed }
   get pitchOctaves(): number { return this._pitchOctaves }
   get tapeMode(): boolean { return this._tapeMode }
-  get snapTolerance(): number { return this._snapTolerance }
   get preamp(): GainNode | null { return this._preamp }
 
   /**
@@ -162,22 +158,6 @@ class AudioManager {
     const n = Math.min(out.length, buf.length)
     out.set(buf.subarray(0, n))
     return { binHz: ctx.sampleRate / an.fftSize }
-  }
-
-  setSnapTolerance(value: number): void {
-    const clamped = Math.min(0.5, Math.max(0, value))
-    if (this._snapTolerance === clamped) return
-    this._snapTolerance = clamped
-    this.onSnapToleranceChange?.(clamped)
-    // A tolerance change can only PULL an off-grid pitch onto the semitone grid
-    // (a snapped value stays snapped for any tolerance), so re-snap the current
-    // pitch so widening the tolerance takes effect immediately.
-    const snapped = this._snapPitch(this._pitchOctaves)
-    if (snapped !== this._pitchOctaves) {
-      this._pitchOctaves = snapped
-      this._applyPitch(snapped)
-      this.onPitchChange?.(snapped)
-    }
   }
 
   get isIOS(): boolean { return this._isIOS }
@@ -485,9 +465,7 @@ class AudioManager {
 
   setPitchOctaves(octaves: number): void {
     this._pitchOctaves = clamp(octaves, -2, 2)
-    const snapped = this._snapPitch(this._pitchOctaves)
-    this._pitchOctaves = snapped
-    this._applyPitch(snapped)
+    this._applyPitch(this._pitchOctaves)
     this.onPitchChange?.(this._pitchOctaves)
   }
 
@@ -710,10 +688,6 @@ class AudioManager {
         st.pitch.value = this._tapeMode ? 1 : Math.pow(2, octaves)
       }
     }
-  }
-
-  private _snapPitch(octaves: number): number {
-    return snapPitchToSemitone(octaves, this._snapTolerance)
   }
 
   private _setupCrossfadeMonitor(): void {

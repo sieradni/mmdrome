@@ -79,7 +79,7 @@ test('a romaji query filters a kana catalog (title, artist and album alike)', as
 
   // A latin-only word does NOT reach an unrelated kana row (no invented match).
   await search(page, 'ramen')
-  await expect(page.getByText('No songs match the current filters')).toBeVisible()
+  await expect(page.getByText('No songs match “ramen”', { exact: true })).toBeVisible()
   await expect.poll(() => rowIds(page)).toEqual([])
 
   // Clearing restores the whole library.

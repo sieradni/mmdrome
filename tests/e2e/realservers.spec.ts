@@ -47,8 +47,8 @@ async function connectTo(page: Page, servers: LocalServers): Promise<void> {
   await page.getByRole('button', { name: 'Connect & Load Songs' }).click()
   await expect(page.getByText(/Loaded 2 song\(s\), 0 failed/)).toBeVisible({ timeout: 30_000 })
   await page.getByPlaceholder('https://example.com/remote.php/dav/files/user/').fill(servers.webdavBaseUrl)
-  await page.getByPlaceholder('Username').nth(1).fill('demo')
-  await page.getByPlaceholder('Password / Token').fill('demo')
+  await page.getByLabel('Username').nth(1).fill('demo')
+  await page.getByLabel('Password or token').fill('demo')
 }
 
 /** Rate a song through the real UI (the single commit path). */

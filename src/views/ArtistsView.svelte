@@ -1,18 +1,18 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { library, metadataCache, autoQueueScope, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
+  import { library, metadataCache, autoQueueScope, currentTrack } from '../stores/appState'
   import { restoreViewState } from '../lib/viewState'
   import { navigate } from '../lib/navigation'
   import { ESTIMATED_ROW_H, computeWindow, endOffsetPx, scrollTopForIndex, startOffsetPx } from '../lib/virtualWindow'
   import { computeGridWindow, endGapPx, gridCellCssPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
-  import { libraryFilters, applyFilterSort, makeGroupAggregates, clearAllLibraryFilters } from '../lib/libraryFilters'
-  import { filterRuleSetActive } from '../lib/filterCore'
+  import { libraryFilters, applyFilterSort, makeGroupAggregates } from '../lib/libraryFilters'
   import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
   import { compareNames, orderByAlbum } from '../lib/albumCore'
-  import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
+  import LibraryDetailHeader from '../components/LibraryDetailHeader.svelte'
+  import LibraryEmptyState from '../components/LibraryEmptyState.svelte'
 
   import { playbackManager } from '../lib/playbackManager'
   import { queueManager } from '../lib/queueManager'
@@ -21,8 +21,8 @@
   import LazyThumb from '../components/LazyThumb.svelte'
   import TrackRow from '../components/TrackRow.svelte'
   import FilterSortBar from '../components/FilterSortBar.svelte'
-  import JumpToCurrentButton from '../components/JumpToCurrentButton.svelte'
-  import ScrollTopButton from '../components/ScrollTopButton.svelte'
+  import ListFrame from '../components/ListFrame.svelte'
+  import { HEAD_PX } from '../lib/scrollAway'
   import { contextMenuTrigger } from '../lib/contextMenuTrigger'
   import { openContextMenu } from '../lib/contextMenuStore'
   import { selection, syncSelectionOrder } from '../stores/selectionStore'
@@ -44,16 +44,6 @@
 
   let selectedArtist = $derived(openArtist ?? null)
   let detailsTrack: Track | null = $state(null)
-
-  let emptyState = $derived(deriveLibraryEmptyState({
-    libraryEmpty: $library.length === 0,
-    loading: $navidromeConnection.checking || $navidromeLoadStatus.loading,
-    connected: $navidromeConnection.connected,
-    cached: $navidromeLoadStatus.cached,
-    cancelled: $navidromeLoadStatus.cancelled,
-    error: $navidromeConnection.error ?? $navidromeLoadStatus.error,
-    failure: $navidromeConnection.failure ?? $navidromeLoadStatus.failure,
-  }))
 
   type ArtistGroup = {
     artist: string
@@ -142,7 +132,7 @@
         scrollTop,
         viewportH,
         rowPx: rowH,
-        gridPadTop: 16,
+        gridPadTop: 16 + HEAD_PX,
       }),
     measure: (el, currentRowPx) => {
       const grid = el.querySelector<HTMLElement>('.grid')
@@ -195,7 +185,7 @@
     } else {
       const idx = currentArtist ? visibleGroups.findIndex((g) => g.artist === currentArtist) : -1
       if (idx >= 0 && scrollContainer) {
-        scrollContainer.scrollTop = scrollTopForCell(idx, scrollContainer.clientHeight, { totalCells: visibleGroups.length, cols: gridCols, rowPx: gridRowPx, gridPadTop: 16 })
+        scrollContainer.scrollTop = scrollTopForCell(idx, scrollContainer.clientHeight, { totalCells: visibleGroups.length, cols: gridCols, rowPx: gridRowPx, gridPadTop: 16 + HEAD_PX })
         gridMachine.deriveNow()
       }
     }
@@ -351,29 +341,21 @@
 
 {#if selectedArtist}
   <div class="relative flex h-full flex-col">
-    <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2">
-      <button onclick={navigate.back} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
-        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
-      </button>
-      <h2
-        class="truncate text-lg font-bold text-primary"
-        use:contextMenuTrigger={{ onOpen: openSelectedArtistMenu }}
-      >{selectedArtist}</h2>
-      <button onclick={playAll} class="ml-auto flex items-center gap-1.5 rounded-full bg-surface-hover px-4 py-1.5 text-sm font-medium text-primary transition-opacity hover:opacity-80" aria-label="Play all">
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-        Play All
-      </button>
-    </div>
+    <LibraryDetailHeader
+      title={selectedArtist}
+      onplayall={playAll}
+      onmenu={openSelectedArtistMenu}
+    />
+    <ListFrame target={detailScrollContainer} currentRow={canJumpDetail && $currentTrack ? `[data-track-id="${CSS.escape($currentTrack.trackId)}"]` : null} rows={selectedTracks} onjump={jumpToCurrent}>
     <div bind:this={detailScrollContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24"
-         onscroll={detailMachine.onScroll}>    <div class="px-4 pt-2 pb-1">
+         onscroll={detailMachine.onScroll}>    <div class="px-4 pt-3 pb-1">
       <div style="height:{detailTopPad}px" aria-hidden="true"></div>
       {#each detailRows as track (track.trackId)}          <TrackRow {track} windowed playing={track.trackId === $currentTrack?.trackId} ondetails={() => detailsTrack = track} onplay={handlePlayFromArtist} highlightTokens={searchTokens} />
       {/each}
       <div style="height:{detailBottomPad}px" aria-hidden="true"></div>
     </div>
     </div>
-    <JumpToCurrentButton show={canJumpDetail} onclick={jumpToCurrent} />
-    <ScrollTopButton target={detailScrollContainer} posClass={canJumpDetail ? 'bottom-20 right-4' : 'bottom-5 right-4'} />
+    </ListFrame>
     {#if $selection.mode && $selection.surface === 'library'}
       <SelectionBar variant="library" class="absolute inset-x-3 bottom-2 z-20 shadow-2xl" />
     {/if}
@@ -384,11 +366,9 @@
 {/if}
 {:else}
   <div class="relative flex h-full flex-col">
-    <FilterSortBar />
-    <div class="border-b border-white/10 px-4 py-3">
-      <h2 class="text-xs font-medium uppercase tracking-wider text-muted">Artists · {visibleGroups.length}</h2>
-    </div>
-    <div bind:this={scrollContainer} bind:clientWidth={gridViewportW} class="flex-1 overflow-y-auto overflow-anchor-none pb-24"
+    <ListFrame target={scrollContainer} currentRow={canJumpList && currentArtist ? `[data-artist="${CSS.escape(currentArtist)}"]` : null} rows={visibleGroups} onjump={jumpToCurrent}>
+    {#snippet head()}<FilterSortBar noun="artist" count={visibleGroups.length} />{/snippet}
+    <div bind:this={scrollContainer} bind:clientWidth={gridViewportW} class="flex-1 overflow-y-auto overflow-anchor-none pb-24 pt-12 scroll-pt-12"
          onscroll={gridMachine.onScroll}>
       <div style="height:{gridTopGap}px" aria-hidden="true"></div>
       <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -412,32 +392,8 @@
         {/each}
       </div>
       <div style="height:{gridBottomGap}px" aria-hidden="true"></div>
-      {#if emptyState.kind === 'loading'}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">Loading library…</p>
-        </div>
-      {:else if emptyState.kind === 'cancelled'}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">{emptyState.label}</p>
-        </div>
-      {:else if emptyState.kind === 'source-error'}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">{emptyState.label}</p>
-        </div>
-      {:else if emptyState.kind === 'empty'}
-        <div class="px-4 py-12 text-center">
-          <p class="text-xs text-muted">Your library is empty. Scan your music to get started.</p>
-        </div>
-      {:else if visibleGroups.length === 0}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">No artists match the current filters</p>
-          {#if filterRuleSetActive($libraryFilters)}
-            <button type="button" onclick={clearAllLibraryFilters} class="btn-secondary btn-md mt-3">Clear filters</button>
-          {/if}
-        </div>
-      {/if}
+      <LibraryEmptyState noun="artists" count={visibleGroups.length} {searchQuery} />
     </div>
-    <JumpToCurrentButton show={canJumpList} onclick={jumpToCurrent} />
-    <ScrollTopButton target={scrollContainer} posClass={canJumpList ? 'bottom-20 right-4' : 'bottom-5 right-4'} />
+    </ListFrame>
   </div>
 {/if}

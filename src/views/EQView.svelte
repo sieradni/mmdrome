@@ -9,6 +9,7 @@
   import EqConfig from '../components/EqConfig.svelte'
   import EqHeadroom from '../components/EqHeadroom.svelte'
   import EqSheetModal from '../components/EqSheetModal.svelte'
+  import SheetHeader from '../components/SheetHeader.svelte'
   import ToggleSwitch from '../components/ToggleSwitch.svelte'
   import { engine } from '../lib/engineFacade'
   import { bandsConfig, BUILTIN_PRESETS, NO_CONFIG, type EqMode, type EqPreset } from '../lib/eq/eqModel'
@@ -142,17 +143,10 @@
 </script>
 
 <div class="flex h-full flex-col bg-background">
-  <div class="flex items-center gap-2 px-4 py-3">
-    <h2 class="flex-1 text-sm font-medium text-primary">Equalizer</h2>
+  <SheetHeader title="Equalizer" onhome={oncloseall} onclose={onback}>
     {#if $eqBypassed}<span class="text-xs text-muted">Off</span>{/if}
     <ToggleSwitch checked={!$eqBypassed} label="Equalizer" testid="eq-power" onchange={(on) => ($eqBypassed = !on)} />
-    <button onclick={oncloseall} class="ml-2 rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Library">
-      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" /></svg>
-    </button>
-    <button onclick={onback} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Close">
-      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6l-12 12" /></svg>
-    </button>
-  </div>
+  </SheetHeader>
 
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pb-4">
@@ -256,7 +250,7 @@
     <p class="text-sm text-muted">“{deleting.name}” will be gone for good.</p>
     <div class="flex justify-end gap-2 pt-4">
       <button type="button" class="btn-secondary btn-md" onclick={() => (deleting = null)}>Cancel</button>
-      <button type="button" class="btn-secondary btn-md text-red-400!" onclick={confirmDelete}>Delete</button>
+      <button type="button" class="btn-primary btn-md btn-danger" onclick={confirmDelete}>Delete</button>
     </div>
   </EqSheetModal>
 {/if}

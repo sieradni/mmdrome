@@ -80,8 +80,8 @@ async function scrollToGridBottom(page: Page): Promise<void> {
 test('albums grid mounts a bounded window at the top', async ({ page }) => {
   await bootWithLargeLibrary(page)
   await page.getByRole('button', { name: 'Albums', exact: true }).click()
-  const header = page.locator('h2', { hasText: 'Albums · ' })
-  await expect(header).toHaveText(`Albums · ${ALBUMS}`, { timeout: 20_000 })
+  const header = page.locator('h2', { hasText: ' albums' })
+  await expect(header).toHaveText(`${ALBUMS} albums`, { timeout: 20_000 })
   // Bounded: 2–5 columns × a handful of rows, never the whole 210. The
   // FIXED-K window grew with the 2026-09-29 overscan widening (4 → 6 rows):
   // K = viewport rows + 2×6 ≈ 16 rows × 5 cols ≈ 80 cells.
@@ -93,7 +93,7 @@ test('albums grid mounts a bounded window at the top', async ({ page }) => {
 test('albums grid teleport lands the last album with a bounded window', async ({ page }) => {
   await bootWithLargeLibrary(page)
   await page.getByRole('button', { name: 'Albums', exact: true }).click()
-  await expect(page.locator('h2', { hasText: 'Albums · ' })).toHaveText(`Albums · ${ALBUMS}`, { timeout: 20_000 })
+  await expect(page.locator('h2', { hasText: ' albums' })).toHaveText(`${ALBUMS} albums`, { timeout: 20_000 })
   await scrollToGridBottom(page)
   await page.waitForTimeout(400)
   // The teleport renders the END of the list (a chunk grid would need to
@@ -107,8 +107,8 @@ test('albums grid teleport lands the last album with a bounded window', async ({
 test('artists grid windows the same way', async ({ page }) => {
   await bootWithLargeLibrary(page)
   await page.getByRole('button', { name: 'Artists', exact: true }).click()
-  const header = page.locator('h2', { hasText: 'Artists · ' })
-  await expect(header).toHaveText(`Artists · ${ALBUMS}`, { timeout: 20_000 })
+  const header = page.locator('h2', { hasText: ' artists' })
+  await expect(header).toHaveText(`${ALBUMS} artists`, { timeout: 20_000 })
   const cells = await mountedCells(page, 'data-artist')
   expect(cells).toBeGreaterThan(4)
   expect(cells).toBeLessThanOrEqual(90)

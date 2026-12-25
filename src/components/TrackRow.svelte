@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { starSegments } from '../lib/stars'
+  import { starCount } from '../lib/stars'
+  import { CONTEXT_MENU_ICONS } from '../lib/contextMenuCore'
   import { autoQueueScope } from '../stores/appState'
   import { metadataCache } from '../stores/appState'
   import { playbackManager } from '../lib/playbackManager'
@@ -143,7 +144,7 @@
      of it — never nested inside a button-role element. tabindex="-1" exists only
      so the context menu can return focus here; it is NOT a Tab stop. -->
 <div
-  class={"relative flex items-center gap-2 rounded-lg py-2 pl-1.5 pr-1 transition-colors " +
+  class={"relative flex items-center gap-2 rounded-lg py-2 pl-1.5 transition-colors " +
     (rowSelected ? 'bg-accent-soft ring-1 ring-accent-ring ' : '') +
     (playing ? 'ui-now-playing-row' : 'hover:bg-white/5') +
     (needsNetwork ? ' opacity-45' : '')}
@@ -199,39 +200,14 @@
   <OfflineBadge trackId={track.trackId} class="-ml-0.5" />
 
   <div class="-ml-1 flex flex-shrink-0 items-center gap-0.5" aria-hidden="true">
-    <!-- Ratings render ONLY when there is something to show (2026-09-23 scroll
-         review): the old unconditional block put 5 star SVGs (+ a gradient
-         <defs> per half-star) on EVERY row — a library of unrated tracks was
-         hundreds of invisible gray-stroke SVGs and unique gradient defs, all
-         repainted on every scroll frame. Rated rows render stars; a loved
-         row without a rating renders just the heart. Row height is
-         unchanged; the trailing area is empty for the common unrated case
-         (same as Spotify/Apple Music). Decorative: aria-hidden (C8 / the
-         ContextMenu.svelte pattern) + ONE shared defs for the half-star
-         gradient (a single id per mounted row, never per segment). -->
+    <!-- Only when there is something to show, and as one star with a number:
+         five stars took a third of a phone's width from the title. Decorative
+         (aria-hidden): the row's menu names the rating. -->
     {#if getRating(track.trackId) > 0}
-      {@const segments = starSegments(getRating(track.trackId))}
-      {@const gradientId = `tr-half-star-${track.trackId}`}
-      {#if segments.includes('half')}
-        <svg width="0" height="0" aria-hidden="true" style="position:absolute">
-          <defs>
-            <linearGradient id={gradientId}>
-              <stop offset="50%" stop-color="#facc15" />
-              <stop offset="50%" stop-color="transparent" />
-            </linearGradient>
-          </defs>
-        </svg>
-      {/if}
-      {#each segments as seg}
-        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26Z"
-            fill={seg === 'full' ? '#facc15' : seg === 'half' ? `url(#${gradientId})` : 'none'}
-            stroke={seg === 'empty' ? '#555' : '#facc15'}
-            stroke-width="1"
-          />
-        </svg>
-      {/each}
+      <span class="flex items-center gap-0.5 text-xs tabular-nums text-muted" data-testid="row-rating">
+        {starCount(getRating(track.trackId))}
+        <svg class="h-3.5 w-3.5 text-yellow-400" viewBox="0 0 24 24" fill="currentColor"><path d={CONTEXT_MENU_ICONS.star} /></svg>
+      </span>
     {/if}
     {#if getLoved(track.trackId)}
       <svg class="ml-0.5 h-3.5 w-3.5 text-red-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -240,28 +216,32 @@
     {/if}
   </div>
 
-  <button
-    type="button"
-    onclick={(e) => handleAdd(e, track.trackId)}
-    class="flex-shrink-0 self-stretch rounded-none px-0.5 text-muted transition-colors hover:text-primary"
-    aria-label="Add to queue"
-  >
-    {#if added}
-      <svg class="h-5 w-5 text-green-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>
-    {:else}
-      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" /></svg>
-    {/if}
-  </button>
+  <!-- Full row height and 2.5rem wide each: the icons are 20px, and a miss
+       lands on the row, which starts playing it. -->
+  <div class="-my-2 -ml-2 flex flex-shrink-0 self-stretch">
+    <button
+      type="button"
+      onclick={(e) => handleAdd(e, track.trackId)}
+      class="flex w-10 items-center justify-center rounded-md text-muted transition-colors hover:text-primary"
+      aria-label="Add to queue"
+    >
+      {#if added}
+        <svg class="h-5 w-5 text-green-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>
+      {:else}
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" /></svg>
+      {/if}
+    </button>
 
-  <button
-    type="button"
-    onclick={handleMoreOptions}
-    class="flex-shrink-0 self-stretch rounded-none px-0.5 text-muted transition-colors hover:text-primary"
-    aria-label="More options"
-    aria-haspopup="menu"
-  >
-    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
-    </svg>
-  </button>
+    <button
+      type="button"
+      onclick={handleMoreOptions}
+      class="flex w-10 items-center justify-center rounded-md text-muted transition-colors hover:text-primary"
+      aria-label="More options"
+      aria-haspopup="menu"
+    >
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+      </svg>
+    </button>
+  </div>
 </div>

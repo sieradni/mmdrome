@@ -91,8 +91,8 @@ export async function fillWebdav(page: Page): Promise<void> {
   // WebDAV fields share a "Username" placeholder with the Navidrome fields
   // above them on the Sources tab, so the WebDAV user input is the second one.
   await page.getByPlaceholder('https://example.com/remote.php/dav/files/user/').fill(DAV_BASE)
-  await page.getByPlaceholder('Username').nth(1).fill('user')
-  await page.getByPlaceholder('Password / Token').fill('token')
+  await page.getByLabel('Username').nth(1).fill('user')
+  await page.getByLabel('Password or token').fill('token')
 }
 
 export async function openLibrary(page: Page): Promise<void> {

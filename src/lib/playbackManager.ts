@@ -46,7 +46,6 @@ import {
   playbackSpeed,
   pitchOctaves,
   tapeMode,
-  snapTolerance,
   masterGain,
   currentTime,
   loopMode,
@@ -328,10 +327,9 @@ export class PlaybackManager {
     this._am.onSpeedChange = (speed: number) => playbackSpeed.set(speed)
     this._am.onPitchChange = (pitch: number) => pitchOctaves.set(pitch)
     this._am.onTapeModeChange = (enabled: boolean) => tapeMode.set(enabled)
-    this._am.onSnapToleranceChange = (tolerance: number) => snapTolerance.set(tolerance)
 
     // The persisted stores were already restored by initStores; push them to
-    // the engine in the required order (snap tolerance before pitch).
+    // the engine.
     this._applyPlaybackParams()
 
     this._refreshPositionState = setupMediaSession(
@@ -402,7 +400,7 @@ export class PlaybackManager {
 
     const s = get(settings)
     // The persisted stores were already restored by initStores; push them to
-    // the engine in the required order (snap tolerance before pitch).
+    // the engine.
     this._applyPlaybackParams()
     this._engine.setCrossfade(s.crossfadeDuration ?? 0)
     this._engine.setAudioMixing(s.iosAudioMixing ?? 'exclusive')
@@ -453,13 +451,8 @@ export class PlaybackManager {
    * (the facade delegates to the audioManager on web and the plugin on native).
    * The persisted stores were already restored by `initStores`, so this reads
    * `get(store)` — never a re-read of Dexie — and applies them.
-   *
-   * Order matters: snap tolerance BEFORE pitch, because `setPitchOctaves`
-   * quantizes the raw value against the current tolerance — pitch-first would
-   * re-snap a saved off-grid pitch against the 0.15 default.
    */
   private _applyPlaybackParams(): void {
-    this._engine.setSnapTolerance(get(snapTolerance))
     this._engine.setPitchOctaves(get(pitchOctaves))
     this._engine.setSpeed(get(playbackSpeed))
     this._engine.setTapeMode(get(tapeMode))
@@ -470,8 +463,8 @@ export class PlaybackManager {
    * Coalesces the RULE-CHANGE reactions (auto filter / sort edits) into ONE
    * fresh-context rebuild (D7). Each trigger clears the pending timer and
    * re-arms it, so the LAST trigger's delay wins: a filter keystroke settles
-   * after 250 ms, a sort pick fires on the next tick, and a FilterSortBar
-   * apply (filters + sort written in the same task) collapses into a single
+   * after 250 ms, a sort pick fires on the next tick, and filters
+   * and sort written in the same task collapse into a single
    * queue write instead of resetting the recency window twice.
    */
   private _scheduleRuleChange(delay: number): void {
@@ -637,7 +630,8 @@ export class PlaybackManager {
     // a change to it re-derives the fill order. The shared library sort
     // (libraryFilters) is a VIEW concern and never re-ranks the queue — the
     // Songs-view sort applying to the queue happens only through the
-    // FilterSortBar apply button (which writes THIS store).
+    // Sort dialog's "Use for the auto queue" (which writes THIS
+    // store).
     // 2026-11-01: the sort IS the two-tier stack (random included), so a
     // change is CLASSIFIED (`sortCore.classifySortChange`) instead of being
     // blanket-treated as a rule change:
@@ -647,8 +641,8 @@ export class PlaybackManager {
     //               resetting the anti-repeat window (D6a, decision 11);
     //  - 'rule'   — any other tier/direction change: a FRESH CONTEXT (D7),
     //               zero delay so the re-order reads as immediate. Still
-    //               COALESCED: the FilterSortBar apply writes filters AND sort
-    //               in one task, so this fire replaces the filter's pending
+    //               COALESCED: when filters AND sort are written in one
+    //               task, this fire replaces the filter's pending
     //               250 ms timer and both land in ONE write.
     this._lastSort = normalizeSort(get(autoQueueSort))
     unsubs.push(autoQueueSort.subscribe((sort) => {

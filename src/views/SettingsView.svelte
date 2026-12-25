@@ -35,6 +35,7 @@ import {
   import { scrobbleFlushStatus } from '../lib/scrobbleFlush'
   import { effectiveLowData, networkStatusStore } from '../lib/networkMode'
   import { BUILTIN_TRANSCODE_FORMATS, isLosslessTranscodeFormat, resolveTranscodeFormat } from '../lib/transcodePolicy'
+  import SettingsTextField from '../components/SettingsTextField.svelte'
   import ToggleSwitch from '../components/ToggleSwitch.svelte'
   import ModalShell from '../components/ModalShell.svelte'
   import { accentHue, appFont, ACCENT_HUES, FONT_OPTIONS, NEUTRAL_ACCENT } from '../lib/appearance'
@@ -47,7 +48,7 @@ import {
   import { eqBypassed } from '../lib/eq/eqStore'
   import type { SettingsMap } from '../stores/appState'
   import type { WebdavFileEntry } from '../lib/db'
-  import { offlineStats, offlineStorage } from '../stores/offlineDownloads'
+  import { offlineStats } from '../stores/offlineDownloads'
   import { formatBytes } from '../lib/offline/offlineCore'
   import { refreshOfflineStorage } from '../lib/offlineManager'
 
@@ -1218,25 +1219,27 @@ import {
 {/snippet}
 
 <div class="flex h-full flex-col">
-  <div class="border-b border-white/10 px-4 py-3">
+  <div class="ui-column border-b border-white/10 py-3">
     {#if tab === null}
       <h2 class="text-sm font-medium uppercase tracking-wider text-muted">Settings</h2>
     {:else}
-      <button
-        onclick={() => navigate.returnTo({ at: 'settings' })}
-        class="flex items-center gap-1.5 rounded-lg px-2 py-2.5 -ml-2 text-sm font-medium text-muted transition-colors hover:bg-white/5 hover:text-primary"
-        aria-label="Back to settings menu"
-      >
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
-        Settings
-      </button>
+      <div class="flex items-center gap-1">
+        <button
+          onclick={() => navigate.returnTo({ at: 'settings' })}
+          class="-ml-2 rounded-full p-2 text-muted transition-colors hover:text-primary"
+          aria-label="Back to settings menu"
+        >
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+        </button>
+        <h2 class="text-lg font-semibold text-primary">{tabs.find((t) => t.id === tab)?.label}</h2>
+      </div>
     {/if}
   </div>
   {#if tab === null}
     <!-- Landing page: the section menu. Everything else renders inside the
          scroll container below when a section is open. -->
-    <div class="flex-1 overflow-y-auto pb-24">
-      <div class="ui-island mx-3 mt-3 overflow-hidden">
+    <div class="ui-column flex-1 overflow-y-auto pb-24">
+      <div class="ui-island mt-3 overflow-hidden">
         {#each tabs as t, i (t.id)}
           <button
             onclick={() => navigate.to({ at: 'settings', open: t.id })}
@@ -1258,35 +1261,35 @@ import {
   {:else}
   <div class="flex-1 overflow-y-auto pb-24" bind:this={scrollContainer} data-testid="settings-scroll"
        onscroll={() => { if (scrollContainer && tab) scrollTops[tab] = scrollContainer.scrollTop }}>
-    <div class="divide-y divide-white/10">
+    <div class="mx-auto max-w-3xl divide-y divide-white/10">
       {#if tab === 'sources'}
         <!-- Navidrome -->
         <section class="px-4 py-4">
           <h3 class="mb-3 text-base font-medium text-primary">Navidrome</h3>
           <div class="space-y-3">
-            <input
+            <SettingsTextField
+              label="Server address"
               type="url"
-              data-testid="navidrome-url"
+              testId="navidrome-url"
               placeholder="https://music.example.com"
-              value={$settings.navidromeUrl ?? ''}
+              autocomplete="url"
+              value={$settings.navidromeUrl}
               oninput={onInput('navidromeUrl')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
-              type="text"
-              data-testid="navidrome-user"
-              placeholder="Username"
-              value={$settings.navidromeUser ?? ''}
+            <SettingsTextField
+              label="Username"
+              testId="navidrome-user"
+              autocomplete="username"
+              value={$settings.navidromeUser}
               oninput={onInput('navidromeUser')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
+            <SettingsTextField
+              label="Password"
               type="password"
-              data-testid="navidrome-password"
-              placeholder="Password"
-              value={$settings.navidromePassword ?? ''}
+              testId="navidrome-password"
+              autocomplete="current-password"
+              value={$settings.navidromePassword}
               oninput={onInput('navidromePassword')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
             <div class="flex items-center gap-3">
               <button
@@ -1374,26 +1377,23 @@ import {
               : 'Requires CORS to be allowed on the server for this site.'}
           </p>
           <div class="space-y-3">
-            <input
+            <SettingsTextField
+              label="Folder address"
               type="url"
               placeholder="https://example.com/remote.php/dav/files/user/"
-              value={$settings.webdavUrl ?? ''}
+              value={$settings.webdavUrl}
               oninput={onInput('webdavUrl')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
-              type="text"
-              placeholder="Username"
-              value={$settings.webdavUser ?? ''}
+            <SettingsTextField
+              label="Username"
+              value={$settings.webdavUser}
               oninput={onInput('webdavUser')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
+            <SettingsTextField
+              label="Password or token"
               type="password"
-              placeholder="Password / Token"
-              value={$settings.webdavToken ?? ''}
+              value={$settings.webdavToken}
               oninput={onInput('webdavToken')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
             <div class="flex items-center gap-3">
               <button
@@ -1593,12 +1593,12 @@ import {
             <!-- ListenBrainz -->
             <div class="space-y-3 rounded-lg bg-surface-hover/40 p-3">
               <p class="text-base font-medium text-primary">ListenBrainz</p>
-              <input
+              <SettingsTextField
+                label="User token"
                 type="password"
                 placeholder="User token (listenbrainz.org/settings)"
-                value={$settings.listenbrainzToken ?? ''}
+                value={$settings.listenbrainzToken}
                 oninput={onInput('listenbrainzToken')}
-                class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
               />
               <div class="flex items-center gap-3">
                 <button
@@ -1645,19 +1645,16 @@ import {
             <details class="text-sm">
               <summary class="cursor-pointer text-muted">Use your own Last.fm API credentials</summary>
               <div class="mt-2 space-y-2">
-                <input
-                  type="text"
-                  placeholder="API key"
-                  value={$settings.lastfmApiKey ?? ''}
+                <SettingsTextField
+                  label="API key"
+                  value={$settings.lastfmApiKey}
                   oninput={onInput('lastfmApiKey')}
-                  class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
                 />
-                <input
+                <SettingsTextField
+                  label="Shared secret"
                   type="password"
-                  placeholder="Shared secret"
-                  value={$settings.lastfmApiSecret ?? ''}
+                  value={$settings.lastfmApiSecret}
                   oninput={onInput('lastfmApiSecret')}
-                  class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
                 />
                 <p class="text-muted">Overrides the built-in mmdrome credentials (from last.fm/api/account/create).</p>
               </div>
@@ -1764,13 +1761,9 @@ import {
                 <p class="text-sm text-muted">Pauses background traffic: metadata scans, tag probes, and scrobble uploads (they queue instead). Streaming, cover art, preloading, and anything you tap yourself are never held back.</p>
               </div>
             </label>
-            <p class="text-sm" data-testid="low-data-status">
-              {#if $effectiveLowData}
-                <span class="text-green-400">Low data mode is active{#if $settings.lowDataMode} (manual toggle){:else if $networkStatusStore.osLowData} (system Low Data Mode){:else} (cellular connection){/if}.</span>
-              {:else}
-                <span class="text-muted">Low data mode is off.</span>
-              {/if}
-            </p>
+            {#if $effectiveLowData}
+              <p class="text-sm text-green-400" data-testid="low-data-status">Low data mode is active{#if $settings.lowDataMode} (manual toggle){:else if $networkStatusStore.osLowData} (system Low Data Mode){:else} (cellular connection){/if}.</p>
+            {/if}
           </div>
         </section>
 
@@ -1785,41 +1778,6 @@ import {
             of {formatBytes($offlineStats.limitBytes)} used · {$offlineStats.count}
             {$offlineStats.count === 1 ? 'song' : 'songs'}
           </p>
-          <p class="mb-2 mt-3 text-sm text-muted">Storage limit</p>
-          <div class="flex flex-wrap gap-2">
-            {#each [1, 2, 5, 10] as gb}
-              <button
-                type="button"
-                onclick={() => updateSetting('offlineByteLimit', gb * 1024 * 1024 * 1024)}
-                class="btn-sm border border-white/15 hover:bg-white/5"
-                class:chip-on={Math.round($offlineStats.limitBytes / (1024 * 1024 * 1024)) === gb}
-                class:text-muted={Math.round($offlineStats.limitBytes / (1024 * 1024 * 1024)) !== gb}
-              >{gb} GB</button>
-            {/each}
-          </div>
-          <label class="mt-3 flex cursor-pointer items-center gap-3">
-            <ToggleSwitch
-              checked={$settings.offlineWifiOnly !== false}
-              onchange={(v: boolean) => updateSetting('offlineWifiOnly', v)}
-              testid="offline-wifi-only-settings"
-            />
-            <div>
-              <p class="text-base text-primary">Download on Wi-Fi only</p>
-              <p class="text-sm text-muted">Downloads wait for Wi-Fi instead of using cellular data.</p>
-            </div>
-          </label>
-          <p class="mt-2 text-xs text-muted">
-            {#if Capacitor.isNativePlatform()}
-              Downloads are saved on this device until you remove them.
-            {:else}
-              Downloads are stored by your browser. Browsers may clear them if storage runs low — keep this app installed for the best offline reliability.
-            {/if}
-          </p>
-          {#if $offlineStorage.quotaBytes}
-            <p class="mt-2 text-xs text-muted">
-              Device storage free: {formatBytes(Math.max(0, $offlineStorage.quotaBytes - ($offlineStorage.usageBytes ?? 0)))}
-            </p>
-          {/if}
           <button
             type="button"
             onclick={ondownloads}
@@ -2512,8 +2470,6 @@ import {
 
       {#if tab === 'appearance'}
         <section class="px-4 py-6">
-          <h3 class="mb-4 text-base font-medium text-primary">Appearance</h3>
-
           <div class="mb-6">
             <p class="mb-2 text-sm font-medium text-muted">Accent</p>
             <div class="flex flex-wrap items-center gap-2">
@@ -2613,7 +2569,7 @@ import {
           >Cancel</button>
           <button
             onclick={performReset}
-            class="btn-primary btn-md bg-red-500/90"
+            class="btn-primary btn-md btn-danger"
           >Reset &amp; re-link</button>
         </div>
       </div>

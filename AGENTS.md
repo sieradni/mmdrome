@@ -13,7 +13,7 @@ This file is loaded into every session, so it holds only what every task needs. 
 | Downloads, preloading, playing with no connection, service worker | [offline](docs/knowledge/offline.md) | A14 A18–A22 A24 |
 | Queue, auto queue, shuffle, drag and drop | [queue](docs/knowledge/queue.md) | B1–B8 |
 | Equalizer and sliders | [equalizer](docs/knowledge/equalizer.md) | G1–G13 |
-| Songs, albums, artists, filters, search, covers, virtual lists | [library-views](docs/knowledge/library-views.md) | C3 C5 C11 C13 D18 |
+| Songs, albums, artists, filters, search, covers, virtual lists | [library-views](docs/knowledge/library-views.md) | C3 C5 C11 C13 C16 D18 |
 | Navigation, menus, dialogs, selection, visual design, accessibility | [interface](docs/knowledge/interface.md) | C4 C7 C8 C12 C14 E6 |
 | Settings, IndexedDB, startup, credentials | [storage-and-security](docs/knowledge/storage-and-security.md) | C1 C2 C6 C9 C10 C15 |
 | Navidrome sync, WebDAV, file tags, ratings, lyrics | [sync-and-tags](docs/knowledge/sync-and-tags.md) | D1–D17 D19 |

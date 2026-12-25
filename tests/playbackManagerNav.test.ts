@@ -118,7 +118,6 @@ class FakeSleepTimer {
 
 class FakeEngine {
   setSpeed(): void {}
-  setSnapTolerance(): void {}
   setPitchOctaves(): void {}
   setMasterVolume(): void {}
   setTapeMode(): void {}

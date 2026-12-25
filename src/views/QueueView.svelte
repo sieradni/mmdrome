@@ -25,6 +25,7 @@
   import SelectionBar from '../components/SelectionBar.svelte'
   import AppSlider from '../components/AppSlider.svelte'
   import { CONTEXT_MENU_ICONS } from '../lib/contextMenuCore'
+  import { ICONS } from '../lib/icons'
   import { bufferedRanges, preloadEntries } from '../stores/loadStatus'
   import { planDragDrop } from '../lib/queueMutation'
   import { contextMenuTrigger } from '../lib/contextMenuTrigger'
@@ -38,7 +39,7 @@
     sectionOccurrences,
   } from '../lib/queueOccurrence'
   import { currentLoadedFraction } from '../lib/loadStatus'
-  import { addedBoundsOf, filterRuleSetActive, type FilterRuleSet } from '../lib/filterCore'
+  import { addedBoundsOf, filterRuleCount, filterRuleSetActive, type FilterRuleSet } from '../lib/filterCore'
   import { onMount, onDestroy, tick } from 'svelte'
   import { derived, get } from 'svelte/store'
   import ClearableSearch from '../components/ClearableSearch.svelte'
@@ -57,9 +58,9 @@
   import TrackDetailsModal from '../components/TrackDetailsModal.svelte'
   import SeekBar from '../components/SeekBar.svelte'
   import BufferSpinner from '../components/BufferSpinner.svelte'
-  import ScrollTopButton from '../components/ScrollTopButton.svelte'
+  import ListFrame from '../components/ListFrame.svelte'
   import { tooltip } from '../lib/tooltip'
-  import { transportToggleLabel } from '../lib/transportLabels'
+  import { idleQueueLabel, transportToggleLabel } from '../lib/transportLabels'
 
   let { onclose, oncloseall, onopenplayer }: {
     onclose: () => void
@@ -73,21 +74,6 @@
   let detailsTrack: Track | null = $state(null)
   let genres = $derived(distinctGenres($library))
   let addedBounds = $derived(addedBoundsOf($library))
-
-  // Whether the active row sits in the user section (the clear-above/below
-  // buttons only apply there — B2's position anchor is a user-queue concept).
-  // NOTHING active (`activeIndex < 0`) means "above/below current" is
-  // undefined — both counts read 0 so the buttons disable instead of showing
-  // a badge the tap would silently no-op on (the mutation returns null when
-  // nothing is active).
-  let activeInUser = $derived($queue.activeIndex >= 0 && $queue.activeIndex < $queue.userQueue.length)
-  // Rows the clear buttons would remove (0 = button disabled/hidden). When the
-  // active row sits in the AUTO section, every user row is above it — the
-  // auto-queue-promote invariant keeps user rows out of the tail, so the
-  // active auto row is always the LAST user row's successor and clear-below
-  // has nothing to remove (0).
-  let aboveCount = $derived($queue.activeIndex < 0 ? 0 : activeInUser ? $queue.activeIndex : $queue.userQueue.length)
-  let belowCount = $derived(activeInUser ? $queue.userQueue.length - $queue.activeIndex - 1 : 0)
 
   // The Up-next shuffle is a TOGGLE and is never disabled (2026-11-29). A
   // switch's scope is every LATER repeat-all pass, so it stays meaningful with
@@ -212,11 +198,13 @@
   let userItems = $derived(sectionItems($queue.userQueue, 'user', 0))
   let autoItems = $derived(sectionItems($queue.autoQueue, 'auto', $queue.userQueue.length))
 
+  /** A section head (`h-10`) and the gap under it. */
+  const SECTION_HEAD_PX = 52
+
   // Drag Engine State
   let listContainerEl = $state<HTMLElement | null>(null)
 
   let jumpScrollPending = $state(false)
-  let jumpBoundaryPending = $state(false)
 
   function jumpToCurrent() {
     // Under the virtual windows the current row may be OUTSIDE the mounted
@@ -262,22 +250,6 @@
     })
   })
 
-  // Jump to the user/auto boundary row (the first auto row) — the floating
-  // dock's compass action. No-ops when there is no boundary row.
-  $effect(() => {
-    if (!jumpBoundaryPending || !listContainerEl) return
-    if ($queue.userQueue.length === 0) {
-      jumpBoundaryPending = false
-      return
-    }
-    tick().then(() => {
-      requestAnimationFrame(() => {
-        const el = listContainerEl?.querySelector('[data-boundary]')
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        jumpBoundaryPending = false
-      })
-    })
-  })
   let isDragging = $state(false)
   // Drag identity is the OCCURRENCE, not an id and not an index (2026-09-12
   // for the index half; 2026-10-21 for the occurrence half). An advance,
@@ -693,30 +665,36 @@
     playQueueIndex(currentCombinedIdx)
   }
 
-  function handleClearQueue() {
-    queueManager.clearQueue()
-    queueManager.replenishAutoQueue()
+  function openClearMenu(event: MouseEvent) {
+    const trigger = event.currentTarget as HTMLElement
+    const box = trigger.getBoundingClientRect()
+    openContextMenu({ target: { kind: 'clearQueue' }, x: box.right, y: box.top, trigger })
   }
 
-  function clearAbove() {
-    queueManager.clearUserAboveActive()
-    queueManager.replenishAutoQueue()
+  /** Brings the auto section's head to the top. Its row list says where that
+   *  is; the head itself sticks to the top, so its own position does not. */
+  function jumpToAutoQueue() {
+    const rows = listContainerEl?.querySelector<HTMLElement>('[aria-label="Auto queue"]')
+    if (rows) listContainerEl?.scrollTo({ top: rows.offsetTop - SECTION_HEAD_PX, behavior: 'smooth' })
   }
 
-  function clearBelow() {
-    queueManager.clearUserBelowActive()
-    queueManager.replenishAutoQueue()
-  }
-
-  function jumpToBoundary() {
-    jumpBoundaryPending = true
-  }
+  let autoFilterCount = $derived(filterRuleCount($autoQueueFilterFields) + Number(Boolean($autoQueueFilterFields.searchQuery)))
 </script>
 
-<!-- Root is the positioning context for the scroll-top button (the scroll
-     container itself is not relative, so the button's bottom-* utilities
-     resolve against THIS box — bottom-6 lands above the in-flow action
-     island, never on top of it; iOS review 2026-09-11). -->
+{#snippet barButton(text: string, icon: string, onclick: (event: MouseEvent) => void, o: { label: string; popup?: 'dialog' | 'menu'; on?: boolean; disabled?: boolean })}
+  <button
+    type="button"
+    {onclick}
+    disabled={o.disabled}
+    aria-label={o.label}
+    aria-haspopup={o.popup}
+    class="flex min-w-0 flex-1 flex-col items-center gap-1 py-2.5 text-xs font-medium transition-colors disabled:opacity-30 {o.on ? 'text-accent' : 'text-muted enabled:hover:text-primary'}"
+  >
+    <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={icon} /></svg>
+    <span class="w-full truncate text-center">{text}</span>
+  </button>
+{/snippet}
+
 <div class="relative flex h-full flex-col bg-background select-none">
   <!-- Header --><!-- py-0.5 + p-2 keeps the bar's total height at the
        original 52px despite the larger 28px glyphs (review 2026-09-11). -->
@@ -730,18 +708,11 @@
       </button>
     </div>
     <span class="text-center text-base font-medium text-muted">Queue</span>
-    <button
-      onclick={handleClearQueue}
-      class="justify-self-end rounded-lg bg-surface-hover px-3 py-2 text-sm font-medium text-primary transition-colors hover:text-red-400"
-      aria-label="Clear queue"
-    >
-      Clear
-    </button>
   </div>
 
   <!-- Now Playing island (pinned, ALWAYS visible — an empty state mirrors
        the home view's island so the layout never jumps) -->
-  <div class="shrink-0 px-4 pb-1.5 pt-1">
+  <div class="shrink-0 px-4 pt-1">
     {#if $currentTrack}
       <div class="ui-island relative overflow-hidden px-3 pb-0 pt-2" data-testid="queue-now-playing">
         <button
@@ -834,7 +805,8 @@
           </span>
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-medium text-primary">Not playing</span>
-            <span class="block truncate text-xs text-muted">{$queue.userQueue.length + $queue.autoQueue.length > 0 ? 'Press play to start the queue' : 'Queue is empty'}</span>
+            <!-- No count here: the rows are on this screen. -->
+            <span class="block truncate text-xs text-muted">{idleQueueLabel(0, $queue.userQueue.length + $queue.autoQueue.length)}</span>
           </span>
         </button>
 
@@ -870,14 +842,8 @@
   </div>
 
   <!-- Queue List Scroll Container -->
-  <div bind:this={listContainerEl} class="min-h-0 flex-1 overflow-y-auto overflow-anchor-none pb-2 touch-pan-y" onscroll={queueMachine.onScroll}>
-    <!-- bottom-24 against the ROOT (this container isn't relative): the
-         island stack on iOS = safe-area inset (~34) + wrapper pad + island
-         (~54) ≈ 92px — bottom-16 (64px) landed INSIDE it, which is exactly
-         the "top button halfway under the island" report. 96px clears both
-         platforms; web (~62px island) floats ~34px above it.
-         (iOS review 2026-09-11). -->
-    <ScrollTopButton target={listContainerEl} posClass="bottom-24 right-4" />
+  <ListFrame target={listContainerEl}>
+  <div bind:this={listContainerEl} class="min-h-0 flex-1 overflow-y-auto overflow-anchor-none scroll-pt-10 pb-4 touch-pan-y" onscroll={queueMachine.onScroll}>
     {#if $queue.userQueue.length === 0 && $queue.autoQueue.length === 0}
       <div class="flex h-full items-center justify-center" role="status">
         <p class="text-sm text-muted">Queue is empty</p>
@@ -889,7 +855,9 @@
 
     <!-- === USER QUEUE === -->
     {#if previewUserItems.length > 0}
-      <div class="mx-4 mb-1 mt-3 flex items-center gap-2 px-1" role="heading" aria-level="2">
+      <!-- Both section heads stick to the top, so the section on screen always
+           has its name and its buttons; Auto slides over Up next. -->
+      <div class="ui-edge-top sticky top-0 z-10 mb-3 flex h-10 items-center gap-2 bg-background px-5" role="heading" aria-level="2">
         <span class="text-[11px] font-semibold uppercase tracking-widest text-muted">Up next</span>
         <span class="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted">{previewUserItems.length}</span>
         <div class="h-0.5 flex-1 rounded-full bg-white/25"></div>
@@ -908,14 +876,14 @@
           onclick={() => queueManager.toggleUserQueueShuffle()}
           aria-pressed={$userQueueShuffle}
           aria-label="Shuffle up next"
-          class="rounded-full p-1.5 transition-colors"
+          class="rounded-full p-2.5 transition-colors"
           class:text-accent={$userQueueShuffle}
           class:hover:text-accent={$userQueueShuffle}
           class:text-muted={!$userQueueShuffle}
           class:hover:text-primary={!$userQueueShuffle}
           data-testid="shuffle-user-queue"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={CONTEXT_MENU_ICONS.shuffle} /></svg>
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={CONTEXT_MENU_ICONS.shuffle} /></svg>
         </button>
       </div>
 
@@ -997,19 +965,10 @@
 
             <!-- Action Buttons -->
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <div class="flex flex-shrink-0 items-center gap-0.5" onclick={(e) => e.stopPropagation()} role="presentation">
-              <button
-                onclick={() => detailsTrack = item.track}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-primary"
-                aria-label="View details"
-              >
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
-                </svg>
-              </button>
+            <div class="-my-2 flex flex-shrink-0 self-stretch" onclick={(e) => e.stopPropagation()} role="presentation">
               <button
                 onclick={() => queueManager.moveRowToNext(itemIndex)}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-green-400"
+                class="flex w-10 items-center justify-center rounded-lg text-muted transition-colors hover:text-primary"
                 aria-label="Move to next"
               >
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
@@ -1018,7 +977,7 @@
               </button>
               <button
                 onclick={() => queueManager.moveRowToEnd(itemIndex)}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-green-400"
+                class="flex w-10 items-center justify-center rounded-lg text-muted transition-colors hover:text-primary"
                 aria-label="Move to end"
               >
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1028,7 +987,7 @@
               </button>
               <button
                 onclick={() => removeRow(item)}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-red-400"
+                class="flex w-10 items-center justify-center rounded-lg text-muted transition-colors hover:text-primary"
                 aria-label="Remove from queue"
               >
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
@@ -1044,21 +1003,19 @@
 
     <!-- ── Boundary ── the user/auto seam is now the line under the "Up next"
          header; the old separator row between the sections is gone. The
-         jump-to-boundary scroll target rides the AUTO header (the first auto
-         row is the boundary), and the drag-over-seam conversion banner lives
-         there too so the seam affordance survives without a dedicated row. -->
+         drag-over-seam conversion banner lives in the AUTO header, so the seam
+         affordance survives without a dedicated row. -->
 
     <!-- D9 + 2026-11-01: the auto queue's own switch lives ON the section
          header — one row for "where am I" and "turn this off", instead of a
          separate SUGGESTIONS line that vanished with an empty tail (a user who
          turned suggestions off on an empty queue had no way back on). The row
          renders whenever the queue has ANY content, carries the count, the
-         scope, the drop banner and a full-size switch, and keeps the
-         jump-to-boundary scroll target (data-boundary). Off renders the quiet
+         scope, the drop banner and a full-size switch. Off renders the quiet
          state, NOT the filter warning: "nothing matches" and "you turned
          suggestions off" are different facts. -->
     {#if $queue.userQueue.length > 0 || previewAutoItems.length > 0}
-      <div class="mx-4 mb-1 flex items-center gap-2 px-1" role="heading" aria-level="2" data-boundary data-testid="auto-header">
+      <div class="ui-edge-top sticky top-0 z-10 mb-3 flex h-10 items-center gap-2 bg-background px-5" role="heading" aria-level="2" data-testid="auto-header">
         <span class="text-[11px] font-semibold uppercase tracking-widest" class:text-accent={isConvertingUserToAuto} class:text-muted={!isConvertingUserToAuto}>{$autoQueueEnabled ? 'Auto' : 'Auto queue off'}</span>
         {#if $autoQueueEnabled && previewAutoItems.length > 0}
           <span class="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted">{previewAutoItems.length}</span>
@@ -1082,11 +1039,11 @@
           use:tooltip={"New suggestions"}
           onclick={() => queueManager.refreshAutoQueue()}
           disabled={!$autoQueueEnabled}
-          class="rounded-full p-1.5 text-muted transition-colors hover:text-primary disabled:opacity-30 disabled:hover:text-muted"
+          class="rounded-full p-2.5 text-muted transition-colors hover:text-primary disabled:opacity-30 disabled:hover:text-muted"
           aria-label="New suggestions"
           data-testid="refresh-auto-queue"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={CONTEXT_MENU_ICONS.refresh} /></svg>
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={CONTEXT_MENU_ICONS.refresh} /></svg>
         </button>
         <button
           type="button"
@@ -1189,19 +1146,10 @@
 
             <!-- Action Buttons -->
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <div class="flex flex-shrink-0 items-center gap-0.5" onclick={(e) => e.stopPropagation()} role="presentation">
-              <button
-                onclick={() => detailsTrack = item.track}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-primary"
-                aria-label="View details"
-              >
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
-                </svg>
-              </button>
+            <div class="-my-2 flex flex-shrink-0 self-stretch" onclick={(e) => e.stopPropagation()} role="presentation">
               <button
                 onclick={() => queueManager.promoteToUserNext(autoIndexOf(item))}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-green-400"
+                class="flex w-10 items-center justify-center rounded-lg text-muted transition-colors hover:text-primary"
                 aria-label="Play next"
               >
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
@@ -1210,7 +1158,7 @@
               </button>
               <button
                 onclick={() => queueManager.promoteToUser(autoIndexOf(item))}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-green-400"
+                class="flex w-10 items-center justify-center rounded-lg text-muted transition-colors hover:text-primary"
                 aria-label="Add to user queue"
               >
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
@@ -1219,7 +1167,7 @@
               </button>
               <button
                 onclick={() => removeRow(item)}
-                class="rounded-lg p-2 text-muted/70 transition-colors hover:text-red-400"
+                class="flex w-10 items-center justify-center rounded-lg text-muted transition-colors hover:text-primary"
                 aria-label="Remove from auto queue"
               >
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
@@ -1235,7 +1183,7 @@
       <!-- D9: an OFF auto queue is not an empty one — the switch row above
            already says "Auto queue off", and stacking an empty-section line on
            top of it reads as a fault. -->
-      <p role="status" class="px-6 py-4 text-center text-sm text-muted/50">Auto queue is empty</p>
+      <p role="status" class="px-6 py-4 text-center text-sm text-muted">Auto queue is empty</p>
     {/if}
 
     <!-- End-of-queue terminus: extra scroll length past the last row so the
@@ -1249,84 +1197,21 @@
     {/if}
   </div>
 
-  <!-- Action island: outlined, icon-over-label buttons that GROW to fill
-       ONE row (flex-1 + truncate — never wraps, no precise-tap targets).
-       In flow BELOW the list — the old floating dock overlayed the last
-       rows, so bottom content was unreachable without scrolling blind past
-       it. Shaped like the now-playing island above (rounded card, ring,
-       margins) so the two read as one design language. Counts sit inline in
-       the label text — a red corner badge read as an OS notification (it is
-       a destructive count, not an alert), so it died. -->
-  <!-- iOS device: the safe-area inset ALREADY covers the home-indicator
-       clearance (App-level nav bar carries safe-area-bottom too) — the extra
-       12px --safe-area-extra over-padded the action island off the bottom of
-       the screen (review 2026-09-11). -->
-  <div class="shrink-0 px-4 pt-1 safe-area-bottom">
-    <!-- Square bottom corners: the island sits flush against the screen edge,
-         so rounding only the bottom read as a floating gap (review
-         2026-09-11). Hover language = ACCENT here (the island's five buttons
-         are the queue's primary operable controls), matching the row-accent
-         states elsewhere. -->
-    <!-- A live selection REPLACES the action shelf (never stacks on it): the
-         batch verbs are the only thing worth tapping then, and phones cannot
-         afford two rows of chrome over the list. -->
-    {#if queueSelectionActive}
-      <SelectionBar variant="queue" />
-    {:else}
-    <div class="flex items-stretch gap-1.5 rounded-t-2xl bg-[#090909] p-1.5 ring-1 ring-white/10">
-      <button
-        use:tooltip
-        onclick={jumpToCurrent}
-        disabled={!$currentTrack}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30"
-        aria-label="Jump to currently playing track"
-      >
-        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm-1-13v5.59l3.95 3.95 1.41-1.41L13 11.17V7h-2z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Current</span>
-      </button>
-      <button
-        use:tooltip
-        onclick={jumpToBoundary}
-        disabled={$queue.userQueue.length === 0 || previewAutoItems.length === 0}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30"
-        aria-label="Jump to the user and auto queue boundary"
-      >
-        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Boundary</span>
-      </button>
-      <button
-        use:tooltip
-        onclick={() => filterOpen = !filterOpen}
-        class={"flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 transition-colors hover:bg-accent-soft hover:text-accent " + (filterOpen ? 'chip-on' : 'text-muted ring-1 ring-white/10')}
-        aria-label="Auto queue filters"
-        aria-expanded={filterOpen}
-      >
-        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Filters</span>
-      </button>
-      <button
-        use:tooltip
-        onclick={clearAbove}
-        disabled={aboveCount === 0}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30 disabled:hover:bg-transparent"
-        aria-label={`Clear ${aboveCount} played track${aboveCount === 1 ? '' : 's'} above the current song`}
-      >
-        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Clear above{#if aboveCount > 0}&nbsp;{aboveCount}{/if}</span>
-      </button>
-      <button
-        use:tooltip
-        onclick={clearBelow}
-        disabled={belowCount === 0}
-        class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30 disabled:hover:bg-transparent"
-        aria-label={`Clear ${belowCount} track${belowCount === 1 ? '' : 's'} below the current song`}
-      >
-        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-        <span class="w-full truncate text-center text-[10px] font-medium leading-none">Clear below{#if belowCount > 0}&nbsp;{belowCount}{/if}</span>
-      </button>
+  </ListFrame>
+
+  <!-- The queue's own bar, drawn like the tab bar that is in this place on
+       every other screen. A live selection replaces it: then only the batch
+       verbs are worth pressing. -->
+  {#if queueSelectionActive}
+    <div class="shrink-0 px-4 pt-1 safe-area-bottom"><SelectionBar variant="queue" /></div>
+  {:else}
+    <div class="flex shrink-0 safe-area-bottom" role="toolbar" aria-label="Queue" data-testid="queue-bar">
+      {@render barButton('Current', ICONS.locate, jumpToCurrent, { label: 'Jump to currently playing track', disabled: !$currentTrack })}
+      {@render barButton('Auto queue', ICONS.toLine, jumpToAutoQueue, { label: 'Jump to the auto queue', disabled: $queue.userQueue.length === 0 || previewAutoItems.length === 0 })}
+      {@render barButton(autoFilterCount ? `Filters · ${autoFilterCount}` : 'Filters', ICONS.filter, () => (filterOpen = true), { label: autoFilterCount ? `Auto queue filters, ${autoFilterCount} on` : 'Auto queue filters', popup: 'dialog', on: autoFilterCount > 0 })}
+      {@render barButton('Clear', ICONS.trash, openClearMenu, { label: 'Clear queue', popup: 'menu', disabled: $queue.userQueue.length === 0 && $queue.autoQueue.length === 0 })}
     </div>
-    {/if}
-  </div>
+  {/if}
 </div>
 
 <!-- Auto-queue filter popup: a centered modal (TrackDetailsModal idiom) —
@@ -1335,8 +1220,8 @@
   <ModalShell ariaLabel="Auto queue filters" onclose={() => (filterOpen = false)}>
     <div class="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-3">
       <span class="text-base font-bold text-primary">Auto queue filters</span>
-      <button onclick={() => (filterOpen = false)} class="rounded-full p-1.5 text-muted transition-colors hover:text-primary" aria-label="Close filters">
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+      <button onclick={() => (filterOpen = false)} class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Close filters">
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
       </button>
     </div>
     <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">

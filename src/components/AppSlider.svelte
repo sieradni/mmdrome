@@ -31,6 +31,11 @@
     label?: string
     /** Spoken/current-value text, e.g. v => `${v}%` (ARIA valuetext). */
     valueText?: (v: number) => string
+    /** A value to point out with a tick (normal volume, original pitch). */
+    mark?: number
+    /** The fill grows from the mark, not from the left: for a value that goes
+     *  both ways, a half-full track at "unchanged" says the wrong thing. */
+    fromMark?: boolean
     /** Extra classes for the root (width utilities: flex-1, w-24, …). */
     class?: string
     /** Fired on press, per pointermove during drag, and on keyboard steps. */
@@ -49,6 +54,8 @@
     disabled = false,
     label = 'Slider',
     valueText,
+    mark,
+    fromMark = false,
     class: className = '',
     onInput,
     onCommit,
@@ -59,7 +66,10 @@
 
   const safeMax = $derived(max > min ? max : min + 1)
   const shown = $derived(Math.min(Math.max(value, min), safeMax))
-  const fillPct = $derived(((shown - min) / (safeMax - min)) * 100)
+  const pct = (v: number) => ((v - min) / (safeMax - min)) * 100
+  const fillPct = $derived(pct(shown))
+  const markPct = $derived(mark === undefined ? undefined : pct(mark))
+  const fillFrom = $derived(fromMark && markPct !== undefined ? markPct : 0)
 
   function snap(raw: number): number {
     const stepped = Math.round((raw - min) / step) * step + min
@@ -140,7 +150,7 @@
   aria-valuenow={shown}
   aria-valuetext={valueText ? valueText(shown) : undefined}
   aria-disabled={disabled}
-  class="group flex h-9 w-full cursor-pointer touch-none items-center outline-none {className}"
+  class="group flex h-11 w-full cursor-pointer touch-none items-center outline-none {className}"
   class:opacity-40={disabled}
   class:pointer-events-none={disabled}
   onpointerdown={handlePointerDown}
@@ -158,9 +168,12 @@
   >
     <!-- Played fill: solid accent from the left edge (SeekBar's language). -->
     <div
-      class="absolute inset-y-0 left-0 rounded-l-full bg-accent"
-      style="width: {fillPct}%;"
+      class="absolute inset-y-0 rounded-full bg-accent"
+      style="left: {Math.min(fillFrom, fillPct)}%; width: {Math.abs(fillPct - fillFrom)}%;"
     ></div>
+    {#if markPct !== undefined}
+      <div class="absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/50" style="left: {markPct}%;" aria-hidden="true"></div>
+    {/if}
     <!-- Knob: marks the EXACT value at the fill's end (the fill alone is
          ambiguous mid-track). Square side faces the fill, round side out. -->
     <div

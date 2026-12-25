@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { get } from 'svelte/store'
-  import { library, metadataCache, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
+  import { library, metadataCache, currentTrack } from '../stores/appState'
   import { clearSelection, selection, syncSelectionOrder } from '../stores/selectionStore'
   import SelectionBar from '../components/SelectionBar.svelte'
   import { restoreViewState } from '../lib/viewState'
-  import { libraryFilters, clearAllLibraryFilters } from '../lib/libraryFilters'
-  import { matchesFilterRuleSet, filterRuleSetActive } from '../lib/filterCore'
+  import { libraryFilters } from '../lib/libraryFilters'
+  import { matchesFilterRuleSet } from '../lib/filterCore'
   import { sortWithTiers, trackSortCmp } from '../lib/sortCore'
   import { parseSearchQuery, rankTrackMatch } from '../lib/searchCore'
   import {
@@ -21,26 +21,15 @@
   import TrackDetailsModal from '../components/TrackDetailsModal.svelte'
   import TrackRow from '../components/TrackRow.svelte'
   import FilterSortBar from '../components/FilterSortBar.svelte'
-  import JumpToCurrentButton from '../components/JumpToCurrentButton.svelte'
-  import ScrollTopButton from '../components/ScrollTopButton.svelte'
+  import ListFrame from '../components/ListFrame.svelte'
   import { offlineAvailableIds } from '../stores/offlineDownloads'
-  import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
+  import LibraryEmptyState from '../components/LibraryEmptyState.svelte'
 
   let { searchQuery = '' }: { searchQuery?: string } = $props()
 
   const viewName = 'songs'
 
   let detailsTrack: Track | null = $state(null)
-
-  let emptyState = $derived(deriveLibraryEmptyState({
-    libraryEmpty: $library.length === 0,
-    loading: $navidromeConnection.checking || $navidromeLoadStatus.loading,
-    connected: $navidromeConnection.connected,
-    cached: $navidromeLoadStatus.cached,
-    cancelled: $navidromeLoadStatus.cancelled,
-    error: $navidromeConnection.error ?? $navidromeLoadStatus.error,
-    failure: $navidromeConnection.failure ?? $navidromeLoadStatus.failure,
-  }))
 
   let listContainer = $state<HTMLDivElement | null>(null)
 
@@ -108,7 +97,7 @@
   let currentIndex = $derived(
     $currentTrack ? processed.findIndex((t) => t.trackId === $currentTrack.trackId) : -1
   )
-  let canJumpToCurrent = $derived(currentIndex >= 0)
+  let currentRow = $derived(currentIndex >= 0 && $currentTrack ? `[data-track-id="${CSS.escape($currentTrack.trackId)}"]` : null)
 
   // ── Virtual window (2026-09-28) ─────────────────────────────────────
   // Replaces the grow-only CHUNK/limit + IntersectionObserver sentinel: a row
@@ -208,18 +197,10 @@
 </script>
 
 <div class="relative flex h-full flex-col">
-  <FilterSortBar />
-  <JumpToCurrentButton show={canJumpToCurrent} onclick={jumpToCurrent} />
-  <ScrollTopButton target={listContainer} posClass={canJumpToCurrent ? 'bottom-20 right-4' : 'bottom-5 right-4'} />
-
-  <!-- Selection bar floats over the list (the list keeps its pb-24 clearance),
-       so the shelf of batch verbs never covers the last row or the mini player. -->
-  {#if $selection.mode && $selection.surface === 'library'}
-    <SelectionBar variant="library" class="absolute inset-x-3 bottom-2 z-20 shadow-2xl" />
-  {/if}
-
-  <div bind:this={listContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24" onscroll={machine.onScroll}>
-    <div class="px-4 pt-2 pb-1">
+  <ListFrame target={listContainer} {currentRow} rows={processed} onjump={jumpToCurrent}>
+  {#snippet head()}<FilterSortBar noun="song" count={processed.length} />{/snippet}
+  <div bind:this={listContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24 pt-12 scroll-pt-12" onscroll={machine.onScroll}>
+    <div class="px-4 pt-3 pb-1">
       <!-- Virtual window: two estimated spacers + the rendered slice. The
            spacer sum is always ≈ full-list height, so the scrollbar is
            honest at every position and restore is a plain scrollTop write. -->
@@ -229,26 +210,17 @@
       {/each}
       <div style="height:{bottomPad}px" aria-hidden="true"></div>
 
-      <div class="py-6 text-center">
-        {#if emptyState.kind === 'loading'}
-          <p role="status" class="text-sm text-muted">Loading library…</p>
-        {:else if emptyState.kind === 'cancelled'}
-          <p role="status" class="text-sm text-muted">{emptyState.label}</p>
-        {:else if emptyState.kind === 'source-error'}
-          <p role="status" class="text-sm text-muted">{emptyState.label}</p>
-        {:else if emptyState.kind === 'empty'}
-          <p class="text-sm text-muted">Your library is empty. Scan your music to get started.</p>
-        {:else if processed.length === 0}
-          <p role="status" class="text-sm text-muted">No songs match the current filters</p>
-          {#if filterRuleSetActive($libraryFilters)}
-            <button type="button" onclick={clearAllLibraryFilters} class="btn-secondary btn-md mt-3">Clear filters</button>
-          {/if}
-        {:else}
-          <p class="text-sm text-muted">{processed.length} {processed.length === 1 ? 'track' : 'tracks'}</p>
-        {/if}
-      </div>
+      <LibraryEmptyState noun="songs" count={processed.length} {searchQuery} />
     </div>
   </div>
+  </ListFrame>
+
+  <!-- Selection bar floats over the list (the list keeps its pb-24 clearance),
+       so the shelf of batch verbs never covers the last row or the mini player.
+       After ListFrame: it goes over the jump buttons, not under them. -->
+  {#if $selection.mode && $selection.surface === 'library'}
+    <SelectionBar variant="library" class="absolute inset-x-3 bottom-2 z-20 shadow-2xl" />
+  {/if}
 </div>
 
 {#if detailsTrack}

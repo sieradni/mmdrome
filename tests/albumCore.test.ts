@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { VARIOUS_ARTISTS, albumArtistOf, albumKeyOf, groupAlbums, groupDownloads, orderByAlbum } from '../src/lib/albumCore.ts'
+import { VARIOUS_ARTISTS, albumArtistOf, albumKeyOf, describeAlbum, groupAlbums, groupDownloads, orderByAlbum } from '../src/lib/albumCore.ts'
 import type { Track } from '../src/stores/appState.ts'
 
 const track = (trackId: string, over: Partial<Track> = {}): Track => ({
@@ -73,4 +73,12 @@ test('downloads group and order like the album, with songs gone from the library
   const row = (trackId: string, albumId: string, album = 'Album') => ({ trackId, albumId, album, title: trackId, artist: 'Artist' })
   const groups = groupDownloads([row('gone', 'x'), row('two', 'x'), row('one', 'x'), row('lost', 'y', 'Elsewhere')], (id) => library.get(id))
   assert.deepEqual(groups.map((g) => [g.album, ids(g.tracks)]), [['Album', ['one', 'two', 'gone']], ['Elsewhere', ['lost']]])
+})
+
+test('an album is described by its year, or the years it spans, and its length', () => {
+  const at = (duration: number, year?: number) => track(`${year}`, { duration, year })
+  assert.equal(describeAlbum([at(240, 2013), at(200, 2013)]), '2013 · 7 min')
+  assert.equal(describeAlbum([at(2160, 2015), at(2160, 1998), at(0)]), '1998–2015 · 1 hr 12 min')
+  assert.equal(describeAlbum([at(3599)]), '1 hr')
+  assert.equal(describeAlbum([at(20)]), '1 min')
 })

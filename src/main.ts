@@ -14,6 +14,8 @@ import { Capacitor } from '@capacitor/core'
 import { initAppearance } from './lib/appearance'
 
 document.body.style.backgroundColor = '#000000'
+// iOS applies `:active` only on a page that listens for touches.
+document.addEventListener('touchstart', () => {}, { passive: true })
 
 void initAppearance()
 

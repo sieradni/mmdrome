@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PlayAllButton from '../components/PlayAllButton.svelte'
   import { onMount } from 'svelte'
   import { get } from 'svelte/store'
   import { autoQueueScope, library, queue, settings, updateSetting } from '../stores/appState'
@@ -21,6 +22,7 @@
     retryOfflineDownload,
     setOfflinePaused,
   } from '../lib/offlineManager'
+  import ModalShell from '../components/ModalShell.svelte'
   import ToggleSwitch from '../components/ToggleSwitch.svelte'
   import OfflineBadge from '../components/OfflineBadge.svelte'
   import { Capacitor } from '@capacitor/core'
@@ -49,6 +51,7 @@
   const LIMITS = [1, 2, 5, 10]
 
   let isNative = Capacitor.isNativePlatform()
+  let confirmingRemoveAll = $state(false)
 
   let rows = $derived(
     Object.values($offlineRows).sort((a, b) => {
@@ -166,7 +169,7 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-  <header class="flex items-center gap-2 px-4 py-2">
+  <header class="ui-column flex items-center gap-2 py-2">
     <button
       type="button"
       onclick={onclose}
@@ -191,20 +194,15 @@
         data-testid="pause-downloads"
       >Pause</button>
     {/if}
-    {#if playableOrder.length > 0}
-      <button
-        type="button"
-        onclick={playAllDownloads}
-        class="ml-2 rounded-full px-3 py-1 text-xs font-medium text-accent ring-1 ring-accent-ring hover:bg-accent-soft"
-        data-testid="play-all-downloads"
-      >Play all</button>
-    {/if}
     <span class="ml-auto text-sm text-muted" data-testid="downloads-count">
       {$offlineStats.count} {$offlineStats.count === 1 ? 'song' : 'songs'}
     </span>
+    {#if playableOrder.length > 0}
+      <PlayAllButton onclick={playAllDownloads} testid="play-all-downloads" />
+    {/if}
   </header>
 
-  <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+  <div class="ui-column min-h-0 flex-1 overflow-y-auto pb-8">
     {#if $offlineNotice}
       <div class="mb-3 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-200 ring-1 ring-amber-500/30" role="status">
         <span class="flex-1">{$offlineNotice}</span>
@@ -303,10 +301,29 @@
         {/if}
         <button
           type="button"
-          onclick={() => void removeAllOfflineDownloads()}
+          onclick={() => { confirmingRemoveAll = true }}
           class="rounded-full px-3 py-1.5 text-xs font-medium text-red-300/80 ring-1 ring-red-400/20 hover:bg-red-500/10 hover:text-red-200"
         >Remove all downloads</button>
       </div>
     {/if}
   </div>
 </div>
+
+{#if confirmingRemoveAll}
+  <ModalShell ariaLabel="Remove all downloads" onclose={() => { confirmingRemoveAll = false }}>
+    <div class="px-5 py-5">
+      <h2 class="text-base font-bold text-primary">Remove all downloads?</h2>
+      <p class="mt-2 text-sm text-muted">
+        This removes {rows.length} {rows.length === 1 ? 'song' : 'songs'} ({formatBytes(usedBytes)}) from this device. They stay on your server, and you can download them again.
+      </p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button type="button" onclick={() => { confirmingRemoveAll = false }} class="btn-secondary btn-md">Keep downloads</button>
+        <button
+          type="button"
+          onclick={() => { confirmingRemoveAll = false; void removeAllOfflineDownloads() }}
+          class="btn-primary btn-md btn-danger"
+        >Remove all</button>
+      </div>
+    </div>
+  </ModalShell>
+{/if}

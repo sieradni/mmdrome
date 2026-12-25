@@ -6,6 +6,7 @@ import {
   applyDragDrop,
   applyQueueMutation,
   clearQueue,
+  clearCounts,
   clearUserAboveActive,
   clearUserBelowActive,
   moveUserRowToEnd,
@@ -729,4 +730,10 @@ test('fuzz: anchor identity, duplicate legality, drag row-count preservation (10
       }
     }
   }
+})
+
+test('clearCounts says what each clear would take', () => {
+  assert.deepEqual(clearCounts(q(['a', 'b', 'c', 'd'], ['e'], 1)), { above: 1, below: 2 })
+  assert.deepEqual(clearCounts(q(['a', 'b'], ['c'], 2)), { above: 2, below: 0 })
+  assert.deepEqual(clearCounts(q(['a', 'b'], ['c'], -1)), { above: 0, below: 0 })
 })

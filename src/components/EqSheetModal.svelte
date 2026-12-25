@@ -31,7 +31,7 @@
       <span class="min-w-0 truncate text-sm font-semibold text-primary">{title}</span>
       <button
         onclick={onclose}
-        class="shrink-0 rounded-full p-1.5 text-muted transition-colors hover:text-primary"
+        class="shrink-0 -my-1 -mr-2.5 rounded-full p-2.5 text-muted transition-colors hover:text-primary"
         aria-label="Close"
       >
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6l-12 12" /></svg>

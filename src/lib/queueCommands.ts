@@ -27,6 +27,14 @@ import { enqueueOfflineTrackIds } from './offlineManager'
  * combined list.
  */
 
+/** The queue's Clear menu. Every clear refills the auto queue behind it. */
+export function clearQueueRows(which: 'above' | 'below' | 'all'): void {
+  if (which === 'above') queueManager.clearUserAboveActive()
+  else if (which === 'below') queueManager.clearUserBelowActive()
+  else queueManager.clearQueue()
+  queueManager.replenishAutoQueue()
+}
+
 /** Combined index of a queue occurrence, or -1 when that copy is gone. */
 export function resolveQueueEntryIndex(entryId: string): number {
   const q = get(queue)

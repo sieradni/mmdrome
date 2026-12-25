@@ -21,7 +21,6 @@ import { queueManager } from '../src/lib/queueManager'
 class FakeEngine {
   calls: string[] = []
   setSpeed(v: number): void { this.calls.push(`setSpeed:${v}`) }
-  setSnapTolerance(v: number): void { this.calls.push(`setSnapTolerance:${v}`) }
   setPitchOctaves(v: number): void { this.calls.push(`setPitchOctaves:${v}`) }
   setMasterVolume(v: number): void { this.calls.push(`setMasterVolume:${v}`) }
   setTapeMode(v: boolean): void { this.calls.push(`setTapeMode:${v}`) }
