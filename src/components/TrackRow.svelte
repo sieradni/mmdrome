@@ -143,7 +143,7 @@
      of it — never nested inside a button-role element. tabindex="-1" exists only
      so the context menu can return focus here; it is NOT a Tab stop. -->
 <div
-  class={"relative flex items-center gap-2 rounded-lg py-2 pl-1.5 pr-1 transition-colors " +
+  class={"relative flex items-center gap-2 rounded-lg py-2 pl-1.5 transition-colors " +
     (rowSelected ? 'bg-accent-soft ring-1 ring-accent-ring ' : '') +
     (playing ? 'ui-now-playing-row' : 'hover:bg-white/5') +
     (needsNetwork ? ' opacity-45' : '')}
@@ -240,28 +240,32 @@
     {/if}
   </div>
 
-  <button
-    type="button"
-    onclick={(e) => handleAdd(e, track.trackId)}
-    class="flex-shrink-0 self-stretch rounded-none px-0.5 text-muted transition-colors hover:text-primary"
-    aria-label="Add to queue"
-  >
-    {#if added}
-      <svg class="h-5 w-5 text-green-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>
-    {:else}
-      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" /></svg>
-    {/if}
-  </button>
+  <!-- Full row height and 2.5rem wide each: the icons are 20px, and a miss
+       lands on the row, which starts playing it. -->
+  <div class="-my-2 -ml-2 flex flex-shrink-0 self-stretch">
+    <button
+      type="button"
+      onclick={(e) => handleAdd(e, track.trackId)}
+      class="flex w-10 items-center justify-center rounded-md text-muted transition-colors hover:text-primary"
+      aria-label="Add to queue"
+    >
+      {#if added}
+        <svg class="h-5 w-5 text-green-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>
+      {:else}
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" /></svg>
+      {/if}
+    </button>
 
-  <button
-    type="button"
-    onclick={handleMoreOptions}
-    class="flex-shrink-0 self-stretch rounded-none px-0.5 text-muted transition-colors hover:text-primary"
-    aria-label="More options"
-    aria-haspopup="menu"
-  >
-    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
-    </svg>
-  </button>
+    <button
+      type="button"
+      onclick={handleMoreOptions}
+      class="flex w-10 items-center justify-center rounded-md text-muted transition-colors hover:text-primary"
+      aria-label="More options"
+      aria-haspopup="menu"
+    >
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+      </svg>
+    </button>
+  </div>
 </div>

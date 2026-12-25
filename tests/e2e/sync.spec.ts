@@ -319,11 +319,11 @@ test('Albums and Artists show Loading library… while an empty library is loadi
   // existing no-match copy instead of being mistaken for the loading state.
   const search = page.getByLabel('Fuzzy search tracks, artists, albums')
   await search.fill('no-such-library-entry')
-  await expect(page.getByText('No artists match the current filters', { exact: true })).toBeVisible()
+  await expect(page.getByText('No artists match “no-such-library-entry”', { exact: true })).toBeVisible()
   await expect(loading).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Albums', exact: true }).click()
-  await expect(page.getByText('No albums match the current filters', { exact: true })).toBeVisible()
+  await expect(page.getByText('No albums match “no-such-library-entry”', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Clear search' }).click()
   await expect(page.locator('[data-album="Album X"]')).toBeVisible()
 })

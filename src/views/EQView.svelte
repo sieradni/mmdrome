@@ -485,7 +485,7 @@
       <div class="relative flex-1">
         <select
           data-eq-preset-select
-          class="w-full appearance-none rounded-lg bg-surface px-3 py-2 text-xs text-primary outline-none ring-1 ring-white/10 focus:ring-primary/40"
+          class="w-full appearance-none rounded-lg bg-surface py-2 pl-3 pr-8 text-xs text-primary outline-none ring-1 ring-white/10 focus:ring-primary/40"
           value={$activePresetId}
           onchange={handlePresetChange}
         >
@@ -493,7 +493,6 @@
             <option value={p.id} disabled={!baseIsPreset && p.id === $workingEq.base.id}>{p.name}</option>
           {/each}
         </select>
-        <svg class="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg>
       </div>
       {#if $workingEq.dirty}
         <span class="shrink-0 text-[10px] font-medium text-amber-400" title="Unsaved changes over {findPresetById($workingEq.base.id)?.name ?? $workingEq.base.name} — they persist with the working state until you save or reset">(edited)</span>
@@ -505,7 +504,7 @@
     <div class="flex items-center gap-2">
       <button
         onclick={onSaveTap}
-        class="flex-1 rounded-lg bg-sky-500/15 px-2.5 py-2 text-xs font-medium text-sky-400 ring-1 ring-sky-500/30 transition-colors hover:bg-sky-500/25"
+        class="btn-secondary flex-1 px-2.5 py-2 text-xs"
       >
         Save
       </button>
@@ -794,10 +793,10 @@
     {#if baseIsUserPreset}
       <button
         onclick={saveOverwrite}
-        class="w-full rounded-lg bg-sky-500/15 px-3 py-2.5 text-left text-xs font-medium text-sky-400 ring-1 ring-sky-500/30 hover:bg-sky-500/25"
+        class="w-full rounded-lg bg-white/15 px-3 py-2.5 text-left text-xs font-medium text-primary ring-1 ring-white/20 hover:bg-white/25"
       >
         Save as Current
-        <span class="block text-[10px] font-normal text-sky-400/70">Overwrite “{basePreset?.name}” with these settings</span>
+        <span class="block text-[10px] font-normal text-muted">Overwrite “{basePreset?.name}” with these settings</span>
       </button>
     {/if}
     <div>
@@ -855,10 +854,10 @@
     <div class="space-y-2">
       <button
         onclick={confirmSwitchSave}
-        class="w-full rounded-lg bg-sky-500/15 px-3 py-2.5 text-left text-xs font-medium text-sky-400 ring-1 ring-sky-500/30 hover:bg-sky-500/25"
+        class="w-full rounded-lg bg-white/15 px-3 py-2.5 text-left text-xs font-medium text-primary ring-1 ring-white/20 hover:bg-white/25"
       >
         Save first, then switch
-        <span class="block text-[10px] font-normal text-sky-400/70">Keep your edits in a preset, then apply the selection</span>
+        <span class="block text-[10px] font-normal text-muted">Keep your edits in a preset, then apply the selection</span>
       </button>
       <button
         onclick={confirmSwitchDiscard}

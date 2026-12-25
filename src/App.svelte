@@ -10,6 +10,7 @@
   import { deriveActivityStatus } from './lib/activityStatus'
   import { isHelperInput, shouldOpenShortcuts } from './lib/keyboardHelp'
   import { currentLayers, currentPage, goTo, initNavigation, navigate } from './lib/navigation'
+  import { ICONS } from './lib/icons'
   import type { Tab } from './lib/navigationCore'
   import { clearSelection, selection } from './stores/selectionStore'
   import { tooltip } from './lib/tooltip'
@@ -59,7 +60,7 @@
   import { setupBufferMonitor } from './lib/bufferMonitor'
   import { advanceTargetIndex } from './lib/queueMutation'
   import { entryIdAt } from './lib/queueOccurrence'
-  import { transportToggleLabel } from './lib/transportLabels'
+  import { idleQueueLabel, transportToggleLabel } from './lib/transportLabels'
   import { loopToggleLabel } from './lib/loopLabel'
   import type { Track } from './stores/appState'
 
@@ -606,7 +607,9 @@
   let sliderMax = $derived($effectiveDuration > 0 ? $effectiveDuration : 1)
 
   let queueSize = $derived($queue.userQueue.length)
-  let queueCount = $derived(queueSize === 1 ? '1 song in queue' : `${queueSize} songs in queue`)
+  /** With no track and no rows the transport has nothing to act on. */
+  let canPlay = $derived($currentTrack !== null || queueSize + $queue.autoQueue.length > 0)
+  let idleLabel = $derived(idleQueueLabel(queueSize, $queue.autoQueue.length))
 
   /** Mini-player progress % (the island's bottom rail). Clamped to [0,100]. */
   let railPct = $derived(
@@ -649,16 +652,12 @@
     })
   )
 
-  function openActivitySettings(targetTab: 'sources' | 'library') {
-    navigate.to({ at: 'settings' }, { at: 'settings', open: targetTab })
-  }
-
   const sheetLabels = { trackOptions: 'Track options', pitchSpeed: 'Pitch and speed', eq: 'Equalizer', volume: 'Volume', detail: 'Track details' }
 
   const tabs: { id: Tab; label: string; icon: string }[] = [
     { id: 'songs', label: 'Songs', icon: 'M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z' },
-    { id: 'albums', label: 'Albums', icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z' },
-    { id: 'artists', label: 'Artists', icon: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z' },
+    { id: 'albums', label: 'Albums', icon: ICONS.album },
+    { id: 'artists', label: 'Artists', icon: ICONS.artist },
     { id: 'settings', label: 'Settings', icon: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z' },
   ]
 
@@ -718,7 +717,7 @@
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
         </button>
       </div>
-      <ActivityStrip status={activityStatus} onclick={() => { if (activityStatus) openActivitySettings(activityStatus.targetTab) }} />
+      <ActivityStrip status={activityStatus} onclick={() => { if (activityStatus) goTo.settings(activityStatus.targetTab) }} />
     </header>
   {/if}
 
@@ -806,22 +805,22 @@
         </div>
         <div class="min-w-0 flex-1">
           <p class="truncate text-base font-medium text-primary">Not playing</p>
-          <p class="truncate text-sm text-muted">{queueSize > 0 ? queueCount : 'Queue is empty'}</p>
+          <p class="truncate text-sm text-muted">{idleLabel}</p>
         </div>
       {/if}
       </button>
       <div class="relative flex flex-shrink-0 items-center gap-1">
-        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Previous track" onclick={() => playbackManager.prev()}>
+        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30" aria-label="Previous track" disabled={!canPlay} onclick={() => playbackManager.prev()}>
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
         </button>
-        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2 text-black transition-transform hover:scale-105" aria-label={transportToggleLabel($playbackState)} onclick={() => playbackManager.togglePlayPause()}>
+        <button use:tooltip data-no-context-menu class="rounded-full bg-neutral-300 p-2 text-black transition-transform hover:scale-105 disabled:pointer-events-none disabled:opacity-30" aria-label={transportToggleLabel($playbackState)} disabled={!canPlay} onclick={() => playbackManager.togglePlayPause()}>
           {#if $playbackState === 'playing' || $playbackState === 'buffering'}
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
           {:else}
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           {/if}
         </button>
-        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Next track" onclick={() => playbackManager.next()}>
+        <button use:tooltip data-no-context-menu class="rounded-full p-2 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30" aria-label="Next track" disabled={!canPlay} onclick={() => playbackManager.next()}>
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z"/></svg>
         </button>
       </div>
@@ -1036,11 +1035,7 @@
           <svg class="h-10 w-10 text-muted" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
         </div>
         <h2 class="text-xl font-bold text-primary">No track playing</h2>
-        {#if queueSize > 0}
-          <p class="text-sm text-muted">{queueCount} — press Play to start</p>
-        {:else}
-          <p class="text-sm text-muted">Queue is empty — add songs to get started</p>
-        {/if}
+        <p class="text-sm text-muted">{idleLabel}</p>
       </div>
     {/if}
 
@@ -1051,17 +1046,17 @@
       <button use:tooltip onclick={() => { toggleShuffle() }} class="rounded-full p-3 transition-colors" class:text-accent={$shuffleEnabled} class:hover:text-accent={$shuffleEnabled} class:text-muted={!$shuffleEnabled} class:hover:text-primary={!$shuffleEnabled} aria-pressed={$shuffleEnabled} aria-label="Toggle shuffle" data-testid="shuffle-transport">
         <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
       </button>
-      <button use:tooltip class="rounded-full p-3 text-muted transition-colors hover:text-primary" aria-label="Previous track" onclick={() => playbackManager.prev()}>
+      <button use:tooltip class="rounded-full p-3 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30" aria-label="Previous track" disabled={!canPlay} onclick={() => playbackManager.prev()}>
         <svg class="h-8 w-8" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
       </button>
-      <button use:tooltip class="rounded-full bg-neutral-300 p-3.5 text-black transition-colors hover:opacity-80" aria-label={transportToggleLabel($playbackState)} onclick={() => playbackManager.togglePlayPause()}>
+      <button use:tooltip class="rounded-full bg-neutral-300 p-3.5 text-black transition-colors hover:opacity-80 disabled:pointer-events-none disabled:opacity-30" aria-label={transportToggleLabel($playbackState)} disabled={!canPlay} onclick={() => playbackManager.togglePlayPause()}>
         {#if $playbackState === 'playing' || $playbackState === 'buffering'}
           <svg class="h-9 w-9" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
         {:else}
           <svg class="h-9 w-9" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
         {/if}
       </button>
-      <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary" aria-label="Next track" onclick={() => playbackManager.next()}>
+      <button use:tooltip class="rounded-full p-2.5 text-muted transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30" aria-label="Next track" disabled={!canPlay} onclick={() => playbackManager.next()}>
         <svg class="h-8 w-8" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z"/></svg>
       </button>
       <button

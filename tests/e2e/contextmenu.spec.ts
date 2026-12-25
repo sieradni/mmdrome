@@ -194,7 +194,8 @@ test('a press outside the menu dismisses it and is not click-through', async ({ 
   await expect(menu(page)).toBeVisible()
   await page.getByRole('button', { name: 'Add to queue' }).nth(2).click()
   await expect(menu(page)).toHaveCount(0)
-  await expect(page.getByTestId('mini-player')).toContainText('Queue is empty')
+  // Suggestions only: a queued song would read "1 song in queue".
+  await expect(page.getByTestId('mini-player')).toContainText('Press play to start')
 })
 
 test('queue rows open their menu from the play target too', async ({ page }) => {

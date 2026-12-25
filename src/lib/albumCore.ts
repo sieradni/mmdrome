@@ -139,3 +139,22 @@ export function orderByAlbum(tracks: readonly Track[]): Track[] {
     .sort((a, b) => (a.year === b.year ? 0 : a.year - b.year))
     .flatMap(({ group }) => group.tracks)
 }
+
+/** "48 min", "1 hr 12 min". */
+function describeLength(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60))
+  if (minutes < 60) return `${minutes} min`
+  const rest = minutes % 60
+  return `${Math.floor(minutes / 60)} hr${rest ? ` ${rest} min` : ''}`
+}
+
+/** The facts under an album's name: "2013 · 48 min". A compilation shows the
+ *  years it spans, since no single one is right. */
+export function describeAlbum(tracks: readonly Track[]): string {
+  const years = tracks.flatMap((t) => t.year || [])
+  const first = Math.min(...years)
+  const last = Math.max(...years)
+  const length = describeLength(tracks.reduce((sum, t) => sum + (t.duration || 0), 0))
+  if (!years.length) return length
+  return `${first === last ? first : `${first}–${last}`} · ${length}`
+}

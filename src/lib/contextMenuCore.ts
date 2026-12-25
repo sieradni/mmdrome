@@ -15,6 +15,7 @@
  * swaps builders when the targeted row is part of the live selection, so the
  * primitive, placement, focus and dismissal contract stay untouched.
  */
+import { ICONS } from './icons'
 
 /** Icons rendered by `ContextMenu.svelte`. Paths are 24×24, fill=`currentColor`. */
 export type ContextMenuIcon =
@@ -37,23 +38,21 @@ export type ContextMenuIcon =
   | 'download'
 
 export const CONTEXT_MENU_ICONS: Record<ContextMenuIcon, string> = {
-  play: 'M8 5v14l11-7z',
+  play: ICONS.play,
   playNext: 'M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z',
   queue: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
   heart:
     'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z',
   star: 'M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26Z',
-  details:
-    'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z',
+  details: ICONS.details,
   remove:
     'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
   moveNext: 'M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z',
   moveEnd: 'M7 13l5 5 5-5-1.41-1.41L13 14.17V5h-2v9.17l-2.59-2.58L7 13z',
   notNow:
     'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11H7v-2h10v2z',
-  album: 'M12 3v10.55A4 4 0 1014 17V7h4V3h-6z',
-  artist:
-    'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
+  album: ICONS.album,
+  artist: ICONS.artist,
   select:
     'M19 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V5a2 2 0 00-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z',
   refresh:

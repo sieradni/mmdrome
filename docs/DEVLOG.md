@@ -3139,3 +3139,18 @@ A reload still starts at Songs. Restoring a deeper screen would reopen a player 
 - Pages runs a branch deployment through Jekyll, which leaves out files whose names start with an underscore. `assets/__vite-browser-external-*.js` answered 404, the service worker installs its shell complete or not at all, so it never installed. Downloads were not touched and the app worked online. The browser tests missed it because their server serves every file.
 - `deploy-web.mjs` now publishes `.nojekyll`. `verify-surfaces.mjs`, the last gate of a release, now also asks the live site for every file in the worker's own list (`missingShellFiles`) and fails naming the ones that are missing.
 - The iOS app has no service worker and was not affected.
+
+## 2026-12-25 — Interface pass: first run, empty states, album pages, small targets
+
+Found by photographing every screen at 320, 390 and 1280 px before changing anything. The visual identity is unchanged.
+
+- **First run** said the library was empty and told the user to scan, with no server set up. It now says to connect one and opens Settings at Sources.
+- **A search with no result** blamed "the current filters". It now quotes the search. Songs, Albums and Artists each had their own copy of these states; `LibraryEmptyState.svelte` replaces all three.
+- **Album pages** repeated the album name on every row. The header now says it once, with the year (a range for a compilation) and total length; it is one component with the artist page's (`LibraryDetailHeader.svelte`). A first version put track numbers in place of the row covers and one cover in the header. Withdrawn on review: songs can have their own artwork, which it hid.
+- **Also withdrawn on review**, as things nobody needs twice: a "Clear the search" button under a search box that has one, track counts already on the album and artist cards, a duration on every row, and placeholders that repeat the field's label.
+- **The idle player** said "Queue is empty" while suggestions were ready and Play worked, and offered Play when nothing could play. One label (`idleQueueLabel`) and one `canPlay` now decide.
+- **Row buttons** (+ and ⋮) were narrow enough that a miss played the song. They are 40 px wide and as tall as the row.
+- **Remove all downloads** ran on one press. It now asks, with the number of songs and their size.
+- **Icons**: Albums was a globe, Pitch & Speed a person. Shared glyphs live in `src/lib/icons.ts`.
+- **Settings** server and token fields have visible labels; the equalizer's blue Save buttons use the app's neutral buttons (C8).
+- Not checked on an iPhone or in Safari; the browser tests run Chromium.

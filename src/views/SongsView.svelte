@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { get } from 'svelte/store'
-  import { library, metadataCache, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
+  import { library, metadataCache, currentTrack } from '../stores/appState'
   import { clearSelection, selection, syncSelectionOrder } from '../stores/selectionStore'
   import SelectionBar from '../components/SelectionBar.svelte'
   import { restoreViewState } from '../lib/viewState'
-  import { libraryFilters, clearAllLibraryFilters } from '../lib/libraryFilters'
-  import { matchesFilterRuleSet, filterRuleSetActive } from '../lib/filterCore'
+  import { libraryFilters } from '../lib/libraryFilters'
+  import { matchesFilterRuleSet } from '../lib/filterCore'
   import { sortWithTiers, trackSortCmp } from '../lib/sortCore'
   import { parseSearchQuery, rankTrackMatch } from '../lib/searchCore'
   import {
@@ -24,23 +24,13 @@
   import JumpToCurrentButton from '../components/JumpToCurrentButton.svelte'
   import ScrollTopButton from '../components/ScrollTopButton.svelte'
   import { offlineAvailableIds } from '../stores/offlineDownloads'
-  import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
+  import LibraryEmptyState from '../components/LibraryEmptyState.svelte'
 
   let { searchQuery = '' }: { searchQuery?: string } = $props()
 
   const viewName = 'songs'
 
   let detailsTrack: Track | null = $state(null)
-
-  let emptyState = $derived(deriveLibraryEmptyState({
-    libraryEmpty: $library.length === 0,
-    loading: $navidromeConnection.checking || $navidromeLoadStatus.loading,
-    connected: $navidromeConnection.connected,
-    cached: $navidromeLoadStatus.cached,
-    cancelled: $navidromeLoadStatus.cancelled,
-    error: $navidromeConnection.error ?? $navidromeLoadStatus.error,
-    failure: $navidromeConnection.failure ?? $navidromeLoadStatus.failure,
-  }))
 
   let listContainer = $state<HTMLDivElement | null>(null)
 
@@ -229,24 +219,10 @@
       {/each}
       <div style="height:{bottomPad}px" aria-hidden="true"></div>
 
-      <div class="py-6 text-center">
-        {#if emptyState.kind === 'loading'}
-          <p role="status" class="text-sm text-muted">Loading library…</p>
-        {:else if emptyState.kind === 'cancelled'}
-          <p role="status" class="text-sm text-muted">{emptyState.label}</p>
-        {:else if emptyState.kind === 'source-error'}
-          <p role="status" class="text-sm text-muted">{emptyState.label}</p>
-        {:else if emptyState.kind === 'empty'}
-          <p class="text-sm text-muted">Your library is empty. Scan your music to get started.</p>
-        {:else if processed.length === 0}
-          <p role="status" class="text-sm text-muted">No songs match the current filters</p>
-          {#if filterRuleSetActive($libraryFilters)}
-            <button type="button" onclick={clearAllLibraryFilters} class="btn-secondary btn-md mt-3">Clear filters</button>
-          {/if}
-        {:else}
-          <p class="text-sm text-muted">{processed.length} {processed.length === 1 ? 'track' : 'tracks'}</p>
-        {/if}
-      </div>
+      <LibraryEmptyState noun="songs" count={processed.length} {searchQuery} />
+      {#if processed.length > 0}
+        <p class="py-6 text-center text-sm text-muted">{processed.length} {processed.length === 1 ? 'track' : 'tracks'}</p>
+      {/if}
     </div>
   </div>
 </div>

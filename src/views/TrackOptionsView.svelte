@@ -3,6 +3,7 @@
   import { currentTrack, metadataCache } from '../stores/appState'
   import { commitFeedback } from '../lib/feedbackService'
   import LazyThumb from '../components/LazyThumb.svelte'
+  import { ICONS } from '../lib/icons'
   import AppSlider from '../components/AppSlider.svelte'
 
   let { onclose, oncloseall, onnavigate }: { onclose: () => void; oncloseall: () => void; onnavigate: (page: 'pitchSpeed' | 'eq' | 'volume' | 'detail' | 'settings') => void } = $props()
@@ -65,7 +66,7 @@
 
         <h2 class="mt-4 text-lg font-bold text-primary text-center truncate max-w-full">{$currentTrack.title}</h2>
         <p class="text-sm text-muted text-center truncate max-w-full">{$currentTrack.artist}</p>
-        <p class="text-xs text-muted/60 text-center truncate max-w-full">{$currentTrack.album}</p>
+        <p class="text-xs text-muted text-center truncate max-w-full">{$currentTrack.album}</p>
       </div>
 
       <!-- Rating -->
@@ -131,7 +132,7 @@
       <!-- Nav Buttons -->
       <div class="mt-6 space-y-1 border-t border-white/10 pt-6">
         <button onclick={() => onnavigate('pitchSpeed')} class="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-sm text-primary transition-colors hover:bg-surface-hover">
-          <svg class="h-5 w-5 text-muted" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg>
+          <svg class="h-5 w-5 text-muted" viewBox="0 0 24 24" fill="currentColor"><path d="M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/></svg>
           <span>Pitch & Speed</span>
           <svg class="ml-auto h-4 w-4 text-muted/40" viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
         </button>
@@ -146,7 +147,7 @@
           <svg class="ml-auto h-4 w-4 text-muted/40" viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
         </button>
         <button onclick={() => onnavigate('detail')} class="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-sm text-primary transition-colors hover:bg-surface-hover">
-          <svg class="h-5 w-5 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+          <svg class="h-5 w-5 text-muted" viewBox="0 0 24 24" fill="currentColor"><path d={ICONS.details} /></svg>
           <span>Details</span>
           <svg class="ml-auto h-4 w-4 text-muted/40" viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
         </button>

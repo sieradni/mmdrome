@@ -25,6 +25,7 @@
   import SelectionBar from '../components/SelectionBar.svelte'
   import AppSlider from '../components/AppSlider.svelte'
   import { CONTEXT_MENU_ICONS } from '../lib/contextMenuCore'
+  import { ICONS } from '../lib/icons'
   import { bufferedRanges, preloadEntries } from '../stores/loadStatus'
   import { planDragDrop } from '../lib/queueMutation'
   import { contextMenuTrigger } from '../lib/contextMenuTrigger'
@@ -59,7 +60,7 @@
   import BufferSpinner from '../components/BufferSpinner.svelte'
   import ScrollTopButton from '../components/ScrollTopButton.svelte'
   import { tooltip } from '../lib/tooltip'
-  import { transportToggleLabel } from '../lib/transportLabels'
+  import { idleQueueLabel, transportToggleLabel } from '../lib/transportLabels'
 
   let { onclose, oncloseall, onopenplayer }: {
     onclose: () => void
@@ -834,7 +835,8 @@
           </span>
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-medium text-primary">Not playing</span>
-            <span class="block truncate text-xs text-muted">{$queue.userQueue.length + $queue.autoQueue.length > 0 ? 'Press play to start the queue' : 'Queue is empty'}</span>
+            <!-- No count here: the rows are on this screen. -->
+            <span class="block truncate text-xs text-muted">{idleQueueLabel(0, $queue.userQueue.length + $queue.autoQueue.length)}</span>
           </span>
         </button>
 
@@ -1281,7 +1283,7 @@
         class="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-muted ring-1 ring-white/10 transition-colors hover:bg-accent-soft hover:text-accent disabled:opacity-30"
         aria-label="Jump to currently playing track"
       >
-        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm-1-13v5.59l3.95 3.95 1.41-1.41L13 11.17V7h-2z"/></svg>
+        <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d={ICONS.locate}/></svg>
         <span class="w-full truncate text-center text-[10px] font-medium leading-none">Current</span>
       </button>
       <button

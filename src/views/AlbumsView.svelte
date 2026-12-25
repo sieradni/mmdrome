@@ -1,18 +1,18 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { library, metadataCache, autoQueueScope, currentTrack, navidromeConnection, navidromeLoadStatus } from '../stores/appState'
+  import { library, metadataCache, autoQueueScope, currentTrack } from '../stores/appState'
   import { restoreViewState } from '../lib/viewState'
   import { navigate } from '../lib/navigation'
   import { ESTIMATED_ROW_H, computeWindow, endOffsetPx, scrollTopForIndex, startOffsetPx } from '../lib/virtualWindow'
   import { computeGridWindow, endGapPx, gridCellCssPx, measureGridRowPx, scrollTopForCell, startGapPx, syncGridCols } from '../lib/gridWindow'
   import { createScrollWindow, firstRowMeasure } from '../lib/scrollWindow'
-  import { libraryFilters, applyFilterSort, makeGroupAggregates, clearAllLibraryFilters } from '../lib/libraryFilters'
-  import { filterRuleSetActive } from '../lib/filterCore'
+  import { libraryFilters, applyFilterSort, makeGroupAggregates } from '../lib/libraryFilters'
   import { offlineAvailableIds } from '../stores/offlineDownloads'
   import { parseSearchQuery, fieldsMatchQuery, trackMatchesQuery, highlightSegments, type HighlightSegment } from '../lib/searchCore'
   import { foldMapForSearch } from '../lib/matchNormalize'
-  import { albumKeyOf, groupAlbums } from '../lib/albumCore'
-  import { deriveLibraryEmptyState } from '../lib/libraryEmptyState'
+  import { albumKeyOf, describeAlbum, groupAlbums } from '../lib/albumCore'
+  import LibraryDetailHeader from '../components/LibraryDetailHeader.svelte'
+  import LibraryEmptyState from '../components/LibraryEmptyState.svelte'
 
   import { playbackManager } from '../lib/playbackManager'
   import { queueManager } from '../lib/queueManager'
@@ -44,16 +44,6 @@
 
   let selectedKey = $derived(openKey ?? null)
   let detailsTrack: Track | null = $state(null)
-
-  let emptyState = $derived(deriveLibraryEmptyState({
-    libraryEmpty: $library.length === 0,
-    loading: $navidromeConnection.checking || $navidromeLoadStatus.loading,
-    connected: $navidromeConnection.connected,
-    cached: $navidromeLoadStatus.cached,
-    cancelled: $navidromeLoadStatus.cancelled,
-    error: $navidromeConnection.error ?? $navidromeLoadStatus.error,
-    failure: $navidromeConnection.failure ?? $navidromeLoadStatus.failure,
-  }))
 
   type AlbumGroup = {
     key: string
@@ -346,24 +336,17 @@
 
 {#if selectedKey}
   <div class="relative flex h-full flex-col">
-    <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2">
-      <button onclick={navigate.back} class="rounded-full p-2 text-muted transition-colors hover:text-primary" aria-label="Back">
-        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
-      </button>
-      <div class="min-w-0" use:contextMenuTrigger={{ onOpen: openSelectedAlbumMenu }}>
-        <h2 class="truncate text-lg font-bold text-primary">{selectedAlbum?.album ?? ''}</h2>
-        <p class="truncate text-xs text-muted">{selectedAlbum?.artist ?? ''}</p>
-      </div>
-      <button onclick={() => { if (selectedAlbum) playAlbum(selectedAlbum) }} class="ml-auto flex flex-shrink-0 items-center gap-1.5 rounded-full bg-surface-hover px-4 py-1.5 text-sm font-medium text-primary transition-opacity hover:opacity-80" aria-label="Play all">
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-        Play All
-      </button>
-    </div>
+    <LibraryDetailHeader
+      title={selectedAlbum?.album ?? ''}
+      lines={selectedAlbum ? [selectedAlbum.artist, describeAlbum(selectedTracks)] : []}
+      onplayall={() => { if (selectedAlbum) playAlbum(selectedAlbum) }}
+      onmenu={openSelectedAlbumMenu}
+    />
     <div bind:this={detailScrollContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24"
          onscroll={detailMachine.onScroll}>    <div class="px-4 pt-2 pb-1">
         <div style="height:{detailTopPad}px" aria-hidden="true"></div>
         {#each detailRows as track (track.trackId)}
-          <TrackRow {track} windowed playing={track.trackId === $currentTrack?.trackId} ondetails={() => detailsTrack = track} onplay={handlePlayFromAlbum} highlightTokens={searchTokens} />
+          <TrackRow {track} showAlbum={false} windowed playing={track.trackId === $currentTrack?.trackId} ondetails={() => detailsTrack = track} onplay={handlePlayFromAlbum} highlightTokens={searchTokens} />
         {/each}
         <div style="height:{detailBottomPad}px" aria-hidden="true"></div>
       </div>
@@ -416,30 +399,7 @@
         {/each}
       </div>
       <div style="height:{gridBottomGap}px" aria-hidden="true"></div>
-      {#if emptyState.kind === 'loading'}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">Loading library…</p>
-        </div>
-      {:else if emptyState.kind === 'cancelled'}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">{emptyState.label}</p>
-        </div>
-      {:else if emptyState.kind === 'source-error'}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">{emptyState.label}</p>
-        </div>
-      {:else if emptyState.kind === 'empty'}
-        <div class="px-4 py-12 text-center">
-          <p class="text-xs text-muted">Your library is empty. Scan your music to get started.</p>
-        </div>
-      {:else if visibleGroups.length === 0}
-        <div class="px-4 py-12 text-center">
-          <p role="status" class="text-xs text-muted">No albums match the current filters</p>
-          {#if filterRuleSetActive($libraryFilters)}
-            <button type="button" onclick={clearAllLibraryFilters} class="btn-secondary btn-md mt-3">Clear filters</button>
-          {/if}
-        </div>
-      {/if}
+      <LibraryEmptyState noun="albums" count={visibleGroups.length} {searchQuery} />
     </div>
     <JumpToCurrentButton show={canJumpList} onclick={jumpToCurrent} />
     <ScrollTopButton target={scrollContainer} posClass={canJumpList ? 'bottom-20 right-4' : 'bottom-5 right-4'} />

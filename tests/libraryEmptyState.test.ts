@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   CANCELLED_LOAD_LABEL,
   deriveLibraryEmptyState,
+  noMatchLabel,
   sourceErrorLabel,
   type LibraryEmptyStateInput,
 } from '../src/lib/libraryEmptyState'
@@ -90,4 +91,20 @@ test('sourceErrorLabel: compact copy never exposes raw server error text', () =>
   assert.equal(sourceErrorLabel('auth'), 'Sign-in failed')
   assert.equal(sourceErrorLabel('unreachable'), 'Server unreachable')
   assert.equal(sourceErrorLabel(undefined), 'Server unreachable')
+})
+
+test('deriveLibraryEmptyState: with no server address the next step is setup, unless it is loading or connected', () => {
+  const kind = (over: Partial<LibraryEmptyStateInput>) => deriveLibraryEmptyState(baseInput({ configured: false, ...over })).kind
+  assert.equal(kind({}), 'setup')
+  assert.equal(kind({ cancelled: true, error: 'Network error' }), 'setup')
+  assert.equal(kind({ loading: true }), 'loading')
+  assert.equal(kind({ connected: true }), 'empty')
+  assert.equal(kind({ libraryEmpty: false }), 'content')
+  assert.equal(kind({ configured: true }), 'empty')
+})
+
+test('noMatchLabel names what is hiding the rows', () => {
+  assert.equal(noMatchLabel('songs', '', true), 'No songs match the current filters')
+  assert.equal(noMatchLabel('albums', 'abba', false), 'No albums match “abba”')
+  assert.equal(noMatchLabel('artists', 'abba', true), 'No artists match “abba” with the current filters')
 })

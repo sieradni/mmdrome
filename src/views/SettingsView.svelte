@@ -35,6 +35,7 @@ import {
   import { scrobbleFlushStatus } from '../lib/scrobbleFlush'
   import { effectiveLowData, networkStatusStore } from '../lib/networkMode'
   import { BUILTIN_TRANSCODE_FORMATS, isLosslessTranscodeFormat, resolveTranscodeFormat } from '../lib/transcodePolicy'
+  import SettingsTextField from '../components/SettingsTextField.svelte'
   import ToggleSwitch from '../components/ToggleSwitch.svelte'
   import ModalShell from '../components/ModalShell.svelte'
   import { accentHue, appFont, ACCENT_HUES, FONT_OPTIONS, NEUTRAL_ACCENT } from '../lib/appearance'
@@ -1264,29 +1265,29 @@ import {
         <section class="px-4 py-4">
           <h3 class="mb-3 text-base font-medium text-primary">Navidrome</h3>
           <div class="space-y-3">
-            <input
+            <SettingsTextField
+              label="Server address"
               type="url"
-              data-testid="navidrome-url"
+              testId="navidrome-url"
               placeholder="https://music.example.com"
-              value={$settings.navidromeUrl ?? ''}
+              autocomplete="url"
+              value={$settings.navidromeUrl}
               oninput={onInput('navidromeUrl')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
-              type="text"
-              data-testid="navidrome-user"
-              placeholder="Username"
-              value={$settings.navidromeUser ?? ''}
+            <SettingsTextField
+              label="Username"
+              testId="navidrome-user"
+              autocomplete="username"
+              value={$settings.navidromeUser}
               oninput={onInput('navidromeUser')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
+            <SettingsTextField
+              label="Password"
               type="password"
-              data-testid="navidrome-password"
-              placeholder="Password"
-              value={$settings.navidromePassword ?? ''}
+              testId="navidrome-password"
+              autocomplete="current-password"
+              value={$settings.navidromePassword}
               oninput={onInput('navidromePassword')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
             <div class="flex items-center gap-3">
               <button
@@ -1374,26 +1375,23 @@ import {
               : 'Requires CORS to be allowed on the server for this site.'}
           </p>
           <div class="space-y-3">
-            <input
+            <SettingsTextField
+              label="Folder address"
               type="url"
               placeholder="https://example.com/remote.php/dav/files/user/"
-              value={$settings.webdavUrl ?? ''}
+              value={$settings.webdavUrl}
               oninput={onInput('webdavUrl')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
-              type="text"
-              placeholder="Username"
-              value={$settings.webdavUser ?? ''}
+            <SettingsTextField
+              label="Username"
+              value={$settings.webdavUser}
               oninput={onInput('webdavUser')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
-            <input
+            <SettingsTextField
+              label="Password or token"
               type="password"
-              placeholder="Password / Token"
-              value={$settings.webdavToken ?? ''}
+              value={$settings.webdavToken}
               oninput={onInput('webdavToken')}
-              class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
             />
             <div class="flex items-center gap-3">
               <button
@@ -1593,12 +1591,12 @@ import {
             <!-- ListenBrainz -->
             <div class="space-y-3 rounded-lg bg-surface-hover/40 p-3">
               <p class="text-base font-medium text-primary">ListenBrainz</p>
-              <input
+              <SettingsTextField
+                label="User token"
                 type="password"
                 placeholder="User token (listenbrainz.org/settings)"
-                value={$settings.listenbrainzToken ?? ''}
+                value={$settings.listenbrainzToken}
                 oninput={onInput('listenbrainzToken')}
-                class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
               />
               <div class="flex items-center gap-3">
                 <button
@@ -1645,19 +1643,16 @@ import {
             <details class="text-sm">
               <summary class="cursor-pointer text-muted">Use your own Last.fm API credentials</summary>
               <div class="mt-2 space-y-2">
-                <input
-                  type="text"
-                  placeholder="API key"
-                  value={$settings.lastfmApiKey ?? ''}
+                <SettingsTextField
+                  label="API key"
+                  value={$settings.lastfmApiKey}
                   oninput={onInput('lastfmApiKey')}
-                  class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
                 />
-                <input
+                <SettingsTextField
+                  label="Shared secret"
                   type="password"
-                  placeholder="Shared secret"
-                  value={$settings.lastfmApiSecret ?? ''}
+                  value={$settings.lastfmApiSecret}
                   oninput={onInput('lastfmApiSecret')}
-                  class="w-full rounded-lg bg-surface-hover px-4 py-2 text-sm text-primary placeholder-muted outline-none ring-1 ring-transparent transition-colors focus:ring-accent-ring"
                 />
                 <p class="text-muted">Overrides the built-in mmdrome credentials (from last.fm/api/account/create).</p>
               </div>
