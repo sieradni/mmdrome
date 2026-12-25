@@ -16,11 +16,20 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.14.0",
-      "versionDate": "2026-12-24T19:52:43.398Z",
-      "versionDescription": "The equalizer is new, with two modes. Bands has ten sliders and presets, and the line through them is what you hear. Config takes an Equalizer APO or AutoEq config: paste it or pick its files, switch single lines, and drag points on the curve. It sounds the same in the app and on the web. Built-in presets keep their numbers but sound milder. Presets you saved are kept as configs; files you imported before have to be imported again. Searching by composer and other credits finds every song that has them on Navidrome. The web app opens without a connection, which failed in 1.13.0.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.14.0/mmdrome.ipa",
+      "version": "1.15.0",
+      "versionDate": "2026-12-25T10:19:08.563Z",
+      "versionDescription": "The app has been redesigned throughout. Lyrics open again; the button had been missing. In Songs, Albums and Artists, Filter and Sort sit in one row that makes way while you scroll down. The queue has a clearer bar, and one Clear button that says how many songs each choice removes. Pitch counts in semitones with fine tuning in cents, and speeds have presets. The sleep timer takes a preset, any number of minutes, or the end of the song. A filter or a sort can be sent to the auto queue on its own, with Undo. Buttons are larger and easier to see, removing all downloads asks first, and a first start shows how to connect your server.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.15.0/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.15.0",
+          "buildVersion": "111",
+          "date": "2026-12-25T10:19:08.563Z",
+          "localizedDescription": "The app has been redesigned throughout. Lyrics open again; the button had been missing. In Songs, Albums and Artists, Filter and Sort sit in one row that makes way while you scroll down. The queue has a clearer bar, and one Clear button that says how many songs each choice removes. Pitch counts in semitones with fine tuning in cents, and speeds have presets. The sleep timer takes a preset, any number of minutes, or the end of the song. A filter or a sort can be sent to the auto queue on its own, with Undo. Buttons are larger and easier to see, removing all downloads asks first, and a first start shows how to connect your server.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.15.0/mmdrome.ipa",
+          "minOSVersion": "15.0",
+          "size": 5352812
+        },
         {
           "version": "1.14.0",
           "buildVersion": "110",
@@ -1007,6 +1016,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.15.0",
+      "identifier": "ios-v1.15.0",
+      "appID": "com.mmdrome.player",
+      "caption": "The app has been redesigned throughout. Lyrics open again; the button had been missing. In Songs, Albums and Artists, Filter and Sort sit in",
+      "date": "2026-12-25T10:19:08.563Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.14.0",
       "identifier": "ios-v1.14.0",
       "appID": "com.mmdrome.player",
@@ -1039,15 +1057,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Offline playback now trusts the files on your device. A download with a broken or short file is no longer claimed, paused or skipped; a good",
       "date": "2026-12-12T10:24:19.651Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.12.5",
-      "identifier": "ios-v1.12.5",
-      "appID": "com.mmdrome.player",
-      "caption": "Offline playback no longer dies with 'not connected'. A downloaded or cached track always plays from the device, even when the requested qua",
-      "date": "2026-12-12T09:12:08.707Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
