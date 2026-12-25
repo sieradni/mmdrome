@@ -175,7 +175,7 @@ export interface LoadOptions {
 
 /**
  * Loads lyrics for the given track and publishes them to `lyricsState`.
- * The view calls this from its track-change effect (fire-and-forget).
+ * App.svelte calls this for each track while the player is open (fire-and-forget).
  */
 export function loadLyricsForTrack(trackId: string, opts: LoadOptions = {}): void {
   const gen = ++loadGeneration

@@ -41,7 +41,7 @@
   import { initServerFeedbackFlush } from './lib/serverFeedbackFlush'
   import LazyThumb from './components/LazyThumb.svelte'
   import LyricsView from './components/LyricsView.svelte'
-  import { lyricsState } from './lib/lyricsService'
+  import { loadLyricsForTrack, lyricsState } from './lib/lyricsService'
   import DebugHud from './components/DebugHud.svelte'
   import ContextMenuHost from './components/ContextMenuHost.svelte'
   import ShortcutsHelp from './components/ShortcutsHelp.svelte'
@@ -75,16 +75,23 @@
   let lyricsPaneMode = $state(false)
   /** Wide-viewport gate for the persistent lyrics/art split (matches md:). */
   let isWide = $state(false)
-  /** The current track has lyrics (or they may still be loading) — gates the
-   *  narrow-viewport lyrics toggle AND the wide split (2026-09-14: the toggle
-   *  used to render for every track, including lyric-less ones that can only
-   *  ever show an empty state). Stale-true during a track switch (the old doc
-   *  stays visible until the new state lands) — deliberate: the pane swaps
-   *  content rather than blinking through a no-lyrics frame mid-transition. */
-  let hasLyrics = $derived($lyricsState.loading || $lyricsState.doc !== null)
-  // A lyric-less track must not leave the narrow pane stuck in lyrics mode.
+  /** Whether the current track has lyrics; gates the toggle and the wide split,
+   *  so a song without them shows neither. While the next song's answer is on
+   *  its way the last one stands: the pane must not blink or drop back to the
+   *  artwork between two songs that both have lyrics. */
+  let hasLyrics = $state(false)
   $effect(() => {
+    if ($lyricsState.loading) return
+    hasLyrics = $lyricsState.doc !== null
     if (!hasLyrics) lyricsPaneMode = false
+  })
+  // Loaded here and not by LyricsView: that view only exists once there are
+  // lyrics, so a load of its own would never start. Only the track id is
+  // reactive; the duration resolves later and must not start a second load.
+  let lyricsTrackId = $derived(playerMounted ? $currentTrack?.trackId : undefined)
+  $effect(() => {
+    if (!lyricsTrackId) return
+    loadLyricsForTrack(lyricsTrackId, { duration: get(effectiveDuration) || get(currentTrack)?.duration })
   })
   /** The track a PLAYER-surface context menu is showing details for. Uses the
    *  same modal as a library row, so the player does not grow a second details
