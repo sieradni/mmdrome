@@ -843,7 +843,7 @@
 
   <!-- Queue List Scroll Container -->
   <ListFrame target={listContainerEl}>
-  <div bind:this={listContainerEl} class="min-h-0 flex-1 overflow-y-auto overflow-anchor-none pb-4 touch-pan-y" onscroll={queueMachine.onScroll}>
+  <div bind:this={listContainerEl} class="min-h-0 flex-1 overflow-y-auto overflow-anchor-none scroll-pt-10 pb-4 touch-pan-y" onscroll={queueMachine.onScroll}>
     {#if $queue.userQueue.length === 0 && $queue.autoQueue.length === 0}
       <div class="flex h-full items-center justify-center" role="status">
         <p class="text-sm text-muted">Queue is empty</p>

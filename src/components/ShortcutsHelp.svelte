@@ -43,9 +43,11 @@
       title: 'Sliders & EQ',
       rows: [
         ['← / → or ↑ / ↓', 'Nudge the focused slider by one step'],
-        ['PgUp / PgDn', 'Nudge by ten steps (×3 on EqSlider)'],
+        ['PgUp / PgDn', 'Nudge by ten steps, an equalizer band by 3 dB'],
         ['Home / End', 'Jump to the minimum / maximum of the slider'],
-        ['Esc (EqSlider)', 'Return the band to 0 dB'],
+        ['Backspace / Delete', 'Set an equalizer band back to 0 dB'],
+        ['Arrows on a curve point', 'Move the filter, with Shift in small steps'],
+        ['Enter / Space on a curve point', 'Edit the line of the config'],
       ],
     },
     {

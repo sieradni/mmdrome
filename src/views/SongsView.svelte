@@ -197,15 +197,9 @@
 </script>
 
 <div class="relative flex h-full flex-col">
-  <!-- Selection bar floats over the list (the list keeps its pb-24 clearance),
-       so the shelf of batch verbs never covers the last row or the mini player. -->
-  {#if $selection.mode && $selection.surface === 'library'}
-    <SelectionBar variant="library" class="absolute inset-x-3 bottom-2 z-20 shadow-2xl" />
-  {/if}
-
   <ListFrame target={listContainer} {currentRow} rows={processed} onjump={jumpToCurrent}>
   {#snippet head()}<FilterSortBar noun="song" count={processed.length} />{/snippet}
-  <div bind:this={listContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24 pt-12" onscroll={machine.onScroll}>
+  <div bind:this={listContainer} class="flex-1 overflow-y-auto overflow-anchor-none pb-24 pt-12 scroll-pt-12" onscroll={machine.onScroll}>
     <div class="px-4 pt-3 pb-1">
       <!-- Virtual window: two estimated spacers + the rendered slice. The
            spacer sum is always ≈ full-list height, so the scrollbar is
@@ -220,6 +214,13 @@
     </div>
   </div>
   </ListFrame>
+
+  <!-- Selection bar floats over the list (the list keeps its pb-24 clearance),
+       so the shelf of batch verbs never covers the last row or the mini player.
+       After ListFrame: it goes over the jump buttons, not under them. -->
+  {#if $selection.mode && $selection.surface === 'library'}
+    <SelectionBar variant="library" class="absolute inset-x-3 bottom-2 z-20 shadow-2xl" />
+  {/if}
 </div>
 
 {#if detailsTrack}

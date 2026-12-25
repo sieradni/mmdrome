@@ -10,7 +10,7 @@
    * of them follow one rule (`scrollAway.ts`), so nothing covers a song while
    * the user reads down the list, and one flick up brings everything back.
    *
-   * The scroller is the child. With a head it needs `pt-12`: the head lies over
+   * The scroller is the child. With a head it needs `pt-12 scroll-pt-12`: the head lies over
    * the list, because a head that changed the list's height would move the rows
    * under the finger.
    */

@@ -93,3 +93,31 @@ test('queue: the heads stick, the bar jumps to the auto queue from anywhere, and
   await page.getByRole('menuitem', { name: 'All but the current song' }).click()
   await expect(rows).toHaveCount(1)
 })
+
+test('nothing over the list covers the selection bar or the row that has the focus', async ({ page }) => {
+  await bootSongLibrary(page, songs)
+  await scrollTo(page, LIST_SCROLLER, 3000)
+  await scrollTo(page, LIST_SCROLLER, 2900)
+  await expect(toTop(page)).toBeVisible()
+  const row = page.locator('main [data-track-id]').filter({ hasText: /Scroll Song/ }).nth(24)
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Select' }).click()
+  const loved = page.getByTestId('selection-bar').getByRole('button', { name: 'Toggle loved for the selection' })
+  // A trial click fails when something else would take the press.
+  await loved.click({ trial: true })
+  await page.getByTestId('selection-bar').getByRole('button', { name: 'Clear selection' }).click()
+
+  // Backwards through the rows, far enough to scroll the list up.
+  await page.locator(LIST_SCROLLER).evaluate((el) => {
+    const top = el.getBoundingClientRect().top
+    const first = [...el.querySelectorAll<HTMLElement>('[data-track-id]')].find((r) => r.getBoundingClientRect().top > top + 48)!
+    first.querySelector<HTMLElement>('button')!.focus({ preventScroll: true })
+  })
+  for (let i = 0; i < 9; i++) {
+    await page.keyboard.press('Shift+Tab')
+    await expect.poll(() => page.evaluate(() => {
+      const head = document.querySelector('main .ui-edge-top')!.getBoundingClientRect()
+      return document.activeElement!.closest('[data-track-id]')!.getBoundingClientRect().top - head.bottom
+    })).toBeGreaterThanOrEqual(-1)
+  }
+})

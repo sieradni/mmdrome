@@ -1,28 +1,36 @@
 import { derived } from 'svelte/store'
 import { engine } from '../engineFacade'
-import { eqBypassed, workingEq } from './eqStore'
+import { sameSetting, type EqPreset } from './eqModel'
+import { openDraft } from './eqSession'
+import { settingImpulse } from './eqSound'
+import { eqBypassed, eqHeadroom, eqSession } from './eqStore'
 
 /**
- * THE one place the EQ session reaches the audio engine.
+ * THE one place the equalizer reaches the audio engine.
  *
- * The working session is the single writable EQ state and `applyEq` is the
- * single engine-facing write, so the two are joined HERE — by a subscription,
- * not by the callers. Every transition (a slider edit, a preset switch, an
- * import, Reset All, deleting the active preset) and every bypass flip lands
- * in this one subscription, so no handler can apply the state it forgot to
- * push: the 2026-10 audit found a preset switch that moved the sliders and the
- * store while the engine kept the previous preset until the next track load —
- * and on iOS until relaunch, because the native push only ran at boot.
+ * The session is the single writable EQ state and `applyEq` is the single
+ * engine-facing write, so the two are joined HERE — by a subscription, not by
+ * the callers. Every change (a dragged band, another preset or mode, a pasted
+ * config, a deleted preset, the on/off switch, headroom) lands in this one
+ * subscription, so no handler can change the state and forget to push it: the
+ * 2026-10 audit found a preset switch that moved the sliders and the store
+ * while the engine kept the previous preset until the next track load.
  *
  * Store subscriptions fire synchronously on `set`, so the engine still follows
- * a drag instantly; the persistence leg (eqStore) stays the only debounced
- * part. The derived store also gives the BOOT push: subscribing runs it once
- * with the restored session, which is what replaced `pushNativeEqFromStore`.
+ * a drag instantly; only writing to the database waits (eqStore). Subscribing
+ * runs it once, which brings the restored setting to the engine at boot.
  */
-const engineEq = derived([workingEq, eqBypassed], ([$session, $bypassed]) => ({
-  state: $session.state,
-  bypassed: $bypassed,
+const heard = derived([eqSession, eqBypassed, eqHeadroom], ([session, bypassed, headroom]): Heard => ({
+  setting: openDraft(session).state,
+  bypassed,
+  headroom,
 }))
+
+interface Heard {
+  setting: EqPreset
+  bypassed: boolean
+  headroom: boolean
+}
 
 let stop: (() => void) | null = null
 
@@ -31,7 +39,15 @@ let stop: (() => void) | null = null
  *  EQ session is restored. */
 export function startEqEngineSync(): () => void {
   if (stop) return stop
-  const unsubscribe = engineEq.subscribe(({ state, bypassed }) => engine.applyEq(state, bypassed))
+  let last: Heard | null = null
+  const unsubscribe = heard.subscribe((now) => {
+    // Saving gives the setting a new name, which is nothing to hear.
+    const same = last && last.bypassed === now.bypassed && last.headroom === now.headroom && sameSetting(last.setting, now.setting)
+    last = now
+    if (same) return
+    const { setting, bypassed, headroom } = now
+    engine.applyEq((sampleRate) => (bypassed ? null : settingImpulse(setting, sampleRate, headroom)))
+  })
   stop = () => {
     unsubscribe()
     stop = null

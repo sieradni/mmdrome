@@ -126,34 +126,6 @@ export function smoothBand(held: number, target: number, dt: number): number {
   return held + (target - held) * alpha
 }
 
-/**
- * Which of the display bands are inside the graph's current view window —
- * the overlay renders only the visible slice (the view pans/zooms).
- * Returns the 0..1 levels re-indexed to the VISIBLE bands, plus the
- * frequency of the first visible band edge so the renderer can anchor x.
- */
-export function visibleBands(
-  levels: number[],
-  edges: number[],
-  viewMinHz: number,
-  viewMaxHz: number
-): { levels: number[]; startEdgeHz: number; endEdgeHz: number } {
-  let first = edges.length - 1
-  let last = 0
-  for (let i = 0; i < edges.length - 1; i++) {
-    if (edges[i + 1] > viewMinHz && edges[i] < viewMaxHz) {
-      if (i < first) first = i
-      if (i > last) last = i
-    }
-  }
-  if (first > last) return { levels: [], startEdgeHz: viewMinHz, endEdgeHz: viewMaxHz }
-  return {
-    levels: levels.slice(first, last + 1),
-    startEdgeHz: Math.max(edges[first], viewMinHz),
-    endEdgeHz: Math.min(edges[last + 1], viewMaxHz),
-  }
-}
-
 /** One smoothing step across a whole band array (convenience). */
 export function smoothBands(held: number[], target: number[], dt: number): number[] {
   const out = new Array<number>(held.length)

@@ -44,6 +44,11 @@ jobs:
       - name: Test the production growing-file observation adapter
         working-directory: native/StreamFileSupport
         run: swift test
+      - name: Test the equalizer's convolver and audio unit
+        # The audio unit inside a real AVAudioEngine; the C part alone also
+        # runs on Linux.
+        working-directory: native/EqConvolver
+        run: swift test
 
   build-ios:
     name: Build unsigned .ipa

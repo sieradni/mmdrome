@@ -368,7 +368,7 @@
   <div class="relative flex h-full flex-col">
     <ListFrame target={scrollContainer} currentRow={canJumpList && currentArtist ? `[data-artist="${CSS.escape(currentArtist)}"]` : null} rows={visibleGroups} onjump={jumpToCurrent}>
     {#snippet head()}<FilterSortBar noun="artist" count={visibleGroups.length} />{/snippet}
-    <div bind:this={scrollContainer} bind:clientWidth={gridViewportW} class="flex-1 overflow-y-auto overflow-anchor-none pb-24 pt-12"
+    <div bind:this={scrollContainer} bind:clientWidth={gridViewportW} class="flex-1 overflow-y-auto overflow-anchor-none pb-24 pt-12 scroll-pt-12"
          onscroll={gridMachine.onScroll}>
       <div style="height:{gridTopGap}px" aria-hidden="true"></div>
       <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">

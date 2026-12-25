@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { bootSongLibrary } from './thumbflowHelpers'
-import { EQ_SONG, openEqualizerFromSettings } from './eqHelpers'
+import { AUTOEQ, EQ_SONG, bandGains, configLine, openEqualizerFromSettings, pasteConfig, presetSelect } from './eqHelpers'
 
 // The EQ dialogs used to be a second, hand-rolled modal: a `fixed inset-0 z-50`
 // overlay with `role="dialog" aria-modal="true"`. The attribute was untrue in
@@ -11,7 +11,7 @@ import { EQ_SONG, openEqualizerFromSettings } from './eqHelpers'
 //
 // These are the audit's own measurements on the built bundle: after opening a
 // dialog the active element is inside it, no background control can take focus,
-// Tab never escapes, and closing returns focus to the button that opened it.
+// Tab never escapes, and closing returns focus to what opened it.
 
 /** What the audit measured, taken from the live page. */
 async function modalProbe(page: Page) {
@@ -39,13 +39,14 @@ async function modalProbe(page: Page) {
   })
 }
 
-test('the band editor is a real modal: focus enters, the background is inert, focus returns to the trigger', async ({ page }) => {
+test('the line editor is a real modal: focus enters, the background is inert, focus returns to the row', async ({ page }) => {
   await bootSongLibrary(page, EQ_SONG)
   await openEqualizerFromSettings(page)
+  await pasteConfig(page, AUTOEQ)
 
-  const trigger = page.getByRole('button', { name: '1k', exact: true })
-  await trigger.click()
-  await expect(page.getByRole('dialog', { name: 'Band · 1k Hz' })).toBeVisible()
+  const row = configLine(page, 2).locator('[data-eq-edit]')
+  await row.click()
+  await expect(page.getByRole('dialog', { name: 'Peak 105 Hz' })).toBeVisible()
 
   const probe = await modalProbe(page)
   expect(probe.modalDialogs, 'one native modal dialog').toBe(1)
@@ -58,88 +59,79 @@ test('the band editor is a real modal: focus enters, the background is inert, fo
     expect((await modalProbe(page)).focusInside, `focus escaped after ${i + 1} tabs`).toBe(true)
   }
 
-  // Escape closes it and hands focus back to the button that opened it.
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(trigger).toBeFocused()
+  await expect(row).toBeFocused()
 })
 
-test('a graph-dot band editor is a real modal too, and hands focus back to the dot (SVG trigger)', async ({ page }) => {
+test('a point opens the same editor, and gets the focus back (SVG trigger)', async ({ page }) => {
   await bootSongLibrary(page, EQ_SONG)
   await openEqualizerFromSettings(page)
+  await pasteConfig(page, AUTOEQ)
 
-  // The dot is the PRIMARY way into the band editor and it is an SVG
-  // `<g tabindex="0">`, not a button: a pointer tap does not focus it by
-  // itself, and ModalShell's old `instanceof HTMLElement` guard refused to
-  // hand focus back to it — closing the editor dropped focus on <body>.
-  const dot = page.locator('svg g[data-eq-handle][aria-label^="Parametric band 2k Hz"]')
+  // The point is an SVG `<g tabindex="0">`, not a button: a pointer tap does
+  // not focus it by itself, and ModalShell's old `instanceof HTMLElement` guard
+  // refused to hand focus back to it — closing dropped focus on <body>.
+  const dot = page.locator('[data-eq-dot="3"]')
   await dot.click()
-  await expect(page.getByRole('dialog', { name: 'Band · 2k Hz' })).toBeVisible()
-
-  const probe = await modalProbe(page)
-  expect(probe.modalDialogs, 'one native modal dialog').toBe(1)
-  expect(probe.focusInside, 'focus starts inside the dialog').toBe(true)
-  expect(probe.backgroundFocusable, 'no control behind the dialog can take focus').toBe(0)
+  await expect(page.getByRole('dialog', { name: 'Peak 2110 Hz' })).toBeVisible()
+  expect((await modalProbe(page)).focusInside, 'focus starts inside the dialog').toBe(true)
 
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(dot, 'focus returns to the SVG dot that opened it').toBeFocused()
+
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Peak 2110 Hz' })).toBeVisible()
 })
 
-test('the four EQ dialogs still work end to end on the shared shell', async ({ page }) => {
+test('switching away from unsaved changes asks first', async ({ page }) => {
   await bootSongLibrary(page, EQ_SONG)
   await openEqualizerFromSettings(page)
+  const question = page.getByRole('dialog', { name: 'Unsaved changes' })
+  const band = page.locator('[data-eq-band="1000"]')
+  await band.focus()
+  await page.keyboard.press('PageUp')
 
-  // 1. Band editor.
-  await page.getByRole('button', { name: '1k', exact: true }).click()
-  const editor = page.getByRole('dialog', { name: 'Band · 1k Hz' })
-  await editor.getByRole('button', { name: '+6', exact: true }).click()
-  await editor.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByRole('slider', { name: '1k Hz band' })).toHaveAttribute('aria-valuenow', '6')
+  // Keep editing: nothing changes, and the list still shows what is open.
+  await presetSelect(page).selectOption('bass_boost')
+  await expect(question).toContainText('“Flat” has changes that are not saved.')
+  await question.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(presetSelect(page)).toHaveValue('flat')
+  expect((await bandGains(page))[5]).toBe(3)
 
-  // 2. Add band: the dialog's own Add inserts a band and opens its editor.
-  const bandCount = await page.getByRole('slider', { name: /Hz band/ }).count()
-  await page.getByRole('button', { name: '+ Add Band' }).click()
-  await page.getByRole('dialog', { name: 'Add band' }).getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: /^Band ·/ })).toBeVisible()
-  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByRole('slider', { name: /Hz band/ })).toHaveCount(bandCount + 1)
+  // Save first: a new preset, and then the one that was picked.
+  await presetSelect(page).selectOption('bass_boost')
+  await question.getByRole('button', { name: 'Save first' }).click()
+  await expect(page.getByLabel('Name')).toHaveValue('Flat (modified)')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(presetSelect(page)).toHaveValue('bass_boost')
+  await expect(presetSelect(page).locator('option', { hasText: 'Flat (modified)' })).toHaveCount(1)
 
-  // 3. Save.
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  const save = page.getByRole('dialog', { name: 'Save preset' })
-  await save.getByPlaceholder('New preset name…').fill('Modal Probe')
-  await save.getByRole('button', { name: 'Save as New' }).click()
-  await expect(page.locator('[data-eq-preset-select]')).toHaveValue(/^user_/)
-
-  // 4. Unsaved changes: an edit then a preset switch asks first.
-  await page.getByRole('button', { name: '2k', exact: true }).click()
-  await page.getByRole('button', { name: '+3', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
-  await page.locator('[data-eq-preset-select]').selectOption('bass_boost')
-
-  const switchDialog = page.getByRole('dialog', { name: 'Unsaved changes' })
-  await expect(switchDialog).toBeVisible()
-  await switchDialog.getByRole('button', { name: /Keep editing/ }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(
-    page.locator('[data-eq-preset-select]'),
-    'Keep leaves the selection on the edited preset'
-  ).toHaveValue(/^user_/)
+  // Discard: the picked one, and the edit is gone.
+  await band.focus()
+  await page.keyboard.press('PageUp')
+  await presetSelect(page).selectOption('v_shape')
+  await question.getByRole('button', { name: 'Discard and continue' }).click()
+  await expect(presetSelect(page)).toHaveValue('v_shape')
+  await presetSelect(page).selectOption('bass_boost')
+  expect((await bandGains(page))[5]).toBe(0)
 })
 
-test('the import panel is inline, not a dialog, and still applies above the shell rewrite', async ({ page }) => {
+test('a pasted config is unsaved work, and the bands ask before they replace it', async ({ page }) => {
   await bootSongLibrary(page, EQ_SONG)
   await openEqualizerFromSettings(page)
+  await pasteConfig(page, AUTOEQ)
+  await page.getByRole('tab', { name: 'Bands' }).click()
+  await page.getByRole('button', { name: 'Open as config' }).click()
 
-  await page.getByRole('button', { name: 'Import' }).click()
-  await page
-    .getByPlaceholder(/Paste AutoEQ/)
-    .fill('Preamp: -4 dB\nFilter 1: ON PK Fc 1000 Hz Gain 6 dB Q 0.7')
-  await page.getByRole('button', { name: 'Apply' }).click()
+  const question = page.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(question).toContainText('“Pasted config” is not saved.')
+  await question.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(page.getByRole('tab', { name: 'Bands' })).toHaveAttribute('aria-selected', 'true')
 
-  // A clean paste closes the panel; nothing was turned into a dialog.
-  await expect(page.getByRole('button', { name: 'Import' })).toBeVisible()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('slider', { name: '1k Hz band' })).toHaveAttribute('aria-valuenow', '6')
+  await page.getByRole('button', { name: 'Open as config' }).click()
+  await question.getByRole('button', { name: 'Discard and continue' }).click()
+  await expect(page.locator('[data-eq-line]')).toHaveCount(1)
+  await expect(configLine(page, 1)).toContainText('GraphicEQ')
 })

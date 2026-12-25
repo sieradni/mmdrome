@@ -1718,10 +1718,10 @@ import {
             </span>
             <span class="min-w-0 flex-1">
               <span class="block text-base text-primary">Equalizer</span>
-              <span class="block text-sm text-muted">Presets, per-band editing and AutoEQ import — works with nothing playing.</span>
+              <span class="block text-sm text-muted">Ten bands, or an Equalizer APO or AutoEq config. Works with nothing playing.</span>
             </span>
             {#if $eqBypassed}
-              <span class="flex-shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">Bypassed</span>
+              <span class="flex-shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">Off</span>
             {/if}
             <svg class="h-4 w-4 flex-shrink-0 text-muted/60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6" /></svg>
           </button>

@@ -1,20 +1,11 @@
-// Pins the ONE EQ → engine path (eqEngineSync + engineFacade.applyEq) against
-// the REAL store and the REAL web engine's recorded config — not a mock of the
-// thing under test. The 2026-10 audit's worst defect lived here: a preset
-// switch moved the sliders and the session but never reached the audio (on
-// iOS, only at relaunch — the native push ran at boot only). These cases drive
-// applyPreset / editWorkingEq / resetWorkingEq / deleteUserPreset / bypass and
-// read `audioManager.getEngineDebugState()` — the config the engine would
-// actually run — after each transition.
+// Pins the ONE path from the equalizer's settings to the engine (eqEngineSync +
+// engineFacade.applyEq) against the REAL store. The 2026-10 audit's worst
+// defect lived here: a preset switch moved the sliders and never reached the
+// audio. After each change these cases take what the web engine was asked to
+// play and measure its response.
 //
-// The web AudioManager records `_eqFilterConfigs`, `_eqPreampDb` and
-// `_eqBypassed` BEFORE it needs a live AudioContext, so a Node test sees the
-// same values the browser's graph was built from.
-//
-// The native half of `applyEq` is the same subscription calling the same
-// projection and then ONE bridge snapshot; its band cap and curve
-// approximation are pinned in eqEffective.test.ts, and the bridge itself needs
-// a device (the plugin is not implemented in Node).
+// The fade between two responses is pinned in webEqNode.test.ts, and the sound
+// in a browser in tests/e2e/eqengine.spec.ts.
 
 import './stub-audio-worklet-node'
 import { test } from 'node:test'
@@ -22,184 +13,132 @@ import assert from 'node:assert/strict'
 import { get } from 'svelte/store'
 import { db } from '../src/lib/db'
 import { audioManager } from '../src/lib/audioManager'
-import {
-  applyPreset,
-  cancelPendingWorkingCommit,
-  deleteUserPreset,
-  editWorkingEq,
-  eqBypassed,
-  initEqStore,
-  resetWorkingEq,
-  userPresets,
-  workingEq,
-} from '../src/lib/eq/eqStore'
 import { startEqEngineSync } from '../src/lib/eq/eqEngineSync'
-import { startSession } from '../src/lib/eq/eqSession'
-import { BUILTIN_PRESETS } from '../src/lib/eq/builtInPresets'
-import type { EqFilterConfig, EqPreset } from '../src/lib/eq/eqTypes'
+import { BAND_FREQUENCIES } from '../src/lib/eq/eqBands'
+import type { EqImpulse } from '../src/lib/eq/eqCompile'
+import { BUILTIN_PRESETS, FLAT_PRESET, textConfig } from '../src/lib/eq/eqModel'
+import { NEW_SESSION } from '../src/lib/eq/eqSession'
+import { describeImpulse } from '../src/lib/eq/eqSound'
+import {
+  applyEq,
+  deleteEqPreset,
+  editEq,
+  eqBypassed,
+  eqHeadroom,
+  eqSession,
+  flushEqSession,
+  openEqMode,
+  resetEq,
+  savedPresets,
+  saveEqAs,
+} from '../src/lib/eq/eqStore'
 
-// Dexie is patched once per table prototype (the shape eqStore.test.ts uses):
-// a `put`/`get`/`delete` map, and the preset scan's filter().toArray().
-const rows = new Map<string, unknown>()
-Object.getPrototypeOf(db.userSettings).get = (async function (this: { name: string }, key: string) {
-  if (this.name === 'playQueue') return undefined
-  const value = rows.get(key)
-  return value === undefined ? undefined : { key, value }
-}) as never
-Object.getPrototypeOf(db.userSettings).put = (async (entry: { key: string; value: unknown }) => {
-  rows.set(entry.key, entry.value)
-}) as never
-Object.getPrototypeOf(db.userSettings).delete = (async (key: string) => {
-  rows.delete(key)
-}) as never
-Object.getPrototypeOf(db.userSettings).filter = (() => ({ toArray: async () => [] })) as never
+const table = Object.getPrototypeOf(db.userSettings)
+table.put = async () => {}
+table.delete = async () => {}
 
-interface EngineEq {
-  bands: EqFilterConfig[]
-  preampDb: number
-  bypassed: boolean
-  convolver: boolean
+/** What the engine was asked to play, and how many times it was asked. */
+let make: (sampleRate: number) => EqImpulse | null = () => null
+let asked = 0
+audioManager.setEq = (next) => {
+  make = next
+  asked++
+}
+const played = () => describeImpulse(make(48000))
+
+function assertPlays(levels: number[], note?: string): void {
+  const now = played()
+  assert.ok(now.on, note)
+  BAND_FREQUENCIES.forEach((f, i) => {
+    assert.ok(Math.abs(now.left[i] - levels[i]) < 0.1, `${note ?? ''} ${f} Hz: ${now.left[i]}, not ${levels[i]}`)
+  })
 }
 
-/** The engine's OWN record of what it applies (the e2e reads the same fields
- *  off the debug dump — one vocabulary for unit and browser). */
-function engineEq(): EngineEq {
-  const state = audioManager.getEngineDebugState() as unknown as {
-    eqBands: EqFilterConfig[]
-    eqPreampDb: number
-    eqBypassed: boolean
-    convolverActive: boolean
-  }
-  return {
-    bands: state.eqBands,
-    preampDb: state.eqPreampDb,
-    bypassed: state.eqBypassed,
-    convolver: state.convolverActive,
-  }
-}
+const [, BASS, TREBLE] = BUILTIN_PRESETS
+/** Headroom takes the 6 dB both presets raise. */
+const lowered = (gains: number[]) => gains.map((g) => g - 6)
+const LOUDER = textConfig('', 'Pasted config', 'Preamp: -4 dB\n')
+const everywhere = (db: number) => BAND_FREQUENCIES.map(() => db)
 
-const gains = (): number[] => engineEq().bands.map((b) => b.gain)
-const freqs = (): number[] => engineEq().bands.map((b) => b.frequency)
-
-/** A fresh flat session + a started sync, torn down by the caller. */
-function bootEq(): () => void {
-  cancelPendingWorkingCommit()
-  userPresets.set([])
+/** A flat session and a started sync, for one test. */
+function boot(): () => void {
+  flushEqSession()
+  savedPresets.set([])
   eqBypassed.set(false)
-  workingEq.set(startSession(BUILTIN_PRESETS[0]))
+  eqHeadroom.set(true)
+  eqSession.set(NEW_SESSION)
   return startEqEngineSync()
 }
 
-const FLAT = BUILTIN_PRESETS[0]
-const IMPORTED: EqPreset = {
-  id: 'imported',
-  name: 'Imported',
-  mode: 'parametric',
-  preampDb: -5,
-  filters: [
-    { type: 'peaking', frequency: 500, gain: 4, q: 1, enabled: true },
-    { type: 'peaking', frequency: 4000, gain: -6, q: 1, enabled: true },
-  ],
-}
-
-test('a preset switch reaches the engine (the audit defect)', async (t) => {
-  const stop = bootEq()
-  t.after(stop)
-  assert.deepEqual(gains(), FLAT.filters.map(() => 0), 'boot pushed the restored session')
-
-  await applyPreset('bass_boost')
-  const bass = BUILTIN_PRESETS.find((p) => p.id === 'bass_boost')!
-  assert.deepEqual(gains(), bass.filters.map((f) => f.gain), 'the switched preset is what the engine holds')
-  assert.equal(engineEq().preampDb, bass.preampDb, 'its preamp too')
-
-  // And the switch back, from a different band set than the previous push.
-  await applyPreset('v_shape')
-  const v = BUILTIN_PRESETS.find((p) => p.id === 'v_shape')!
-  assert.deepEqual(gains(), v.filters.map((f) => f.gain))
-  assert.equal(engineEq().preampDb, v.preampDb)
+test('the restored setting reaches the engine at the start', (t) => {
+  flushEqSession()
+  eqHeadroom.set(true)
+  eqSession.set({ ...NEW_SESSION, bands: { base: BASS, state: BASS } })
+  t.after(startEqEngineSync())
+  assertPlays(lowered(BASS.gains))
 })
 
-test('a dirty edit lands live (no chain rebuild) and in the engine config', async (t) => {
-  const stop = bootEq()
-  t.after(stop)
-  await applyPreset('bass_boost')
-  const rebuilds = t.mock.method(audioManager, 'applyFiltersConfig')
-
-  editWorkingEq((st) => {
-    st.filters[2].gain = 5
-    st.preampDb = -1
-    return st
-  })
-
-  assert.equal(engineEq().bands[2].gain, 5, 'the engine band moved')
-  assert.equal(engineEq().preampDb, -1, 'preamp is live too')
-  assert.equal(rebuilds.mock.callCount(), 0, 'a gain edit never re-materializes the chain')
+test('a preset switch reaches the engine', (t) => {
+  t.after(boot())
+  assert.deepEqual(played(), { on: false }, 'a flat setting needs no equalizer')
+  void applyEq(BASS)
+  assertPlays(lowered(BASS.gains))
+  void applyEq(TREBLE)
+  assertPlays(lowered(TREBLE.gains))
 })
 
-test('an import over a clean session reaches the engine, curve stack included', async (t) => {
-  const stop = bootEq()
-  t.after(stop)
-  const rebuilds = t.mock.method(audioManager, 'applyFiltersConfig')
-
-  await resetWorkingEq(IMPORTED)
-  assert.deepEqual(freqs(), [500, 4000])
-  assert.deepEqual(gains(), [4, -6])
-  assert.equal(engineEq().preampDb, -5)
-  assert.equal(rebuilds.mock.callCount(), 1, 'a new band set re-materializes the chain')
-
-  const curve: EqPreset = {
-    ...IMPORTED,
-    mode: 'graphic',
-    graphicEqCurves: [[{ frequency: 30, gainDb: 6 }, { frequency: 20000, gainDb: -6 }]],
-  }
-  await resetWorkingEq(curve)
-  assert.equal(engineEq().convolver, true, 'the imported curve is the sound')
-  assert.equal(engineEq().preampDb, -5)
+test('an edit and its reset reach the engine at once', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  void editEq({ ...BASS, gains: everywhere(-3) })
+  assertPlays(everywhere(-3))
+  void resetEq()
+  assertPlays(lowered(BASS.gains))
 })
 
-test('Reset All and deleting the active preset both reach the engine', async (t) => {
-  const stop = bootEq()
-  t.after(stop)
-
-  await resetWorkingEq(IMPORTED)
-  await resetWorkingEq(FLAT)
-  assert.deepEqual(gains(), FLAT.filters.map(() => 0), 'Reset All is what the engine holds')
-  assert.equal(engineEq().preampDb, 0)
-
-  // A user preset that is the active selection, then deleted.
-  const mine: EqPreset = { ...IMPORTED, id: 'user_mine', name: 'Mine' }
-  userPresets.set([mine])
-  await applyPreset('user_mine')
-  assert.deepEqual(gains(), [4, -6])
-
-  await deleteUserPreset('user_mine')
-  assert.equal(get(workingEq).base.id, 'flat', 'the session fell back to flat')
-  assert.deepEqual(gains(), FLAT.filters.map(() => 0), 'and so did the engine')
-  assert.equal(engineEq().preampDb, 0)
+test('the open mode is the one that is heard', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  void applyEq(LOUDER)
+  assertPlays(everywhere(-4))
+  void openEqMode('bands')
+  assertPlays(lowered(BASS.gains))
+  void openEqMode('config')
+  assertPlays(everywhere(-4))
 })
 
-test('bypass is inert in what applies: preamp 0, and every band still defined', async (t) => {
-  const stop = bootEq()
-  t.after(stop)
-  await applyPreset('bass_boost')
-  const preamp = BUILTIN_PRESETS.find((p) => p.id === 'bass_boost')!.preampDb
+test('deleting the open preset reaches the engine', async (t) => {
+  t.after(boot())
+  void applyEq(LOUDER)
+  await saveEqAs('config', 'Mine')
+  assertPlays(everywhere(-4))
+  await deleteEqPreset(get(savedPresets)[0].id)
+  assert.deepEqual(played(), { on: false })
+})
 
+test('the switch takes the whole equalizer out, headroom only its own part', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
   eqBypassed.set(true)
-  assert.equal(engineEq().bypassed, true)
-  assert.equal(engineEq().preampDb, 0, 'a bypassed EQ applies no preamp')
-
+  assert.deepEqual(played(), { on: false })
   eqBypassed.set(false)
-  assert.equal(engineEq().bypassed, false)
-  assert.equal(engineEq().preampDb, preamp, 'un-bypassing restores it')
+  assertPlays(lowered(BASS.gains))
+  eqHeadroom.set(false)
+  assertPlays(BASS.gains)
 })
 
-test('the sync survives an EQ store that never boots (no restored session)', async (t) => {
-  // initEqStore on empty rows resolves the flat fallback; the boot push still
-  // happens, so a first-run app has an engine config rather than silence.
-  rows.clear()
-  const stop = bootEq()
-  t.after(stop)
-  await initEqStore()
-  assert.equal(get(workingEq).base.id, FLAT.id)
-  assert.deepEqual(gains(), FLAT.filters.map(() => 0))
+test('a new name for the same setting leaves the engine alone', async (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  const before = asked
+  await saveEqAs('bands', 'Copy')
+  void applyEq(BASS)
+  assert.equal(asked, before)
+})
+
+test('a flat setting takes the equalizer out again', (t) => {
+  t.after(boot())
+  void applyEq(BASS)
+  void applyEq(FLAT_PRESET)
+  assert.deepEqual(played(), { on: false })
 })

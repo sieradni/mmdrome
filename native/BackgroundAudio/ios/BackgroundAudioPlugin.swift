@@ -29,7 +29,6 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setTapeMode", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSnapTolerance", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setReplayGainMode", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "setPreampDb", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setMasterVolume", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setCrossfade", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setAudioMixing", returnType: CAPPluginReturnPromise),
@@ -328,6 +327,9 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self?.notifyListeners("engineRecovered", data: ["unavailable": false])
             self?.refreshNowPlaying()
         }
+        engine.onEqSampleRateChanged = { [weak self] sampleRate in
+            self?.notifyListeners("eqSampleRate", data: ["sampleRate": sampleRate])
+        }
         engine.onSleepTimerFired = { [weak self] in
             self?.notifyListeners("sleepTimerFired", data: [:])
             self?.notifyPlaybackState()
@@ -543,15 +545,6 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    @objc func setPreampDb(_ call: CAPPluginCall) {
-        let db = call.getDouble("db", 0)
-        performOnMain { [weak self] in
-            guard let self else { call.resolve(); return }
-            self.engine.setPreampDb(db)
-            call.resolve()
-        }
-    }
-
     @objc func setMasterVolume(_ call: CAPPluginCall) {
         let volume = call.getDouble("volume", 1)
         performOnMain { [weak self] in
@@ -619,14 +612,15 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The equalizer as impulse responses, one for each sample rate the engine
+    /// may run at. None leaves the sound as it is. Answers with the rate in use.
     @objc func setEq(_ call: CAPPluginCall) {
-        let raw = call.getArray("filters", [])
-        let filters = raw.compactMap { $0 as? JSObject }.map { NativeFilterConfig(from: $0) }
-        let bypassed = call.getBool("bypassed", false)
+        let responses = call.getArray("responses", []).compactMap { $0 as? JSObject }.compactMap {
+            EqResponse(sampleRate: $0["sampleRate"] as? Double, paths: $0["paths"] as? Int, base64: $0["data"] as? String)
+        }
         performOnMain { [weak self] in
             guard let self else { call.resolve(); return }
-            self.engine.applyFilters(filters, bypassed: bypassed)
-            call.resolve()
+            call.resolve(["sampleRate": self.engine.setEq(responses)])
         }
     }
 

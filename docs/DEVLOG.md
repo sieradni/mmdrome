@@ -3140,6 +3140,21 @@ A reload still starts at Songs. Restoring a deeper screen would reopen a player 
 - `deploy-web.mjs` now publishes `.nojekyll`. `verify-surfaces.mjs`, the last gate of a release, now also asks the live site for every file in the worker's own list (`missingShellFiles`) and fails naming the ones that are missing.
 - The iOS app has no service worker and was not affected.
 
+## 2026-12-24 — The equalizer has two modes and one engine
+
+The old equalizer was one editor for two jobs, on four engines that did not agree. An imported Equalizer APO file lost filters: one with 15 peaks and a `GraphicEQ` line played up to 8 dB off. iOS stopped at 24 bands and had no curves. The ten sliders overlapped, so +5 dB on the screen was +9.9 dB in the ear. The [plan](plans/2026-12-23-equalizer-two-modes.md) has the design; the rules are G1–G13 and E14.
+
+- **Bands** is ten sliders and the line through them. **Config** is an Equalizer APO config, kept as text: paste or pick it, switch lines, drag points. Every command works that can be expressed as an impulse response, `If`, `Eval` and `Convolution` included.
+- **One TypeScript compiler makes one impulse response, and the engines only play it.** That is why web and iOS cannot differ in what a config means. A bank of biquads would have been cheaper on the processor but would have needed a second implementation of every filter in Swift, and that is where the old differences came from.
+- iOS has no zero-latency convolver to use, so `native/EqConvolver` is our own, in C, in our own audio unit. The usual response costs about 1 % of a desktop core and the longest one allowed (2.5 s, both sides mixed) about 7 %.
+- Compared with what Equalizer APO itself renders, the worst difference is 0.27 dB, from 20 Hz to 20 kHz.
+- **`ConvolverNode` starts empty.** Fading to a new one at once made narrow bass filters sag on every change, so a new one plays unheard until it has built up.
+- **A long impulse response made dragging slow**, 130 ms for each step with a file of 2 s. Order does not matter for linear steps, so the filters now run over the file itself instead of being convolved with it, and the curve of a file is measured once. It takes 20 ms.
+- Making the Fourier transform work in blocks that fit the cache was measured as well. It gained a fifth and was left out.
+- Built-in presets keep their numbers and sound milder, because the bands no longer add up. Saved presets become configs that sound as before. Files imported earlier were already changed on import and have to be imported again.
+
+Not measured: Safari's `ConvolverNode`, which has no test host here.
+
 ## 2026-12-25 — Interface pass: first run, empty states, album pages, small targets
 
 Found by photographing every screen at 320, 390 and 1280 px before changing anything. The visual identity is unchanged.
@@ -3196,3 +3211,4 @@ The maintainer wanted two things back that the third pass had taken away (pitche
 - **Sleep**: a field for any number of minutes under the lengths.
 - **Fills**: `surface-raised` #333 to #2a2a2a (1.46:1 on black), `surface-hover` #1e1e1e to #1c1c1c.
 - Not checked on an iPhone or in Safari; the `setSnapTolerance(0)` call only runs there.
+- **Found in review**: the jump buttons lay over the selection bar in Songs, because the bar came before `ListFrame` in the page. And the browser scrolled a focused row to the top of the scroller, under the head; the scrollers now reserve that height (`scroll-pt-*`). Both are in `listscroll.spec.ts`.
