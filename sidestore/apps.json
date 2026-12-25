@@ -27,7 +27,8 @@
           "date": "2026-12-25T10:19:08.563Z",
           "localizedDescription": "The app has been redesigned throughout. Lyrics open again; the button had been missing. In Songs, Albums and Artists, Filter and Sort sit in one row that makes way while you scroll down. The queue has a clearer bar, and one Clear button that says how many songs each choice removes. Pitch counts in semitones with fine tuning in cents, and speeds have presets. The sleep timer takes a preset, any number of minutes, or the end of the song. A filter or a sort can be sent to the auto queue on its own, with Undo. Buttons are larger and easier to see, removing all downloads asks first, and a first start shows how to connect your server.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.15.0/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5352812
         },
         {
           "version": "1.14.0",
