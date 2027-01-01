@@ -653,6 +653,18 @@ export function setBooleanClause(rules: FilterRuleSet, id: string, value: boolea
   return { ...rules, clauses }
 }
 
+/** Whether the list is narrowed to downloaded songs. */
+export function downloadedOnly(rules: Pick<FilterRuleSet, 'clauses'>): boolean {
+  return rules.clauses.some((c) => c.kind === 'boolean' && c.field === 'offline' && c.value)
+}
+
+/** The one-press form of the "Available offline" clause. An "exclude" clause is
+ *  replaced: two clauses for one field cannot both hold. */
+export function toggleDownloadedOnly(rules: FilterRuleSet): FilterRuleSet {
+  const rest = { ...rules, clauses: rules.clauses.filter((c) => c.field !== 'offline') }
+  return downloadedOnly(rules) ? rest : addFilterClause(rest, 'offline')
+}
+
 /** Empty everything — the Clear-all control and a fresh "no filters" state. */
 export function clearFilterRuleSet(): FilterRuleSet {
   return emptyFilterRuleSet()

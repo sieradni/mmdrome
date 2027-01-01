@@ -26,6 +26,7 @@ import {
   trackIdFromOfflineCacheKey,
   trackIdFromStreamCacheKey,
   reconcileOfflineRows,
+  reconcileStoredFiles,
   OFFLINE_AUTO_RETRY_MAX_ATTEMPTS,
   FALLBACK_TRACK_BYTES,
   type DownloadPlan,
@@ -329,4 +330,24 @@ test('planLocalCacheProbe dedupes downloads first and ignores unrelated keys', (
     ],
   })
   assert.deepEqual(ids, ['navidrome-s1', 'navidrome-s2', 'navidrome-s3'])
+})
+
+test('the device listing settles rows both ways: a lost file fails, a found one is ready again', () => {
+  const rows = [
+    row('kept'),
+    row('lost'),
+    row('found', { state: 'failed', attempts: 2, lastError: 'gone', bytes: undefined }),
+    row('broken', { state: 'failed', attempts: 1, lastError: 'HTTP 500' }),
+    row('waiting', { state: 'queued' }),
+    row('foreign', { state: 'stale' }),
+  ]
+  const changed = reconcileStoredFiles(rows, [
+    { trackId: 'kept', bytes: 1000 },
+    { trackId: 'found', bytes: 4321 },
+    { trackId: 'foreign', bytes: 1 },
+  ])
+  assert.deepEqual(changed.map((r) => [r.trackId, r.state]), [['lost', 'failed'], ['found', 'ready']])
+  assert.equal(changed[1].bytes, 4321)
+  assert.equal(changed[1].attempts, 0)
+  assert.equal(changed[1].lastError, undefined)
 })

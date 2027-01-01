@@ -1669,7 +1669,9 @@ final class TrackFileLoader {
         state.storedBytes(forFileAt: url)
     }
 
-    func prefetch(_ track: NativeTrack, completion: @escaping (URL?, Error?) -> Void) {
+    /// `rawOnly`: a download wants the original file, so a cached transcode is no
+    /// answer for it.
+    func prefetch(_ track: NativeTrack, rawOnly: Bool = false, completion: @escaping (URL?, Error?) -> Void) {
         // CONSUME THE FRESH-CONNECTION DEMAND UP FRONT (2026-10-04, workstream
         // B). The engine sets it before a retry; the returns BELOW (a cache
         // hit, an in-flight chain, a live writer) never issue an attempt. The
@@ -1703,7 +1705,8 @@ final class TrackFileLoader {
         // the start gate, the probe and `localURL` ask. No size, variant or
         // truncation test lives here (2026-12-12i) — that duplication is how a
         // probe came to promise files this path then deleted.
-        if let hit = servableFile(forTrackId: track.trackId, announcedBytes: track.size) {
+        if let hit = servableFile(forTrackId: track.trackId, announcedBytes: track.size),
+           !rawOnly || (hit.variant ?? .raw) == .raw {
             deliver(hit.url, nil)
             return
         }
@@ -2362,6 +2365,7 @@ final class TrackFileLoader {
     func setPinnedTrackIds(_ ids: [String]) {
         pinnedTrackIds = Set(OfflinePolicy.normalizedPins(ids))
         UserDefaults.standard.set(Array(pinnedTrackIds), forKey: Self.pinnedDefaultsKey)
+        adoptPinnedDownloads()
     }
 
     private static func offlineDirectory() -> URL {
@@ -2379,10 +2383,41 @@ final class TrackFileLoader {
         Self.offlineDirectory().appendingPathComponent("manifest.json")
     }
 
+    /// The file name of a download. It follows from the track id alone, so a
+    /// download can be found again when the manifest lost its row.
+    private static func offlineFileName(_ trackId: String) -> String {
+        StableID.fnv1a64(transcodeCacheKey(trackId: trackId, variant: .raw)).description
+    }
+
     private func loadOfflineManifest() {
-        guard let data = try? Data(contentsOf: manifestURL()) else { return }
-        guard let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return }
-        offlineFiles = decoded
+        let url = manifestURL()
+        let exists = FileManager.default.fileExists(atPath: url.path)
+        switch PreloadIndex.decode(exists: exists, data: exists ? try? Data(contentsOf: url) : nil) {
+        case .empty: break
+        case .rows(let rows): offlineFiles = rows
+        case .unreadable:
+            // Reading this as "no downloads" let the next save write the loss
+            // down for good. The files are still there: the pins name them.
+            event(.danger, "offline manifest unreadable — finding downloads by their pins")
+        }
+        adoptPinnedDownloads()
+    }
+
+    /// Put a pinned track back into the manifest when its file exists. A file
+    /// only ever lands in this directory complete (`promoteToOffline` moves it).
+    private func adoptPinnedDownloads() {
+        let directory = Self.offlineDirectory()
+        var found = 0
+        for trackId in pinnedTrackIds where offlineFiles[trackId] == nil {
+            let name = Self.offlineFileName(trackId)
+            guard let size = fileBytes(directory.appendingPathComponent(name)),
+                  size >= PreloadIndex.minimumAudioBytes else { continue }
+            offlineFiles[trackId] = name
+            found += 1
+        }
+        guard found > 0 else { return }
+        event(.info, "offline: \(found) download(s) found again by their pins")
+        saveOfflineManifest()
     }
 
     private func saveOfflineManifest() {
@@ -2482,10 +2517,13 @@ final class TrackFileLoader {
     @discardableResult
     func promoteToOffline(trackId: String) -> Int? {
         if let existing = offlineURL(forTrackId: trackId) { return fileBytes(existing) }
-        guard let source = servableFile(forTrackId: trackId, announcedBytes: nil)?.url else { return nil }
-        guard source.isFileURL else { return nil }
+        // RAW bytes only. A transcode stored as the download is judged as a raw
+        // file from then on, found too small, and deleted.
+        guard let source = state.cache[transcodeCacheKey(trackId: trackId, variant: .raw)],
+              source.isFileURL,
+              let size = fileBytes(source), size >= PreloadIndex.minimumAudioBytes else { return nil }
         let destination = Self.offlineDirectory()
-            .appendingPathComponent(StableID.fnv1a64(transcodeCacheKey(trackId: trackId, variant: .raw)).description)
+            .appendingPathComponent(Self.offlineFileName(trackId))
         do {
             if FileManager.default.fileExists(atPath: destination.path) {
                 try FileManager.default.removeItem(at: destination)
@@ -2506,7 +2544,9 @@ final class TrackFileLoader {
     }
 
     func removeOffline(_ trackId: String) {
-        guard let name = offlineFiles.removeValue(forKey: trackId) else { return }
+        // Also without a manifest row: a file left behind would come back as a
+        // download the next time the track is pinned.
+        let name = offlineFiles.removeValue(forKey: trackId) ?? Self.offlineFileName(trackId)
         let url = Self.offlineDirectory().appendingPathComponent(name)
         try? FileManager.default.removeItem(at: url)
         saveOfflineManifest()
@@ -2571,7 +2611,7 @@ final class TrackFileLoader {
                 userInfo: [NSLocalizedDescriptionKey: "Invalid download request"]))
             return
         }
-        prefetch(track, completion: completion)
+        prefetch(track, rawOnly: true, completion: completion)
     }
 
     private static func destinationURL(for track: NativeTrack, variant: TrackVariant) -> URL {

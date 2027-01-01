@@ -27,7 +27,7 @@
  * saved, so it must never look like a download.
  */
 
-import { derived, writable } from 'svelte/store'
+import { derived, get, writable } from 'svelte/store'
 import { offlineAvailableIds } from '../stores/offlineDownloads'
 import { preloadEntries } from '../stores/loadStatus'
 
@@ -46,6 +46,19 @@ export function forgetProbedOfflineId(trackId: string): void {
     const next = new Set(current)
     next.delete(trackId)
     return next
+  })
+}
+
+/**
+ * The device LISTED these durable files (the download reconcile): the same kind
+ * of evidence as the boot probe, and newer. It never turns an unknown probe
+ * into a known one, and it never clears a disproof.
+ */
+export function adoptStoredDownloads(trackIds: readonly string[]): void {
+  probedOfflineIds.update((current) => {
+    if (current === null) return current
+    const missing = trackIds.filter((id) => !current.has(id))
+    return missing.length === 0 ? current : new Set([...current, ...missing])
   })
 }
 
@@ -95,8 +108,11 @@ export function proveLocalPlayability(trackId: string): void {
  * the transcode sweep) or marks it dead, that boot evidence is stale and a
  * press would be attempted against a URL with nothing behind it. A `fetching`
  * entry KEEPS its claim — the bytes may still be there while a re-fetch
- * overwrites them, and a false refusal is the worse error. A ready download is
- * never affected: it stays playable through `offlineAvailableIds`.
+ * overwrites them, and a false refusal is the worse error.
+ *
+ * A `ready` download KEEPS its claim: its bytes are a second, durable copy that
+ * no eviction touches. Dropping it here made every downloaded song that had
+ * once been preloaded read as "needs a connection" for the rest of the session.
  */
 let probedCached: ReadonlySet<string> = new Set()
 preloadEntries.subscribe(($entries) => {
@@ -104,7 +120,9 @@ preloadEntries.subscribe(($entries) => {
   for (const [trackId, entry] of Object.entries($entries)) {
     if (entry.state === 'cached') now.add(trackId)
   }
+  const downloads = get(offlineAvailableIds)
   for (const trackId of probedCached) {
+    if (downloads.has(trackId)) continue
     const entry = $entries[trackId]
     if (!entry || entry.state === 'dead') forgetProbedOfflineId(trackId)
   }

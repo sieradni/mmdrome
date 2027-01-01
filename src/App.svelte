@@ -21,7 +21,7 @@
   import { scrobbleFlushEngine } from './lib/scrobbleFlush'
   import { playbackManager } from './lib/playbackManager'
   import { audioManager } from './lib/audioManager'
-  import { initNetworkMode, effectiveLowData } from './lib/networkMode'
+  import { confirmedOffline, initNetworkMode, effectiveLowData } from './lib/networkMode'
   import { ensureFormatProbe } from './lib/formatProbe'
   import { installGlobalDebugCatches } from './lib/debugLog'
   import { get } from 'svelte/store'
@@ -35,7 +35,8 @@
   import EQView from './views/EQView.svelte'
   import DetailView from './views/DetailView.svelte'
   import DownloadsView from './views/DownloadsView.svelte'
-  import { offlineNotice, offlineStats } from './stores/offlineDownloads'
+  import { offlineNotice } from './stores/offlineDownloads'
+  import { playableOfflineIds } from './lib/offlineAvailability'
   import { applyOfflineQueueFloorAtBoot, initOfflineDownloads, primeOfflineAvailability } from './lib/offlineManager'
   import { initServerFeedbackFlush } from './lib/serverFeedbackFlush'
   import LazyThumb from './components/LazyThumb.svelte'
@@ -148,41 +149,45 @@
     }
   }
 
+  /** Ask the server for the library. Nothing else of the start is repeated, so
+   *  it can run again when the connection returns. Never rejects. */
+  async function connectLibrary(): Promise<void> {
+    const s = $settings
+    setCachedConfig({ baseUrl: s.navidromeUrl!, username: s.navidromeUser!, password: s.navidromePassword! })
+    navidromeConnection.set({ connected: false, checking: true })
+    navidromeLoadStatus.set({ loading: true, loaded: 0, failed: 0 })
+    try {
+      // Shared pipeline: connect → library + metadata seeding → server
+      // lastScan → automatic incremental WebDAV scan when configured.
+      const result = await loadLibraryFromNavidrome()
+      navidromeConnection.set({ ...result.connection, checking: false })
+      navidromeLoadStatus.set({
+        loading: false,
+        loaded: result.loadResult.loaded,
+        failed: result.loadResult.failed,
+        error: result.loadResult.error,
+        cached: result.loadResult.cached,
+        cancelled: result.loadResult.cancelled,
+        failure: result.loadResult.failure,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      navidromeConnection.set({ connected: false, error: msg, checking: false })
+      navidromeLoadStatus.set({ loading: false, loaded: 0, failed: 0, error: msg })
+    }
+    // Codec capability probe for the chosen transcode format, using a real
+    // song id — a fake one would 404 and read as a decode failure. Verdicts
+    // persist; a failed probe falls back to mp3 and says so in Settings.
+    const probeTrack = $library.find((t) => t.trackId.startsWith('navidrome-'))
+    if (probeTrack) {
+      void ensureFormatProbe($settings.transcodeFormat ?? 'opus', probeTrack.trackId.replace(/^navidrome-/, '')).catch(() => {})
+    }
+  }
+
   /** Ask the server for the current library, then start the background work
    *  that must see its answer. Never rejects. */
   async function refreshLibraryAtBoot(configured: boolean): Promise<void> {
-    if (configured) {
-      const s = $settings
-      setCachedConfig({ baseUrl: s.navidromeUrl!, username: s.navidromeUser!, password: s.navidromePassword! })
-      navidromeConnection.set({ connected: false, checking: true })
-      navidromeLoadStatus.set({ loading: true, loaded: 0, failed: 0 })
-      try {
-        // Shared pipeline: connect → library + metadata seeding → server
-        // lastScan → automatic incremental WebDAV scan when configured.
-        const result = await loadLibraryFromNavidrome()
-        navidromeConnection.set({ ...result.connection, checking: false })
-        navidromeLoadStatus.set({
-          loading: false,
-          loaded: result.loadResult.loaded,
-          failed: result.loadResult.failed,
-          error: result.loadResult.error,
-          cached: result.loadResult.cached,
-          cancelled: result.loadResult.cancelled,
-          failure: result.loadResult.failure,
-        })
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        navidromeConnection.set({ connected: false, error: msg, checking: false })
-        navidromeLoadStatus.set({ loading: false, loaded: 0, failed: 0, error: msg })
-      }
-      // Codec capability probe for the chosen transcode format, using a real
-      // song id — a fake one would 404 and read as a decode failure. Verdicts
-      // persist; a failed probe falls back to mp3 and says so in Settings.
-      const probeTrack = $library.find((t) => t.trackId.startsWith('navidrome-'))
-      if (probeTrack) {
-        void ensureFormatProbe($settings.transcodeFormat ?? 'opus', probeTrack.trackId.replace(/^navidrome-/, '')).catch(() => {})
-      }
-    }
+    if (configured) await connectLibrary()
 
     // Restore the tag-evidence cache. Online reconnect scans already own the
     // lifecycle; the helper waits for that scan/tail and deduplicates through
@@ -288,8 +293,25 @@
       console.warn('[sync] could not read the saved library:', err)
       return false
     })
+    let wasOffline = get(confirmedOffline)
     const refreshed = refreshLibraryAtBoot(configured)
     if (!saved) await refreshed
+
+    // The connection is back: a start without one showed the saved library, so
+    // ask the server now instead of at the next launch.
+    // It waits for a load that is still running: one that began without a
+    // connection fails after the connection is back.
+    let asking: Promise<void> = refreshed
+    confirmedOffline.subscribe((offline) => {
+      const returned = wasOffline && !offline
+      wasOffline = offline
+      if (!returned) return
+      asking = asking.then(async () => {
+        const s = $settings
+        if ($navidromeConnection.connected || $navidromeLoadStatus.loading) return
+        if (s.navidromeUrl && s.navidromeUser && s.navidromePassword) await connectLibrary()
+      })
+    })
 
     await playbackManager.init()
 
@@ -500,6 +522,13 @@
         }
   )
 
+  /** Songs on screen that play with no network. Counted only when it is shown. */
+  let offlinePlayableCount = $derived(
+    $confirmedOffline || !$navidromeConnection.connected
+      ? $library.reduce((n, track) => n + ($playableOfflineIds.has(track.trackId) ? 1 : 0), 0)
+      : 0
+  )
+
   let activityStatus = $derived(
     deriveActivityStatus({
       navChecking: $navidromeConnection.checking,
@@ -519,9 +548,16 @@
       pushActive: $pushState.active,
       pushDone: $pushState.done,
       pushTotal: $pushState.total,
-      offlineCount: $offlineStats.count,
+      deviceOffline: $confirmedOffline,
+      offlineCount: offlinePlayableCount,
     })
   )
+
+  function openActivity() {
+    const target = activityStatus?.targetTab
+    if (target === 'downloads') navigate.to({ at: 'downloads' })
+    else if (target) goTo.settings(target)
+  }
 
   const sheetLabels = { trackOptions: 'Options', pitchSpeed: 'Pitch and speed', eq: 'Equalizer', detail: 'Track details' }
 
@@ -588,7 +624,7 @@
           <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
         </button>
       </div>
-      <ActivityStrip status={activityStatus} onclick={() => { if (activityStatus) goTo.settings(activityStatus.targetTab) }} />
+      <ActivityStrip status={activityStatus} onclick={openActivity} />
     </header>
   {/if}
 

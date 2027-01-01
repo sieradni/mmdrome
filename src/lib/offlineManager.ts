@@ -38,11 +38,12 @@ import {
   planOfflineQueueFloor,
   planResumeFailed,
   reconcileOfflineRows,
+  reconcileStoredFiles,
 } from './offline/offlineCore'
 import { webDownloadExecutor } from './offline/webDownloadExecutor'
 import { nativeDownloadExecutor } from './offline/nativeDownloadExecutor'
 import { isCellularNow, isConfirmedOffline, networkStatusStore } from './networkMode'
-import { forgetProbedOfflineId, playableOfflineIds, probedOfflineIds, proveLocalPlayability, setProbedOfflineIds } from './offlineAvailability'
+import { adoptStoredDownloads, forgetProbedOfflineId, playableOfflineIds, probedOfflineIds, proveLocalPlayability, setProbedOfflineIds } from './offlineAvailability'
 import { dbgAlways } from './debugLog'
 import {
   clearOfflineRows,
@@ -101,9 +102,10 @@ export async function syncNativeOfflinePins(): Promise<void> {
   // ACTIVE rows are pinned too: the loader's queue cleanup runs on every
   // track change, and a download the user just asked for must not have its
   // in-flight Caches transfer cancelled by a window move. The pin is a user
-  // INTENT marker, not a "has finished" marker.
+  // INTENT marker, not a "has finished" marker. A `failed` row counts too: its
+  // file may still be there, and the pin is how the loader finds it again.
   const trackIds = rowList()
-    .filter((row) => row.state === 'ready' || row.state === 'queued' || row.state === 'downloading')
+    .filter((row) => row.state !== 'stale')
     .map((row) => row.trackId)
   await BackgroundAudio.setPinnedTrackIds({ trackIds }).catch(() => {})
 }
@@ -584,24 +586,21 @@ export function applyOfflineQueueFloorAtBoot(): OfflineQueueFloorResult | null {
  */
 export async function initOfflineDownloads(): Promise<void> {
   await restoreOfflineRows()
-  const rows = rowList()
+  // Pins first: the native loader finds a durable file again by its pinned id
+  // when its own index lost the row.
+  await syncNativeOfflinePins()
   // A listing that FAILED is unknown, not empty: marking every ready row
   // failed on a bridge hiccup would be a false accusation and would throw
   // away the user's only visibility into their downloads. The executors throw
   // when storage is unavailable; only a real listing can prove drift.
   const stored = await executor().list().catch(() => null)
   if (stored) {
-    const storedIds = new Set(stored.map((entry) => entry.trackId))
-    const drifted: OfflineRow[] = []
-    for (const row of rows) {
-      if (row.state === 'ready' && !storedIds.has(row.trackId)) {
-        drifted.push({ ...row, state: 'failed', lastError: 'The downloaded file is no longer on this device — tap retry.' })
-      }
+    const settled = reconcileStoredFiles(rowList(), stored)
+    if (settled.length > 0) {
+      setOfflineRows(settled)
+      await bulkPutOfflineDownloads(settled)
     }
-    if (drifted.length > 0) {
-      setOfflineRows(drifted)
-      await bulkPutOfflineDownloads(drifted)
-    }
+    adoptStoredDownloads(stored.map((entry) => entry.trackId))
   }
 
   const lib = get(library)

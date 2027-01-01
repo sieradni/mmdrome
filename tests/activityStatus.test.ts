@@ -241,3 +241,14 @@ test('deriveActivityStatus: cached fallback, nonempty libraries, and connected s
   assert.equal(deriveActivityStatus(baseInput({ libraryEmpty: false, navCancelled: true, navError: 'Load cancelled' })), null)
   assert.equal(deriveActivityStatus(baseInput({ navConnected: true, navCached: true, navError: 'Network error' })), null)
 })
+
+test('deriveActivityStatus: a connection that drops in the middle of a session is said, and leads to Downloads', () => {
+  const lost = baseInput({ navConnected: true, libraryEmpty: false, deviceOffline: true, offlineCount: 900 })
+  assert.deepEqual(deriveActivityStatus(lost), {
+    kind: 'cached-offline',
+    label: 'Offline — 900 songs available',
+    progressPct: null,
+    targetTab: 'downloads',
+  })
+  assert.equal(deriveActivityStatus({ ...lost, deviceOffline: false }), null)
+})

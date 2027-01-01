@@ -15,7 +15,7 @@
   import LibraryEmptyState from '../components/LibraryEmptyState.svelte'
 
   import { playbackManager } from '../lib/playbackManager'
-  import { queueManager } from '../lib/queueManager'
+  import { playAllTracks } from '../lib/queueCommands'
   import type { Track } from '../stores/appState'
   import TrackDetailsModal from '../components/TrackDetailsModal.svelte'
   import LazyThumb from '../components/LazyThumb.svelte'
@@ -293,12 +293,7 @@
     const tracks = selectedTracks
     if (tracks.length === 0) return
     const trackIds = tracks.map((t) => t.trackId)
-    autoQueueScope.set({ artistScope: selectedArtist ?? undefined, albumScope: undefined })
-    // D12/G4: the import reports what it could resolve. Never start playback on
-    // a deferral or an empty result — the previous queue keeps playing.
-    const report = queueManager.playAll(trackIds)
-    if (report.deferred || report.accepted.length === 0) return
-    playbackManager.playTrackAt(0)
+    playAllTracks(trackIds, { artistScope: selectedArtist ?? undefined, albumScope: undefined })
   }
 
   /** Hold / right-click on an artist CELL — same contract as AlbumsView. */
@@ -309,10 +304,7 @@
         artist: group.artist,
         tracks: group.tracks,
         onPlayAll: () => {
-          autoQueueScope.set({ artistScope: group.artist, albumScope: undefined })
-          const report = queueManager.playAll(group.tracks.map((t) => t.trackId))
-          if (report.deferred || report.accepted.length === 0) return
-          void playbackManager.playTrackAt(0)
+          playAllTracks(group.tracks.map((t) => t.trackId), { artistScope: group.artist, albumScope: undefined })
         },
       },
       x: position.x,

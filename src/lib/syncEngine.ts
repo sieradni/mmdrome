@@ -463,6 +463,12 @@ export async function connectNavidrome(
 
   const { songs, result } = await navidromeLoadSongs(config, opts)
 
+  // A cancelled load holds only the pages fetched so far. Saving them would
+  // replace the whole saved library with a part of it: the next start without a
+  // connection then shows a fraction of the songs, and every download outside it
+  // is marked as gone from the library.
+  if (opts.isCancelled?.()) return { connection, songs: [], loadResult: { ...result, loaded: 0 } }
+
   // The load failed (mid-pagination, auth, transient) and returned nothing
   // usable — fall back to a valid cached snapshot for this server so startup
   // and re-connects keep a working library + queue instead of going empty.

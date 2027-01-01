@@ -6,6 +6,8 @@ import {
   metadataCache,
   playbackState,
   queue,
+  setActiveQueueIndex,
+  type AutoQueueScope,
   type Track,
 } from '../stores/appState'
 import { selection, clearSelection } from '../stores/selectionStore'
@@ -14,6 +16,9 @@ import { queueManager } from './queueManager'
 import { playbackManager } from './playbackManager'
 import { commitFeedback } from './feedbackService'
 import { enqueueOfflineTrackIds } from './offlineManager'
+import { confirmedOffline } from './networkMode'
+import { playableOfflineIds } from './offlineAvailability'
+import { offlineNotice } from '../stores/offlineDownloads'
 
 /**
  * Shared queue/playback commands for row-scoped actions (2026-11-04).
@@ -78,6 +83,28 @@ export function removeUserQueueIndex(combinedIndex: number): void {
 export function playLibraryTrack(trackId: string): void {
   autoQueueScope.set({})
   void playbackManager.playTrackById(trackId)
+}
+
+/**
+ * "Play all" for an album, an artist or the downloads: the songs replace the
+ * queue and the first one plays. Without a connection it starts at the first
+ * song this device holds, and when it holds none the queue that is playing is
+ * left alone, its auto queue included: `scope` is set only once something will
+ * play. An import that resolves nothing (D12/G4) also changes nothing.
+ */
+export function playAllTracks(trackIds: string[], scope?: AutoQueueScope): void {
+  const playable = get(confirmedOffline) ? get(playableOfflineIds) : null
+  const canPlay = (id: string) => playable === null || playable.has(id)
+  if (trackIds.length > 0 && !trackIds.some(canPlay)) {
+    offlineNotice.set('None of these songs are downloaded — connect to play them.')
+    return
+  }
+  if (scope) autoQueueScope.set(scope)
+  const report = queueManager.playAll(trackIds)
+  if (report.deferred || report.accepted.length === 0) return
+  const start = Math.max(0, report.accepted.findIndex(canPlay))
+  setActiveQueueIndex(start)
+  void playbackManager.playTrackAt(start)
 }
 
 /**

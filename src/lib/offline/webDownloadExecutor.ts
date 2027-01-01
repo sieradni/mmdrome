@@ -13,6 +13,8 @@
  * when the response announced a Content-Length.
  */
 
+import { get } from 'svelte/store'
+import { currentTrack } from '../../stores/appState'
 import type { DownloadExecutor, OfflineExecutorEvent } from './types'
 
 const AUDIO_CACHE = 'mmdrome-offline-v1'
@@ -38,8 +40,12 @@ const MAX_AUDIO_BLOB_URLS = 4
 function rememberBlobUrl(trackId: string, url: string): void {
   blobUrls.set(trackId, url)
   blobOrder.push(trackId)
+  // The song that is playing keeps its URL however old it is: taking it away
+  // breaks the next seek.
+  const playing = get(currentTrack)?.trackId
   while (blobOrder.length > MAX_AUDIO_BLOB_URLS) {
-    const oldest = blobOrder.shift()!
+    const at = blobOrder.findIndex((id) => id !== playing)
+    const [oldest] = blobOrder.splice(at, 1)
     const old = blobUrls.get(oldest)
     if (!old) continue
     URL.revokeObjectURL(old)

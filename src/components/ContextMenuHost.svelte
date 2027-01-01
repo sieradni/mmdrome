@@ -22,7 +22,6 @@
   import { currentLayers, currentPage, goTo } from '../lib/navigation'
   import { sameScreen, type Page } from '../lib/navigationCore'
   import { queueManager } from '../lib/queueManager'
-  import { playbackManager } from '../lib/playbackManager'
   import { findEntryIndex } from '../lib/queueOccurrence'
   import { clearCounts } from '../lib/queueMutation'
   // Shared row + selection commands — the same functions the row buttons and
@@ -44,6 +43,7 @@
     removeUserQueueIndex,
     resolveQueueEntryIndex,
     restartOrResumeCurrent,
+    playAllTracks,
   } from '../lib/queueCommands'
 
   /**
@@ -176,7 +176,7 @@
       const ids = target.tracks.map((t) => t.trackId)
       if (id === 'play') {
         if (target.onPlayAll) target.onPlayAll()
-        else playGroup(ids)
+        else playAllTracks(ids)
       } else if (id === 'playNext') {
         queueManager.playNextMany(ids)
       } else if (id === 'addToQueue') {
@@ -309,12 +309,6 @@
     } else if (id === 'removeRow') {
       if (inUser) removeUserQueueIndex(index)
     }
-  }
-
-  function playGroup(trackIds: string[]): void {
-    const report = queueManager.playAll(trackIds)
-    if (report.deferred || report.accepted.length === 0) return
-    void playbackManager.playTrackAt(0)
   }
 
   function toggleLoved(track: Track): void {
