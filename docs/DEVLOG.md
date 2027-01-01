@@ -3226,6 +3226,7 @@ Also offline: a "Downloaded" button beside Filter, the strip appears when the co
 
 Crossfade (A26): the web version switched to the next song before knowing that it plays. It now waits for `play()`. Late starts are shortened or dropped, the window follows the playback speed, and a queue edit no longer brings back a fade the user had seeked past. Swift got the same length rule and curve ends, lets the fade return after seeking back out or taking off an end-of-track sleep, and does not fade out of a file that is clearly too short.
 
-- The Swift changes are not compiled: there is no toolchain on this machine. CI and a test on the phone are still needed.
+- The Swift changes compile and their unit tests pass in CI. A test on the phone is still needed.
+- The WebDAV checks failed on every branch: Alpine keeps only the newest build of a package, so the pinned nginx 1.30.6 was gone. The pin is now 1.30.9 and will need the same update when Alpine moves on.
 - If the speed is raised during a fade, the old song ends before the fade does and the new one jumps to its full level.
 - `pushchanges.spec.ts` ("bucket breakdown") failed once in the full run, under load, and passed 12 of 12 alone.
