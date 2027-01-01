@@ -27,7 +27,8 @@
           "date": "2027-01-01T06:39:04.950Z",
           "localizedDescription": "Downloaded songs no longer look gone while their files are still on the phone, and files the app had lost track of are found again at the next start. Without a connection, a Downloaded button beside Filter shows only the songs you have saved, and a strip says how many can play and opens Downloads. Play all starts at a song that can play, and the library refreshes when the connection returns. A crossfade now happens completely or not at all: if the next song is not ready, the current one plays to its end and the next starts at its beginning.",
           "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.16.0/mmdrome.ipa",
-          "minOSVersion": "15.0"
+          "minOSVersion": "15.0",
+          "size": 5356107
         },
         {
           "version": "1.15.0",
