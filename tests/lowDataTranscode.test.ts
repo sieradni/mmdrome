@@ -94,6 +94,9 @@ class FakeQueueManager {
 }
 
 class FakeSleepTimer {
+  isEndOfTrackArmed(): boolean {
+    return false
+  }
   clearPendingStop(): void {}
   async rearmAfterSnapshot(): Promise<void> {}
 }

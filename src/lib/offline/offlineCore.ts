@@ -372,6 +372,34 @@ export function reconcileOfflineRows(
   return { rows: next, changed }
 }
 
+/** Shown on a row whose file the device no longer lists. */
+export const MISSING_FILE_ERROR = 'The downloaded file is no longer on this device — tap retry.'
+
+/**
+ * Settle rows against the device's own listing of durable files. The listing
+ * wins in BOTH directions: a `ready` row without a file is `failed`, and a
+ * `failed` row whose file is there is `ready` again, without a transfer. Returns
+ * only the rows that changed. Never call it with a guess: a listing that could
+ * not be read is unknown, not empty.
+ */
+export function reconcileStoredFiles(
+  rows: readonly OfflineRow[],
+  stored: readonly { trackId: string; bytes?: number }[],
+): OfflineRow[] {
+  const files = new Map(stored.map((entry) => [entry.trackId, entry.bytes] as const))
+  const changed: OfflineRow[] = []
+  for (const row of rows) {
+    const present = files.has(row.trackId)
+    if (row.state === 'ready' && !present) {
+      changed.push({ ...row, state: 'failed', lastError: MISSING_FILE_ERROR })
+    } else if (row.state === 'failed' && present) {
+      const bytes = files.get(row.trackId) ?? row.bytes
+      changed.push({ ...row, state: 'ready', bytes, attempts: 0, lastError: undefined })
+    }
+  }
+  return changed
+}
+
 /** Human byte size for the Downloads surface ("1.4 GB", "820 MB"). */
 export function formatBytes(bytes: number): string {
   if (!isFinite(bytes) || bytes <= 0) return '0 MB'

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { libraryFilters, distinctGenres } from '../lib/libraryFilters'
   import { describeSort, type SortState } from '../lib/sortCore'
-  import { addedBoundsOf, filterRuleCount, type FilterRuleSet } from '../lib/filterCore'
+  import { addedBoundsOf, downloadedOnly, filterRuleCount, toggleDownloadedOnly, type FilterRuleSet } from '../lib/filterCore'
+  import { confirmedOffline } from '../lib/networkMode'
   import SortStackEditor from './SortStackEditor.svelte'
   import { library } from '../stores/appState'
   import ModalShell from './ModalShell.svelte'
@@ -49,6 +50,15 @@
   // result keeps the sort and the dialog flags on this store.
   function setRules(next: FilterRuleSet) {
     libraryFilters.update((f) => ({ ...f, ...next }))
+  }
+
+  // Without a connection this is the filter people want, so it gets a press of
+  // its own. It stays while it is on, so it can always be taken off again.
+  let onlyDownloaded = $derived(downloadedOnly($libraryFilters))
+
+  function toggleDownloaded() {
+    libraryFilters.update((f) => ({ ...f, ...toggleDownloadedOnly(f) }))
+    onopen?.()
   }
 
   // The stack editor (2026-11-01) writes the WHOLE sort state: picking a key
@@ -110,6 +120,14 @@
 
 <div class="flex h-full items-center gap-2 pl-4 pr-2">
   <div class="ui-strip -ml-4 flex h-full min-w-0 flex-1 items-center gap-2 pl-4 pr-4">
+    {#if $confirmedOffline || onlyDownloaded}
+      <button
+        onclick={toggleDownloaded}
+        aria-pressed={onlyDownloaded}
+        data-testid="downloaded-only"
+        class={'h-9 flex-shrink-0 rounded-full px-3.5 text-sm font-medium transition-colors ' + (onlyDownloaded ? 'chip-on' : 'bg-surface-raised text-primary hover:bg-surface-raised-hover')}
+      >Downloaded</button>
+    {/if}
     <button
       onclick={toggleFilter}
       aria-haspopup="dialog"

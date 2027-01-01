@@ -15,7 +15,8 @@
  *    6. `source-error` — a disconnected source failed with an empty library and
  *       no cached fallback; the strip points to Sources instead of claiming an
  *       empty or filtered library.
- *    7. `cached-offline` — Library loaded from local cache because the connect
+ *    7. `cached-offline` — The device has no connection, or the library was
+ *       loaded from local cache because the connect
  *       failed (`cached: true` + connection error). The LABEL distinguishes the
  *       verdict: a rejected credential says so instead of claiming the device
  *       is offline (the same strip slot, a different truth).
@@ -48,9 +49,10 @@ export interface ActivityStatusInput {
   pushActive: boolean
   pushDone: number
   pushTotal: number
-  /** Ready offline downloads (2026-12-07): the cached-library fallback names
-   *  how much is actually playable with no network instead of a vague
-   *  "browsing cached library". */
+  /** The device itself has no connection, whatever the last connect said. */
+  deviceOffline?: boolean
+  /** How many songs of the library can play right now with no network
+   *  (`playableOfflineIds`), so the strip and the rows never disagree. */
   offlineCount?: number
 }
 
@@ -68,8 +70,8 @@ export interface ActivityStatus {
   label: string
   /** Optional [0..100] progress percentage; `null` = no numeric progress. */
   progressPct: number | null
-  /** Target settings section when the user taps the status pill. */
-  targetTab: 'sources' | 'library'
+  /** Where a tap on the status pill leads: a settings section, or Downloads. */
+  targetTab: 'sources' | 'library' | 'downloads'
 }
 
 function clampPct(done: number, total: number): number | null {
@@ -142,18 +144,21 @@ export function deriveActivityStatus(input: ActivityStatusInput): ActivityStatus
     }
   }
 
-  if (!input.navConnected && input.navCached && input.navError) {
+  const cachedFallback = !input.navConnected && input.navCached && input.navError
+  if (cachedFallback || (input.deviceOffline && !input.libraryEmpty)) {
+    const authFailed = input.navFailure === 'auth' && !input.deviceOffline
     const offline = input.offlineCount ?? 0
     return {
       kind: 'cached-offline',
       label:
-        input.navFailure === 'auth'
+        authFailed
           ? 'Sign-in failed — browsing cached library'
           : offline > 0
             ? `Offline — ${offline} ${offline === 1 ? 'song' : 'songs'} available`
             : 'Offline — browsing cached library',
       progressPct: null,
-      targetTab: 'sources',
+      // Without a connection there is nothing to fix in the sources.
+      targetTab: input.deviceOffline ? 'downloads' : 'sources',
     }
   }
 

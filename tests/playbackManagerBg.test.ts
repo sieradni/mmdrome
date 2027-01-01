@@ -369,13 +369,13 @@ test('_bgLoad success: stores reflect the track before the settle, then post-loa
   assert.ok(!h.web.calls.includes('cancelNext'))
 })
 
-test('_bgLoad success under loop-one arms then cancels the crossfade', async () => {
+test('_bgLoad success under loop-one never arms a crossfade', async () => {
   const h = makeHarness()
   resetStores()
   seed(h, ['navidrome-t2', 'navidrome-t3'], [t2, t3], 0)
   loopMode.set('one')
   await h.m._bgLoad(t2)
-  assert.ok(h.web.calls.includes('prepareNext:navidrome-t3'))
+  assert.ok(!h.web.calls.includes('prepareNext:navidrome-t3'))
   assert.ok(h.web.calls.includes('cancelNext'))
 })
 

@@ -461,3 +461,56 @@ test('Remove all downloads asks first, and keeping them keeps the bytes', async 
   await expect(page.getByTestId('downloads-count')).toContainText('0 songs')
   await expect.poll(stored, { timeout: 15_000 }).toHaveLength(0)
 })
+
+test('without a connection one press narrows the list to the downloads, and the strip leads to them', async ({ page, context }) => {
+  test.setTimeout(120_000)
+  await bootApp(page)
+  await mockServer(page)
+  await connectAndLoad(page)
+  await setPreloadOff(page)
+  await page.getByRole('button', { name: 'Songs', exact: true }).click()
+  await downloadSong(page, 'Song One')
+  await expect(page.locator('[data-offline-state="ready"]').first()).toBeVisible({ timeout: 30_000 })
+
+  const press = page.getByTestId('downloaded-only')
+  await expect(press, 'nothing extra while connected').toHaveCount(0)
+
+  await context.setOffline(true)
+  await expect(press).toBeVisible()
+  await expect(page.getByText('Song Two').first(), 'going offline hides nothing by itself').toBeVisible()
+  await press.click()
+  await expect(press).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('Song Two')).toHaveCount(0)
+  await expect(page.getByText('Song One').first()).toBeVisible()
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.screenshot({ path: 'test-results/offline-downloaded.png' })
+
+  await press.click()
+  await expect(page.getByText('Song Two').first()).toBeVisible()
+  await page.screenshot({ path: 'test-results/offline-all.png' })
+
+  await page.getByRole('button', { name: /^Offline/ }).click()
+  await expect(page.getByRole('heading', { name: 'Downloads' })).toBeVisible()
+
+  await context.setOffline(false)
+  await expect(page.getByRole('button', { name: /^Offline/ })).toHaveCount(0)
+})
+
+test('after a start without a server, the library is asked for when the connection returns', async ({ page, context }) => {
+  test.setTimeout(60_000)
+  await bootApp(page)
+  await mockServer(page)
+  await connectAndLoad(page)
+
+  let reachable = false
+  await page.route('**/rest/**', (route) => (reachable ? route.fallback() : route.abort()))
+  await page.reload()
+  await expect(page.locator('[data-app-ready]')).toBeAttached({ timeout: 15_000 })
+  const strip = page.getByTestId('app-activity-status')
+  await expect(strip).toContainText('Offline', { timeout: 20_000 })
+
+  await context.setOffline(true)
+  reachable = true
+  await context.setOffline(false)
+  await expect(strip).toHaveCount(0, { timeout: 15_000 })
+})

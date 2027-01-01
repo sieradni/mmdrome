@@ -3,7 +3,7 @@ import { settings, currentTrack, queue } from '../stores/appState'
 import { emitPreloadEvent, resetLoadStatusForTests } from '../stores/loadStatus'
 import { advanceTargetIndex } from './queueMutation'
 import { dbgDanger } from './debugLog'
-import { resolveOfflineAudioUrl } from './offlineManager'
+import { isAvailableOffline, resolveOfflineAudioUrl } from './offlineManager'
 import { trackIdFromStreamCacheKey } from './offline/offlineCore'
 import { isConfirmedOffline } from './networkMode'
 // NOTE: the preloader deliberately does NOT read effectiveLowData — the LDM
@@ -130,8 +130,10 @@ export async function resolveSrcInfo(url: string, trackId?: string): Promise<{ u
       }
     }
     if (match) {
-      const old = blobUrls.get(url)
-      if (old) URL.revokeObjectURL(old)
+      // One URL per cached file. Minting a new one on every resolve took the old
+      // one away from the element that was playing it.
+      const existing = blobUrls.get(url)
+      if (existing) return { url: existing, source: 'preload' }
       const blob = await match.blob()
       const blobUrl = URL.createObjectURL(blob)
       blobUrls.set(url, blobUrl)
@@ -146,10 +148,25 @@ export async function resolveSrc(url: string, trackId?: string): Promise<string>
   return (await resolveSrcInfo(url, trackId)).url
 }
 
-export async function cleanup(url: string, trackId?: string): Promise<void> {
-  if (trackId) emitPreloadEvent({ type: 'evict', trackId })
+/** Longer than the longest crossfade: the song a fade leaves keeps playing from
+ *  its URL after the next one has become the current track. */
+const REVOKE_DELAY_MS = 20_000
+
+function revokeBlobUrl(url: string): void {
   const old = blobUrls.get(url)
-  if (old) { URL.revokeObjectURL(old); blobUrls.delete(url) }
+  if (!old) return
+  blobUrls.delete(url)
+  const timer = setTimeout(() => URL.revokeObjectURL(old), REVOKE_DELAY_MS) as unknown as { unref?: () => void }
+  timer.unref?.()
+}
+
+export async function cleanup(url: string, trackId?: string): Promise<void> {
+  // The URL holds the whole file in memory; the next play mints a new one.
+  revokeBlobUrl(url)
+  // Offline this may be the only copy, and nothing can fetch it again: keep it
+  // so the user can go back to the song. The entry limit still bounds the cache.
+  if (isConfirmedOffline()) return
+  if (trackId) emitPreloadEvent({ type: 'evict', trackId })
   try {
     const cache = await caches.open(CACHE_NAME)
     await cache.delete(url)
@@ -255,8 +272,7 @@ async function enforceCacheLimit(): Promise<void> {
       const toDelete = keys.slice(0, keys.length - MAX_CACHE_ENTRIES)
       await Promise.all(toDelete.map(req => {
         const url = req.url
-        const old = blobUrls.get(url)
-        if (old) { URL.revokeObjectURL(old); blobUrls.delete(url) }
+        revokeBlobUrl(url)
         return cache.delete(req)
       }))
     }
@@ -327,6 +343,9 @@ async function fillOne(
       emitPreloadEvent({ type: 'dead', trackId: id })
       continue
     }
+    // A download is the better copy and is played first: nothing to fetch. It is
+    // not reported as a preload, which would outlive the download's removal.
+    if (isAvailableOffline(id)) continue
     const exists = await cache.match(url)
     if (exists) {
       emitPreloadEvent({ type: 'done', trackId: id })

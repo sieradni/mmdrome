@@ -19,6 +19,7 @@ import { queue, library } from '../src/stores/appState'
 import { offlineNotice, offlineRows } from '../src/stores/offlineDownloads'
 import { emitPreloadEvent, preloadEntries } from '../src/stores/loadStatus'
 import {
+  adoptStoredDownloads,
   disproveLocalPlayability,
   disprovedOfflineIds,
   probedOfflineIds,
@@ -27,6 +28,7 @@ import {
   setProbedOfflineIds,
 } from '../src/lib/offlineAvailability'
 import { applyOfflineQueueFloorAtBoot, primeOfflineAvailability } from '../src/lib/offlineManager'
+import type { OfflineRow } from '../src/lib/offline/types'
 import { __setNetworkStatus } from '../src/lib/networkMode'
 
 /** Minimal Cache Storage: two named buckets answering their own entry URLs. */
@@ -50,6 +52,10 @@ function stubCaches(buckets: Record<string, string[]>): () => void {
     if (previous === undefined) delete holder.caches
     else holder.caches = previous
   }
+}
+
+function readyRow(trackId: string): OfflineRow {
+  return { trackId, state: 'ready', title: trackId, artist: '', album: '', duration: 1, variant: 'raw', serverBaseKey: 'srv', attempts: 0, addedAt: 0 }
 }
 
 function seedQueue(userQueue: string[], autoQueue: string[] = [], activeIndex = 0): void {
@@ -254,6 +260,30 @@ test('an evicted preload drops its boot claim (the predicate follows the bytes)'
   } finally {
     restore()
   }
+})
+
+test('a DOWNLOADED song stays playable when its preload copy is evicted', () => {
+  // Every song that plays is preloaded first and evicted afterwards. Dropping
+  // the claim of a download here is what dimmed the songs the user had saved.
+  setProbedOfflineIds(['navidrome-d1'])
+  offlineRows.set({ 'navidrome-d1': readyRow('navidrome-d1') })
+  emitPreloadEvent({ type: 'done', trackId: 'navidrome-d1' })
+  emitPreloadEvent({ type: 'evict', trackId: 'navidrome-d1' })
+  assert.equal(get(playableOfflineIds).has('navidrome-d1'), true)
+
+  emitPreloadEvent({ type: 'done', trackId: 'navidrome-d1' })
+  emitPreloadEvent({ type: 'reset' })
+  assert.equal(get(playableOfflineIds).has('navidrome-d1'), true, 'nor by a sweep')
+})
+
+test('the device listing adds to a known probe, and never to an unknown one', () => {
+  adoptStoredDownloads(['navidrome-d1'])
+  assert.equal(get(probedOfflineIds), null, 'unknown stays unknown')
+  setProbedOfflineIds(['navidrome-d2'])
+  disproveLocalPlayability('navidrome-d3')
+  adoptStoredDownloads(['navidrome-d1', 'navidrome-d3'])
+  assert.deepEqual([...get(playableOfflineIds)].sort(), ['navidrome-d1', 'navidrome-d2'])
+  disprovedOfflineIds.set(new Set())
 })
 
 test('a disproof beats every claim, and only a COMPLETED download clears it', async () => {

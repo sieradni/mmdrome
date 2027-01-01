@@ -20,7 +20,7 @@ test Basic authentication; it does not simulate DAV responses or file writes.
 | rclone serve webdav | 1.75.2, local backend | Pass | Explicit Overwrite T required. Same response-loss replay hazard as Go. Other rclone storage providers were not exercised. |
 | Dufs | 0.47.0 | Pass | 14/14 scenarios at its advertised validator granularity. DAV publishes second-resolution last-modified without ETag. |
 | WsgiDAV | 4.4.0, cheroot 11.1.2 | Pass | 14/14 scenarios pass. |
-| nginx + DAV extension | nginx 1.30.6, Alpine dav-ext package | Pass | 14/14 scenarios at its advertised validator granularity. The tested extension publishes last-modified without ETag. Stock nginx DAV alone is insufficient. |
+| nginx + DAV extension | nginx 1.30.9 (retested 2027-01-01), Alpine dav-ext package | Pass | 14/14 scenarios at its advertised validator granularity. The tested extension publishes last-modified without ETag. Stock nginx DAV alone is insufficient. |
 
 Each browser ran 98 scenarios: 96 passed and two recorded the upstream replay
 limitation below. There were no unexpected failures in the final runs. The

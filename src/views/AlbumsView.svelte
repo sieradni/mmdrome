@@ -15,7 +15,7 @@
   import LibraryEmptyState from '../components/LibraryEmptyState.svelte'
 
   import { playbackManager } from '../lib/playbackManager'
-  import { queueManager } from '../lib/queueManager'
+  import { playAllTracks } from '../lib/queueCommands'
   import type { Track } from '../stores/appState'
   import TrackDetailsModal from '../components/TrackDetailsModal.svelte'
   import LazyThumb from '../components/LazyThumb.svelte'
@@ -287,23 +287,18 @@
     }
   })
 
-  function scopeTo(group: { key: string; album: string }) {
-    autoQueueScope.set({ albumScope: { key: group.key, name: group.album } })
+  function scopeOf(group: { key: string; album: string }) {
+    return { albumScope: { key: group.key, name: group.album } }
   }
 
   function handlePlayFromAlbum(trackId: string) {
-    if (selectedAlbum) scopeTo(selectedAlbum)
+    if (selectedAlbum) autoQueueScope.set(scopeOf(selectedAlbum))
     playbackManager.playTrackById(trackId)
   }
 
   function playAlbum(group: { key: string; album: string; tracks: Track[] }) {
     if (group.tracks.length === 0) return
-    scopeTo(group)
-    // D12/G4: the import reports what it could resolve. Never start playback on
-    // a deferral or an empty result — the previous queue keeps playing.
-    const report = queueManager.playAll(group.tracks.map((t) => t.trackId))
-    if (report.deferred || report.accepted.length === 0) return
-    playbackManager.playTrackAt(0)
+    playAllTracks(group.tracks.map((t) => t.trackId), scopeOf(group))
   }
 
   /** Hold / right-click on an album CELL. "Play album" reuses the in-album

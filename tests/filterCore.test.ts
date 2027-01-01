@@ -17,6 +17,8 @@ import {
   decodeFilterClauses,
   decodeFilterRuleSet,
   emptyFilterRuleSet,
+  downloadedOnly,
+  toggleDownloadedOnly,
   filterRuleCount,
   filterRuleSetActive,
   filterRuleSetSignature,
@@ -400,4 +402,15 @@ test('a text clause matches a kana track field through the romaji lane', () => {
     false,
     'the clause stays scoped to its own field',
   )
+})
+
+test('the Downloaded press turns the offline clause on and off, and replaces an exclude clause', () => {
+  const empty = emptyFilterRuleSet()
+  const on = toggleDownloadedOnly(empty)
+  assert.equal(downloadedOnly(on), true)
+  assert.deepEqual(toggleDownloadedOnly(on), empty)
+  const exclude: FilterRuleSet = { ...empty, clauses: [{ id: 'x', kind: 'boolean', field: 'offline', value: false }] }
+  assert.equal(downloadedOnly(exclude), false)
+  assert.equal(downloadedOnly(toggleDownloadedOnly(exclude)), true)
+  assert.equal(toggleDownloadedOnly(exclude).clauses.length, 1)
 })

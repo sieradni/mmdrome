@@ -50,6 +50,7 @@ import {
   currentTime,
   loopMode,
   metadataScanState,
+  sleepTimer,
   engineUnavailable,
   setCurrentTrack,
   setPlaybackState,
@@ -151,6 +152,8 @@ export class PlaybackManager {
   /** Coalescing flag for `_rearmCrossfadeTarget` (microtask, scheduleSync
    *  convention) — reset by `destroy()`. */
   private _rearmPending = false
+  /** Number of the latest `_setupNextTrack` call, the only one that may arm. */
+  private _armCall = 0
   /** The armed crossfade target's OCCURRENCE id (2026-10-21d). The transport
    *  only carries the track id, which is ambiguous once duplicates exist; the
    *  reconcile resolves this exact row instead of the first copy of the song. */
@@ -492,6 +495,7 @@ export class PlaybackManager {
     // for any future non-idempotent handler. Push only on a VALUE change;
     // the null/-1 sentinels keep the first (subscription-time) fire pushing,
     // so boot parity is unchanged.
+    let prevReplayGain: string | null = null
     let prevMixing: string | null = null
     let prevPreload: number | null = null
     // Phase 2 kill switch: pushed on a VALUE change only (the boot push rides
@@ -561,6 +565,10 @@ export class PlaybackManager {
           this._am.setReplayGainMode(s.replayGainMode)
           this._am.applyReplayGain(track.replayGain, track.albumReplayGain)
         }
+        // The armed song carries its level with it: work it out again.
+        const replayGainVal = s.replayGainMode ?? 'off'
+        if (prevReplayGain !== null && replayGainVal !== prevReplayGain) this._rearmCrossfadeTarget()
+        prevReplayGain = replayGainVal
       }
     }))
 
@@ -610,6 +618,18 @@ export class PlaybackManager {
       } else {
         this._rearmCrossfadeTarget()
       }
+    }))
+
+    // Same for an end-of-track sleep: no fade while it is set, and the arm
+    // comes back when the user takes it off in the middle of the song.
+    let sleepingAtEnd = false
+    unsubs.push(sleepTimer.subscribe(() => {
+      if (this.isNative()) return
+      const now = this._stm.isEndOfTrackArmed()
+      if (now === sleepingAtEnd) return
+      sleepingAtEnd = now
+      if (now) this._webTransport?.cancelNext()
+      else this._rearmCrossfadeTarget()
     }))
 
     // AUTO FILTER / SCOPE EDITS ARE RULE CHANGES (D7): a fresh context — not
@@ -702,6 +722,8 @@ export class PlaybackManager {
       if (offline === lastOffline) return
       lastOffline = offline
       if (!this._initialized) return
+      // Which song may fade in next depends on the connection too.
+      this._rearmCrossfadeTarget()
       // Nothing to trim, or no library to re-derive from (a boot without one
       // must not empty a restored tail).
       if (get(queue).autoQueue.length === 0 || get(library).length === 0) return
@@ -1285,9 +1307,6 @@ export class PlaybackManager {
     setPlaybackState('playing')
 
     await this._setupNextTrack()
-    if (get(loopMode) === 'one') {
-      this._webTransport!.cancelNext()
-    }
   }
 
   /**
@@ -1325,11 +1344,23 @@ export class PlaybackManager {
     })
   }
 
+  /** The next song may fade in: nothing says this one must end by itself. An
+   *  end-of-track sleep parks at the natural end, and loop-one restarts there. */
+  private _mayArmNext(): boolean {
+    return !this._stm.isEndOfTrackArmed() && get(loopMode) !== 'one'
+  }
+
+  private _disarmNext(): void {
+    this._armedTargetEntryId = null
+    this._webTransport!.cancelNext()
+  }
+
   private async _setupNextTrack(): Promise<void> {
-    // While an end-of-track sleep is armed, no next track is prepared and no
-    // crossfade armed — the current track must end naturally and park.
-    if (this._stm.isEndOfTrackArmed()) {
-      this._webTransport!.cancelNext()
+    // The newest call owns the arm: an older one that resolves later must not
+    // put its own answer over it.
+    const call = ++this._armCall
+    if (!this._mayArmNext()) {
+      this._disarmNext()
       return
     }
     const combined = this._qm.getCombinedQueue()
@@ -1343,7 +1374,8 @@ export class PlaybackManager {
     // arm an AVAILABLE row — arming an undownloaded one starts a fade into a
     // stream that can only fail. While online this is untouched (a missing
     // file is still the retry chain's business).
-    nextIdx = this._playableIndexFrom(nextIdx)
+    // Silent: arming is not a skip, the advance that really skips explains it.
+    nextIdx = this._playableIndexFrom(nextIdx, false)
     if (nextIdx >= 0 && nextIdx < combined.length) {
       // The target ID is captured from THIS snapshot — the re-validation below
       // must compare ids, never indices (a removal can slide a different row
@@ -1352,7 +1384,21 @@ export class PlaybackManager {
       const nextTrack = this._qm.findTrack(targetId)
       const rawUrl = this._resolveUrl(targetId)
       if (rawUrl) {
-        const url = await resolveSrc(rawUrl, targetId)
+        // A different song is next now. Its URL takes a moment; until then the
+        // old one must not be able to fade in.
+        const targetEntryId = entryIdAt(
+          combined.slice(0, q.userQueue.length),
+          combined.slice(q.userQueue.length),
+          nextIdx,
+        )
+        if (this._armedTargetEntryId !== null && this._armedTargetEntryId !== targetEntryId) this._disarmNext()
+        const { url, source } = await resolveSrcInfo(rawUrl, targetId)
+        if (call !== this._armCall) return
+        // No fade into a stream that cannot open: the natural end advances.
+        if (!this._mayArmNext() || (get(confirmedOffline) && source === 'network')) {
+          this._disarmNext()
+          return
+        }
         // Last-write-wins guard: the queue may have moved while the URL
         // resolved (a removal/reorder landed mid-flight). Re-validate the
         // TARGET ID against the live queue — a stale arm must never land late
@@ -1361,8 +1407,12 @@ export class PlaybackManager {
         // re-arm, which owns the fresh target.
         const liveQ = get(queue)
         const liveCombined = this._qm.getCombinedQueue()
-        const liveTarget = advanceTargetIndex(liveQ, liveCombined, get(currentTrack)?.trackId, get(pendingAdvanceTrackId))
+        const liveTarget = this._playableIndexFrom(
+          advanceTargetIndex(liveQ, liveCombined, get(currentTrack)?.trackId, get(pendingAdvanceTrackId)),
+          false,
+        )
         if (!(liveTarget >= 0 && liveTarget < liveCombined.length && liveCombined[liveTarget] === targetId)) {
+          this._disarmNext()
           return
         }
         const rg = computeReplayGainFields(get(settings).replayGainMode ?? 'off', nextTrack)
@@ -1483,9 +1533,6 @@ export class PlaybackManager {
           el.currentTime = 0
           try { await el.play() } catch { /* user may have paused */ }
           await this._setupNextTrack()
-          if (get(loopMode) === 'one') {
-            this._webTransport!.cancelNext()
-          }
           return
         }
         case 'advance': {
@@ -1617,10 +1664,10 @@ export class PlaybackManager {
    *  Online this is `index` unchanged (a missing file is the retry chain's
    *  business); offline it is the shared `planOfflineAdvance` skip. -1 means
    *  nothing from `index` on is playable, and the caller must stop. */
-  private _playableIndexFrom(index: number): number {
+  private _playableIndexFrom(index: number, explain = true): number {
     if (index < 0 || !get(confirmedOffline)) return index
     const plan = planOfflineAdvance(this._qm.getCombinedQueue(), index, get(playableOfflineIds), true)
-    if (plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
+    if (explain && plan.skipped > 0) offlineNotice.set(this._skippedNotice(plan.skipped, plan.index >= 0))
     return plan.index
   }
 
@@ -1723,9 +1770,6 @@ export class PlaybackManager {
     this._qm.promoteActiveTrack()
     this._qm.replenishAutoQueue()
     await this._setupNextTrack()
-    if (get(loopMode) === 'one') {
-      this._webTransport!.cancelNext()
-    }
   }
 
   private async _loadAndPlayInBg(track: Track): Promise<void> {

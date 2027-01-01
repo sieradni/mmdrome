@@ -6,10 +6,18 @@ import { get } from 'svelte/store'
 import { currentTrack } from '../stores/appState'
 import { dbg, dbgAlways, dbgDanger } from './debugLog'
 import {
+  crossfadeProgress,
+  crossfadeWindowSeconds,
   evaluateCrossfadeGate,
   isSeekInCrossfadeWindow,
+  planFadeLength,
   shouldPauseOldElement,
+  type CrossfadeCurve,
 } from './playbackCore/crossfadePolicy'
+
+/** How long before the fade the next song starts loading on the standby
+ *  element, in seconds on the clock. */
+const STANDBY_LEAD_S = 10
 
 const WORKLET_CACHE_BUST = '1' // increment when public/*-processor.js files change
 
@@ -50,21 +58,26 @@ class AudioManager {
   private _spectrumBuffer: Float32Array<ArrayBuffer> | null = null
   private _activeElement: 'a' | 'b' = 'a'
   private _crossfadeDuration = 0
-  private _crossfadeCurve: 'exponential' | 'linear' | 'sigmoid' = 'sigmoid'
+  private _crossfadeCurve: CrossfadeCurve = 'sigmoid'
   private _sigmoidSteepness = 6
   private _nextTrackUrl: string | null = null
   private _nextTrackReplayGainLinear: number | null = null
   /** Metadata duration of the armed target — the `nextTooShort` gate input
    *  (null = unknown, which the gate treats as too short: never fade blind). */
   private _nextTrackDuration: number | null = null
-  private _transitionArmed = false
+  /** The URL the standby element holds for the coming fade. */
+  private _standbyUrl: string | null = null
+  /** The next song is starting, silently. Nothing is switched until it plays. */
+  private _starting: { url: string } | null = null
+  /** The armed URL could not be started: the song plays to its end instead. */
+  private _failedUrl: string | null = null
   /** The switch is already committed. Only the outgoing element's overlap
    *  remains, and its retirement must be cancelled before either side is reused. */
   private _fade: { outgoing: HTMLAudioElement; timer: ReturnType<typeof setTimeout> } | null = null
-  /** A user seek landed inside this track's crossfade window — automation is
-   *  suppressed for the remainder of the track instance (cleared when a new
-   *  target is armed, i.e. on the next track load). */
-  private _seekSuppressed = false
+  /** The source whose crossfade window the last user seek landed in. Named by
+   *  source, so a queue edit cannot lift the suppression and another song cannot
+   *  inherit it; the playhead leaving the window backwards lifts it. */
+  private _seekSuppressedSrc: string | null = null
   private _crossfadeInterval: ReturnType<typeof setInterval> | null = null
   private _replayGainMode: 'off' | 'track' | 'album' = 'off'
   private _currentTrackGainDb: number | null = null
@@ -177,6 +190,7 @@ class AudioManager {
 
   pause(): void {
     this.activeElement.pause()
+    this._abortFadeStart()
     this.finishCrossfade()
   }
 
@@ -185,14 +199,20 @@ class AudioManager {
   }
 
   set crossfadeDuration(seconds: number) {
-    this._crossfadeDuration = Math.max(0, Math.min(15, seconds))
+    const next = Math.max(0, Math.min(15, seconds))
+    if (next === this._crossfadeDuration) return
+    this._crossfadeDuration = next
+    // The target stays armed whatever the setting says, so a change in the
+    // middle of a song already counts for the end of that song.
+    if (next > 0) this._setupCrossfadeMonitor()
+    else this.teardownCrossfadeMonitor()
   }
 
-  get crossfadeCurve(): 'exponential' | 'linear' | 'sigmoid' {
+  get crossfadeCurve(): CrossfadeCurve {
     return this._crossfadeCurve
   }
 
-  set crossfadeCurve(curve: 'exponential' | 'linear' | 'sigmoid') {
+  set crossfadeCurve(curve: CrossfadeCurve) {
     this._crossfadeCurve = curve
   }
 
@@ -234,28 +254,28 @@ class AudioManager {
    *  sitting inside the crossfade window (fires immediately — through the same
    *  gate as the monitor, so seek suppression and duration readiness hold). */
   resumeCrossfadeAfterBgExit(): void {
-    if (this._nextTrackUrl && this._crossfadeDuration > 0 && this._webAudioReady) {
-      this._setupCrossfadeMonitor()
-      const el = this.activeElement
-      const metaDur = get(currentTrack)?.duration ?? 0
-      if (metaDur && !el.paused && el.currentTime >= metaDur - this._crossfadeDuration) {
-        if (this._gate().allowed) {
-          this._executeCrossfade()
-        }
-      }
-    }
+    this._setupCrossfadeMonitor()
+    this._crossfadeTick()
   }
 
   /** The shared execution gate: the exact decision set the monitor tick and
    *  the bg-exit resume consult before executing a fade (crossfadePolicy). */
   private _gate() {
     return evaluateCrossfadeGate({
-      fadeDuration: this._crossfadeDuration,
+      fadeDuration: this._fadeWindow,
       currentDuration: get(currentTrack)?.duration ?? 0,
       hasTarget: Boolean(this._nextTrackUrl),
       nextDuration: this._nextTrackDuration,
       seekSuppressed: this._seekSuppressed,
     })
+  }
+
+  private get _fadeWindow(): number {
+    return crossfadeWindowSeconds(this._crossfadeDuration, this._speed)
+  }
+
+  private get _seekSuppressed(): boolean {
+    return this._seekSuppressedSrc !== null && this._seekSuppressedSrc === this.activeElement.src
   }
 
   /** Web getDebugState (2026-09-20 parity with the native bridge method):
@@ -284,7 +304,7 @@ class AudioManager {
       standbySrc: Boolean(standby?.src),
       crossfadeDuration: this._crossfadeDuration,
       crossfadeCurve: this._crossfadeCurve,
-      transitionArmed: this._transitionArmed,
+      transitionArmed: this._starting !== null,
       fadeInFlight: this._fade !== null,
       nextTrackArmed: Boolean(this._nextTrackUrl),
       nextTrackDuration: this._nextTrackDuration,
@@ -405,7 +425,8 @@ class AudioManager {
     }
     this._stParamsDirty = false
     this._stNodeLive = false
-    this._seekSuppressed = false
+    this._seekSuppressedSrc = null
+    this._abortFadeStart()
     if (this._sourceA) { try { this._sourceA.disconnect() } catch {} }
     if (this._sourceB) { try { this._sourceB.disconnect() } catch {} }
     if (this._gainA) { try { this._gainA.disconnect() } catch {} }
@@ -557,13 +578,15 @@ class AudioManager {
   }
 
   setNextTrack(url: string | null, replayGainLinear?: number, nextDurationSeconds?: number): void {
+    if (url !== this._nextTrackUrl) {
+      this._abortFadeStart()
+      this._failedUrl = null
+      this._releaseStandby()
+    }
     this._nextTrackUrl = url
     this._nextTrackReplayGainLinear = replayGainLinear ?? null
     this._nextTrackDuration = nextDurationSeconds ?? null
     if (url && this._crossfadeDuration > 0 && this._webAudioReady) {
-      // A fresh arm is a fresh track context: seek suppression from the
-      // PREVIOUS track's window must not leak into it.
-      this._seekSuppressed = false
       this._setupCrossfadeMonitor()
     } else {
       this.teardownCrossfadeMonitor()
@@ -572,10 +595,11 @@ class AudioManager {
 
   /**
    * The user moved the playhead (manager-routed foreground seeks). Two jobs:
-   *  - a seek landing INSIDE the current track's crossfade window latches the
-   *    suppression — scrubbing near the end plays the tail out and advances
-   *    naturally instead of executing one fade per `oninput` event (the skip
-   *    cascade);
+   *  - a seek landing INSIDE the current track's crossfade window suppresses the
+   *    fade — scrubbing near the end plays the tail out and advances naturally
+   *    instead of executing one fade per `oninput` event (the skip cascade). A
+   *    seek out of the window lifts it, and a fade that was only starting is
+   *    dropped either way;
    *  - any in-flight fade COLLAPSES into the already-switched-to track: the
    *    switch is committed (the queue advanced at execute time), so the ramps
    *    are snapped and the retired element paused now rather than leaving a
@@ -583,9 +607,10 @@ class AudioManager {
    */
   markUserSeeked(positionSeconds: number): void {
     const metaDur = get(currentTrack)?.duration ?? 0
-    if (isSeekInCrossfadeWindow(positionSeconds, metaDur, this._crossfadeDuration)) {
-      this._seekSuppressed = true
-    }
+    this._seekSuppressedSrc = isSeekInCrossfadeWindow(positionSeconds, metaDur, this._fadeWindow)
+      ? this.activeElement.src
+      : null
+    this._abortFadeStart()
     this.finishCrossfade()
   }
 
@@ -691,113 +716,168 @@ class AudioManager {
   }
 
   private _setupCrossfadeMonitor(): void {
-    this.teardownCrossfadeMonitor()
+    this._stopCrossfadeMonitor()
     // iOS background: never arm the monitor while hidden — WebBgTransport owns
     // playback there, and a 100ms tick against the paused fg element is pure
     // waste. The exit-from-bg re-arm (resumeCrossfadeAfterBgExit) runs visible.
     if (this._isIOS && document.hidden) return
     if (!this._webAudioReady || this._crossfadeDuration <= 0 || !this._nextTrackUrl) return
+    this._crossfadeInterval = setInterval(() => this._crossfadeTick(), 100)
+  }
 
-    this._transitionArmed = false
-    this._crossfadeInterval = setInterval(() => {
-      if (!this._nextTrackUrl || this._transitionArmed || this._fade) return
-      const el = this.activeElement
-      const metaDur = get(currentTrack)?.duration ?? 0
-      if (!metaDur || el.paused) return
-      if (el.currentTime >= metaDur - this._crossfadeDuration && this._gate().allowed) {
-        // The gate owns every policy condition (durations both sides, seek
-        // suppression); only the position comparison lives here.
-        this._executeCrossfade()
-      }
-    }, 100)
+  private _stopCrossfadeMonitor(): void {
+    if (this._crossfadeInterval === null) return
+    clearInterval(this._crossfadeInterval)
+    this._crossfadeInterval = null
   }
 
   teardownCrossfadeMonitor(): void {
-    if (this._crossfadeInterval !== null) {
-      clearInterval(this._crossfadeInterval)
-      this._crossfadeInterval = null
-    }
-    this._transitionArmed = false
+    this._stopCrossfadeMonitor()
+    this._abortFadeStart()
   }
 
-  private _executeCrossfade(): void {
-    if (this._transitionArmed || this._fade || !this._nextTrackUrl || !this._ctx || !this._webAudioReady) return
-    this._transitionArmed = true
+  /**
+   * One look at the playhead. In order: load the next song ahead of time, start
+   * it silently when the window opens, and give up when what is left is too
+   * short. Giving up needs no repair, because nothing has been switched: the
+   * song ends by itself and the natural advance starts the next one at 0:00.
+   */
+  private _crossfadeTick(): void {
+    const url = this._nextTrackUrl
+    if (this._fade || !url || this._crossfadeDuration <= 0 || !this._webAudioReady) return
+    const el = this.activeElement
+    const duration = get(currentTrack)?.duration ?? 0
+    if (!duration || el.paused || el.ended) return
 
-    const fadeDuration = this._crossfadeDuration
+    const windowStart = duration - this._fadeWindow
+    if (el.currentTime < windowStart) {
+      this._seekSuppressedSrc = null
+      this._failedUrl = null
+      const lead = crossfadeWindowSeconds(STANDBY_LEAD_S, this._speed)
+      if (el.currentTime >= windowStart - lead && this._gate().allowed) this._loadStandby(url)
+      return
+    }
+    if (!this._gate().allowed || this._fadeLength() === null) {
+      this._abortFadeStart()
+      return
+    }
+    if (this._starting || this._failedUrl === url) return
+    void this._startFade(url)
+  }
+
+  private _fadeLength(): number | null {
+    return planFadeLength({
+      position: this.activeElement.currentTime,
+      duration: get(currentTrack)?.duration ?? 0,
+      fadeDuration: this._crossfadeDuration,
+      speed: this._speed,
+    })
+  }
+
+  private _loadStandby(url: string): void {
+    if (this._standbyUrl === url) return
+    this._standbyUrl = url
+    this.standbyElement.src = url
+  }
+
+  /** Let go of a song that is no longer next, and of its download. */
+  private _releaseStandby(): void {
+    if (this._standbyUrl === null) return
+    this._standbyUrl = null
+    this.standbyElement.removeAttribute('src')
+    this.standbyElement.load()
+  }
+
+  /** Stop a next song that was starting but never took over. */
+  private _abortFadeStart(): void {
+    if (!this._starting) return
+    this._starting = null
+    const standby = this.standbyElement
+    standby.pause()
+    standby.currentTime = 0
+  }
+
+  /**
+   * Start the next song without a sound and wait until it really plays; only
+   * then does the fade begin. Switching first and hoping it would start is what
+   * faded into silence on a slow or broken source.
+   */
+  private async _startFade(url: string): Promise<void> {
     const ctx = this._ctx
+    const standbyGain = (this._activeElement === 'a' ? this._gainB : this._gainA)?.gain
+    if (!ctx || !standbyGain || !(this._activeElement === 'a' ? this._gainA : this._gainB)) return
+    if (ctx.state !== 'running') {
+      // Ramps stand still on a stopped clock. The next tick looks again.
+      ctx.resume().catch(() => {})
+      return
+    }
+    const starting = { url }
+    this._starting = starting
+    this._loadStandby(url)
+    standbyGain.cancelScheduledValues(ctx.currentTime)
+    standbyGain.setValueAtTime(0, ctx.currentTime)
+    const standby = this.standbyElement
+    standby.playbackRate = this._speed
+    try {
+      await standby.play()
+    } catch {
+      if (this._starting !== starting) return
+      this._starting = null
+      this._failedUrl = url
+      // A broken source stays broken on its element: load it anew next time.
+      this._releaseStandby()
+      dbgAlways('crossfade', 'no fade — the next song did not start; playing to the end')
+      return
+    }
+    if (this._starting !== starting) return
+    const active = this.activeElement
+    const length = this._fadeLength()
+    if (length === null || active.paused || active.ended || !this._gate().allowed) {
+      this._abortFadeStart()
+      return
+    }
+    this._starting = null
+    this._commitFade(ctx, length)
+  }
+
+  /** The next song plays: make it the current one and cross the two over. */
+  private _commitFade(ctx: AudioContext, length: number): void {
     const now = ctx.currentTime
-    // Fade lifecycle edges (parity with native's crossfade domain):
-    // start/complete here, abort-ish edges at the retire validity check.
-    dbgAlways('crossfade', `fade start ${this._activeElement}→${this._activeElement === 'a' ? 'b' : 'a'} dur=${fadeDuration}`)
-
-    if (ctx.state === 'suspended') {
-      ctx.resume()
-    }
-
-    const fadeOutGain = this._activeElement === 'a' ? this._gainA : this._gainB
-    const fadeInGain = this._activeElement === 'a' ? this._gainB : this._gainA
+    const fadeOutGain = (this._activeElement === 'a' ? this._gainA : this._gainB)!.gain
+    const fadeInGain = (this._activeElement === 'a' ? this._gainB : this._gainA)!.gain
     const standbyRgGain = this._activeElement === 'a' ? this._rgGainB : this._rgGainA
-    if (!fadeOutGain || !fadeInGain) return
+    dbgAlways('crossfade', `fade start ${this._activeElement}→${this._activeElement === 'a' ? 'b' : 'a'} dur=${length.toFixed(2)}`)
 
-    if (standbyRgGain) {
-      standbyRgGain.gain.value = this._nextTrackReplayGainLinear ?? 1
-    }
-
-    const standbyEl = this.standbyElement
-    standbyEl.src = this._nextTrackUrl
-    // Swallow an autoplay rejection mid-fade (1.10-1) — the fade ramps are
-    // scheduled regardless; an unhandled rejection would surface as an
-    // uncaught promise error while the switch completes anyway.
-    standbyEl.play().catch(() => {})
+    if (standbyRgGain) standbyRgGain.gain.value = this._nextTrackReplayGainLinear ?? 1
     this.reapplyEffects()
 
-    const steps = 40
-    const stepTime = fadeDuration / steps
-
-    const applyCurve = (gain: GainNode, start: number, end: number) => {
-      gain.gain.cancelScheduledValues(now)
-      gain.gain.setValueAtTime(start, now)
-
-      if (this._crossfadeCurve === 'linear') {
-        gain.gain.linearRampToValueAtTime(end, now + fadeDuration)
-      } else if (this._crossfadeCurve === 'exponential') {
-        // Exponential ramps are undefined for 0 endpoints (spec) — floor both
-        // at an inaudible epsilon; the delayed retire finishes the fade-out.
-        const EPSILON = 0.0001
-        gain.gain.setValueAtTime(Math.max(start, EPSILON), now)
-        gain.gain.exponentialRampToValueAtTime(Math.max(end, EPSILON), now + fadeDuration)
-      } else {
-        // Sigmoid/S-curve: manual interpolation for natural crossfade
-        for (let i = 1; i <= steps; i++) {
-          const t = i / steps
-          // Sigmoid: 1 / (1 + exp(-k * (t - 0.5))) scaled to [0, 1]
-          const k = this._sigmoidSteepness
-          const sig = 1 / (1 + Math.exp(-k * (t - 0.5)))
-          const value = start + (end - start) * sig
-          gain.gain.setValueAtTime(value, now + i * stepTime)
-        }
-      }
+    const STEPS = 40
+    const from = fadeOutGain.value
+    fadeOutGain.cancelScheduledValues(now)
+    fadeOutGain.setValueAtTime(from, now)
+    fadeInGain.cancelScheduledValues(now)
+    fadeInGain.setValueAtTime(0, now)
+    for (let i = 1; i <= STEPS; i++) {
+      const progress = crossfadeProgress(this._crossfadeCurve, i / STEPS, this._sigmoidSteepness)
+      const at = now + (length * i) / STEPS
+      fadeOutGain.linearRampToValueAtTime(from * (1 - progress), at)
+      fadeInGain.linearRampToValueAtTime(progress, at)
     }
-
-    // Fade out: 1 -> 0 (sigmoid inverts naturally)
-    applyCurve(fadeOutGain, fadeOutGain.gain.value, 0)
-
-    // Fade in: 0 -> 1
-    applyCurve(fadeInGain, 0, 1)
 
     const fade = {
       outgoing: this.activeElement,
       timer: setTimeout(() => {
         if (this._fade === fade) this.finishCrossfade()
-      }, fadeDuration * 1000),
+      }, length * 1000),
     }
     this._fade = fade
 
-    this.teardownCrossfadeMonitor()
+    this._stopCrossfadeMonitor()
     this._activeElement = this._activeElement === 'a' ? 'b' : 'a'
+    this._standbyUrl = null
     this._nextTrackUrl = null
     this._nextTrackReplayGainLinear = null
+    this._nextTrackDuration = null
 
     this.onTrackEnd?.()
   }

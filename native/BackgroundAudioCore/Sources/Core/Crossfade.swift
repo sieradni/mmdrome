@@ -21,6 +21,9 @@ public enum RampCurve: Equatable {
         }
     }
 
+    /// Every curve runs from exactly 0 to exactly 1. The raw sigmoid stops short
+    /// of both ends, which was heard as a small jump when the fade finished.
+    /// Web mirror: `crossfadePolicy.ts::crossfadeProgress`.
     public func factor(at t: Float) -> Float {
         switch self {
         case .linear:
@@ -28,7 +31,11 @@ public enum RampCurve: Equatable {
         case .exponential:
             return t * t
         case .sigmoid(let k):
-            return 1.0 / (1.0 + exp(-k * (t - 0.5)))
+            func raw(_ x: Float) -> Float { 1.0 / (1.0 + exp(-k * (x - 0.5))) }
+            let low = raw(0)
+            let high = raw(1)
+            guard high > low else { return t }
+            return (raw(t) - low) / (high - low)
         }
     }
 }
@@ -164,12 +171,39 @@ public func crossfadeReadiness(
     return .ready
 }
 
+// MARK: - Fade length
+
+/// The stretch of the SONG a fade covers. A fade lasts `fadeDuration` seconds on
+/// the clock, and in that time a song at double speed plays twice as much.
+/// Web mirror: `crossfadePolicy.ts::crossfadeWindowSeconds`.
+public func crossfadeWindowSeconds(fadeDuration: Double, speed: Double) -> Double {
+    max(0, fadeDuration) * (speed > 0 ? speed : 1)
+}
+
+/// How long a fade starting at `position` may last, in seconds on the clock, or
+/// nil when it must not start. A fade never outlasts the song it leaves: a late
+/// start is shortened to what is left. Below half the chosen length there is no
+/// proper fade any more, and the song plays to its end instead.
+/// Web mirror: `crossfadePolicy.ts::planFadeLength`.
+public func planFadeLength(
+    position: Double,
+    duration: Double,
+    fadeDuration: Double,
+    speed: Double
+) -> Double? {
+    guard fadeDuration > 0, duration > 0 else { return nil }
+    let remaining = (duration - position) / (speed > 0 ? speed : 1)
+    if remaining > fadeDuration { return fadeDuration }
+    return remaining >= fadeDuration / 2 ? remaining : nil
+}
+
 // MARK: - Seek suppression
 
 /// True when a user seek lands inside the playing track's crossfade window
-/// (the last `fadeDuration` seconds). Such a seek suppresses the auto-fade for
-/// the remainder of the track instance — the tail plays out and the natural
-/// end advances — so a held scrub cannot execute one fade per input event.
+/// (the last `fadeDuration` seconds of the song, see `crossfadeWindowSeconds`).
+/// Such a seek suppresses the fade — the tail plays out and the natural end
+/// advances — so a held scrub cannot execute one fade per input event. A seek
+/// back out of the window lifts it.
 /// Web mirror: `src/lib/playbackCore/crossfadePolicy.ts::isSeekInCrossfadeWindow`.
 public func isSeekInCrossfadeWindow(
     position: Double,

@@ -40,6 +40,12 @@ final class CrossfadeTests: XCTestCase {
         XCTAssertLessThan(sig.factor(at: 0.25), 0.5)
         XCTAssertGreaterThan(sig.factor(at: 0.75), 0.5)
 
+        // Every curve starts at 0 and ends at 1, so a fade ends without a jump.
+        for curve in [RampCurve.linear, .exponential, sig] {
+            XCTAssertEqual(curve.factor(at: 0), 0, accuracy: 1e-6)
+            XCTAssertEqual(curve.factor(at: 1), 1, accuracy: 1e-6)
+        }
+
         // Raw-string mapping mirrors the engine's switch-default (1.1 parity).
         XCTAssertEqual(RampCurve(raw: "linear", steepness: 8), .linear)
         XCTAssertEqual(RampCurve(raw: "exponential", steepness: 8), .exponential)
@@ -118,6 +124,26 @@ final class CrossfadeTests: XCTestCase {
             crossfadeReadiness(isPlaying: true, loopOne: false, fadeDuration: 5, currentDuration: 60, nextDuration: 60, targetReady: true),
             .ready
         )
+    }
+
+    // MARK: - Fade length
+
+    func testFadeLengthIsBoundedByWhatIsLeftOfTheSong() {
+        func length(_ position: Double, speed: Double = 1) -> Double? {
+            planFadeLength(position: position, duration: 30, fadeDuration: 6, speed: speed)
+        }
+        XCTAssertEqual(length(24), 6)
+        XCTAssertEqual(length(23.5), 6)
+        XCTAssertEqual(length(25), 5)
+        XCTAssertEqual(length(27), 3)
+        XCTAssertNil(length(27.1))
+        XCTAssertNil(length(31))
+        // At double speed 12 s of the song pass in the 6 s of the fade.
+        XCTAssertEqual(crossfadeWindowSeconds(fadeDuration: 6, speed: 2), 12)
+        XCTAssertEqual(length(18, speed: 2), 6)
+        XCTAssertNil(length(25, speed: 2))
+        XCTAssertNil(planFadeLength(position: 24, duration: 0, fadeDuration: 6, speed: 1))
+        XCTAssertNil(planFadeLength(position: 24, duration: 30, fadeDuration: 0, speed: 1))
     }
 
     // MARK: - Seek suppression

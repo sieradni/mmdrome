@@ -3212,3 +3212,21 @@ The maintainer wanted two things back that the third pass had taken away (pitche
 - **Fills**: `surface-raised` #333 to #2a2a2a (1.46:1 on black), `surface-hover` #1e1e1e to #1c1c1c.
 - Not checked on an iPhone or in Safari; the `setSnapTolerance(0)` call only runs there.
 - **Found in review**: the jump buttons lay over the selection bar in Songs, because the bar came before `ListFrame` in the page. And the browser scrolled a focused row to the top of the scroller, under the head; the scrollers now reserve that height (`scroll-pt-*`). Both are in `listscroll.spec.ts`.
+
+## 2026-12-31 — Downloads that looked gone, and a crossfade that is all or nothing
+
+The maintainer had 900 songs downloaded and saw about 100 offline, without a filter. The case could not be reproduced here, so what follows are the ways found by reading in which it can happen, all closed (A25):
+
+- A preloaded song that was evicted took the claim of the same song's download with it. Every song that plays goes through this.
+- On iOS a manifest that could not be read counted as empty, and the next save wrote that down. This fits "900, then 100" best: the files stay on the phone and nothing names them. They are now found again by the pins, so a phone in this state should repair itself at the next start.
+- A cancelled library load was saved as the whole library.
+- On iOS a cached transcode could be stored as a download and was later deleted as too small.
+
+Also offline: a "Downloaded" button beside Filter, the strip appears when the connection drops in the middle of a session and leads to Downloads, the library is asked for again when the connection returns, "Play all" starts at a song that can play (four copies became one), and a preloaded song stays while there is no connection to fetch it again.
+
+Crossfade (A26): the web version switched to the next song before knowing that it plays. It now waits for `play()`. Late starts are shortened or dropped, the window follows the playback speed, and a queue edit no longer brings back a fade the user had seeked past. Swift got the same length rule and curve ends, lets the fade return after seeking back out or taking off an end-of-track sleep, and does not fade out of a file that is clearly too short.
+
+- The Swift changes compile and their unit tests pass in CI. A test on the phone is still needed.
+- The WebDAV checks failed on every branch: Alpine keeps only the newest build of a package, so the pinned nginx 1.30.6 was gone. The pin is now 1.30.9 and will need the same update when Alpine moves on.
+- If the speed is raised during a fade, the old song ends before the fade does and the new one jumps to its full level.
+- `pushchanges.spec.ts` ("bucket breakdown") failed once in the full run, under load, and passed 12 of 12 alone.

@@ -22,6 +22,7 @@ import assert from 'node:assert/strict'
 import { get } from 'svelte/store'
 import { settings, queue, library, setCurrentTrack, type Track } from '../src/stores/appState'
 import { preloadEntries } from '../src/stores/loadStatus'
+import { offlineRows } from '../src/stores/offlineDownloads'
 import {
   setup as setupPreloader,
   teardown as teardownPreloader,
@@ -167,6 +168,20 @@ test('a cached row is skipped and does not consume the tick', async () => {
   seedQueue(['t1', 't2', 't3', 't4'], 0)
   await tick()
   assert.deepEqual(fetchLog, [urlOf('t2'), urlOf('t3')], 'already-cached t4 skipped without a fetch')
+})
+
+test('a downloaded song is not fetched again, nor reported as a preload', async () => {
+  offlineRows.set({
+    'navidrome-t2': { trackId: 'navidrome-t2', state: 'ready', title: 't2', artist: '', album: '', duration: 1, variant: 'raw', serverBaseKey: 'srv', attempts: 0, addedAt: 0 },
+  })
+  try {
+    await tick()
+    assert.deepEqual(fetchLog, [urlOf('t3')])
+    // A claim left here would outlive the removal of the download.
+    assert.equal(get(preloadEntries)['navidrome-t2'], undefined)
+  } finally {
+    offlineRows.set({})
+  }
 })
 
 // 2. Offline resilience -------------------------------------------------------
