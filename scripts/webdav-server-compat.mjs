@@ -30,7 +30,7 @@ const profiles = [
   { name: 'dufs', image: 'sigoden/dufs:v0.47.0@sha256:e5152c04e41d5a9d785546278b632bf035c8a08c52d7e8d35f4b59681f5ff35a',
     version: 'Dufs 0.47.0', args: ['/data', '-A', '-b', '0.0.0.0', '-p', '8080'] },
   { name: 'wsgidav', image: 'mmdrome-webdav-wsgidav:compat', version: 'WsgiDAV 4.4.0 / cheroot 11.1.2' },
-  { name: 'nginx', image: 'mmdrome-webdav-nginx:compat', version: 'nginx 1.30.6 / dav-ext module' },
+  { name: 'nginx', image: 'mmdrome-webdav-nginx:compat', version: 'nginx 1.30.9 / dav-ext module' },
 ]
 const strict = process.argv.includes('--strict')
 const selected = process.argv.slice(2).filter(arg => arg !== '--strict')
