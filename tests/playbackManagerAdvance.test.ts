@@ -1020,3 +1020,46 @@ test('online: the natural end takes the very next row even with no local bytes (
   assert.equal(get(offlineNotice), null, 'no skip notice online')
   assert.doesNotMatch(String(h.am.activeElement.src), /^blob:/, 'it streamed, exactly as before')
 })
+
+// ── When the web crossfade may be armed ────────────────────────────────────
+
+function armHarness() {
+  const h = makeHarness()
+  resetStores()
+  library.set([t0, t1, t2])
+  queue.set({ userQueue: ['t0', 'navidrome-t1', 'navidrome-t2'], autoQueue: [], recentTrackIds: [], activeIndex: 0 })
+  setCurrentTrack(t0)
+  setPlaybackState('playing')
+  h.m._initialized = true
+  h.web.calls = []
+  return h
+}
+
+test('an end-of-track sleep is never faded over, and the arm returns when it is off', async () => {
+  const h = armHarness()
+  h.stm.armed = true
+  await h.m._setupNextTrack()
+  assert.deepEqual(h.web.calls, ['cancelNext'])
+  h.stm.armed = false
+  await h.m._setupNextTrack()
+  assert.equal(h.web.calls.at(-1), 'prepareNext:navidrome-t1')
+})
+
+test('offline no fade is armed into a song that is only a stream', async () => {
+  const h = armHarness()
+  try {
+    __setNetworkStatus({ isOnline: false })
+    // Availability is unknown here, so the row may be tried; its bytes are not
+    // on the device, so it must not be faded into.
+    await h.m._setupNextTrack()
+    assert.ok(!h.web.calls.some((c) => c.startsWith('prepareNext:navidrome')))
+  } finally {
+    __setNetworkStatus({ isOnline: true })
+  }
+})
+
+test('of two overlapping arms only the newest lands', async () => {
+  const h = armHarness()
+  await Promise.all([h.m._setupNextTrack(), h.m._setupNextTrack()])
+  assert.equal(h.web.calls.filter((c) => c.startsWith('prepareNext:')).length, 1)
+})

@@ -1740,8 +1740,11 @@ public final class NativeAudioEngine: NSObject {
         // which would otherwise insta-fade within 100 ms — one fade per input
         // event while a drag is held). Mid-fade seeks collapse cleanly via
         // cancelScheduled() + the gain reset in scheduleCurrentTrack.
-        if isSeekInCrossfadeWindow(position: target, duration: dur, fadeDuration: crossfadeDuration) {
+        // A seek back out of the window lifts it again.
+        if isSeekInCrossfadeWindow(position: target, duration: fadeEnd(of: track) ?? dur, fadeDuration: fadeWindow) {
             seekSuppressedTrackId = track.trackId
+        } else if seekSuppressedTrackId == track.trackId {
+            seekSuppressedTrackId = nil
         }
         cancelScheduled()
         hasLiveSchedule = false
@@ -2450,7 +2453,10 @@ public final class NativeAudioEngine: NSObject {
     public func setSleepTimer(active: Bool, mode: String, minutes: Double) {
         sleepTimer?.invalidate()
         sleepTimer = nil
+        let wasAtTrackEnd = sleepAtTrackEnd
         sleepAtTrackEnd = false
+        // Taken off in the middle of a song: the fade is possible again.
+        if wasAtTrackEnd, isPlaying { setupCrossfadeMonitor() }
         guard active else { return }
 
         if mode == "endOfTrack" {
@@ -4847,7 +4853,7 @@ public final class NativeAudioEngine: NSObject {
         let readiness = crossfadeReadiness(
             isPlaying: isPlaying,
             loopOne: loopMode == .one,
-            fadeDuration: crossfadeDuration,
+            fadeDuration: fadeWindow,
             currentDuration: current.duration,
             nextDuration: nextDuration,
             targetReady: nextIdx.flatMap { tracks.indices.contains($0) ? loader.localURL(for: tracks[$0]) != nil : nil } ?? false
@@ -4882,7 +4888,8 @@ public final class NativeAudioEngine: NSObject {
               tracks[activeIndex].trackId != fadeAbortedTrackId else { return }
 
         let current = tracks[activeIndex]
-        let transitionPoint = current.duration - crossfadeDuration
+        guard let end = fadeEnd(of: current) else { return }
+        let transitionPoint = end - fadeWindow
         // Stale-clock defense (2026-09-21, the "next track restarts after the
         // crossfade" dump): a measured position PAST this track's duration
         // cannot be this track's clock — it is a previous track's node still
@@ -4901,19 +4908,41 @@ public final class NativeAudioEngine: NSObject {
         let readiness = crossfadeReadiness(
             isPlaying: isPlaying,
             loopOne: loopMode == .one,
-            fadeDuration: crossfadeDuration,
+            fadeDuration: fadeWindow,
             currentDuration: current.duration,
             nextDuration: next.duration,
             targetReady: loader.localURL(for: next) != nil
         )
         reportCrossfadeReadiness(readiness)
         guard readiness == .ready else { return }
+        // A late start (the next file arrived inside the window, the engine was
+        // down) gets a shorter fade, or none: then the song plays to its end.
+        guard let length = planFadeLength(
+            position: currentPosition, duration: end, fadeDuration: crossfadeDuration, speed: speed
+        ) else { return }
 
         crossfade = crossfade.arming(targetIndex: nextIdx)
-        startCrossfade(to: nextIdx)
+        startCrossfade(to: nextIdx, length: length)
     }
 
-    private func startCrossfade(to nextIdx: Int) {
+    /// The stretch of the song a fade covers at the current speed.
+    private var fadeWindow: Double {
+        crossfadeWindowSeconds(fadeDuration: crossfadeDuration, speed: speed)
+    }
+
+    /// Where the playing track really ends: its duration, or the end of the
+    /// scheduled file when that comes a little earlier. A fade measured against a
+    /// later end is cut off when the file runs out, and the next song jumps to
+    /// full level. Nil when the file is clearly short: it may be cut off, which
+    /// the natural end has to judge, so no fade covers it up.
+    private func fadeEnd(of track: NativeTrack) -> Double? {
+        let duration = effectiveDuration(of: track)
+        guard scheduledSegmentSeconds > 0, scheduledSegmentSeconds < duration else { return duration }
+        let missing = duration - scheduledSegmentSeconds
+        return missing <= DownloadSanity.nearEndFinalizeEpsilonSeconds ? scheduledSegmentSeconds : nil
+    }
+
+    private func startCrossfade(to nextIdx: Int, length: Double) {
         // Third direct-play path (standbyNode.play() below): the monitor timer
         // keeps ticking on the main run loop even after iOS tears the engine
         // down (interruption / background death), so the next due fade can
@@ -4930,10 +4959,12 @@ public final class NativeAudioEngine: NSObject {
             crossfade = .idle
             return
         }
-        guard let file = try? AVAudioFile(forReading: localURL) else {
-            // A cached path can still be corrupt. Evict and restart its fetch;
+        guard let file = try? AVAudioFile(forReading: localURL), file.length > 0 else {
+            // A cached path can still be corrupt, and so can a download (only
+            // the exact file that failed is removed). Evict and restart its fetch;
             // the completion will re-check the active window on the main thread.
             eventAdd(.danger, "crossfade", "target file could not be opened: \(nextTrack.trackId) — evicting and re-fetching")
+            loader.removeOfflineCopy(servedFrom: localURL, trackId: nextTrack.trackId)
             loader.evict(nextTrack.trackId, variant: TrackVariant(url: nextTrack.url))
             loader.prefetch(nextTrack) { [weak self] _, _ in
                 self?.crossfadeMonitorTick()
@@ -4947,7 +4978,7 @@ public final class NativeAudioEngine: NSObject {
         eventAdd(.info, "crossfade", "fade start current=\(currentTrackId) target=\(nextTrack.trackId) position=\(formattedPosition)")
         let targetGain = Float(nextTrack.replayGainLinear(mode: replayGainMode))
         let startGain = activeGain.outputVolume
-        let duration = Float(crossfadeDuration)
+        let duration = Float(length)
 
         // Keep the current generation: we must NOT invalidate the active player's
         // pending completion, which is what finalizes the crossfade at its natural end.

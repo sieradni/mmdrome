@@ -15,6 +15,54 @@
  * the decision layer; `audioManager` is the device driver.
  */
 
+/**
+ * The stretch of the SONG a fade covers. A fade lasts `fadeDuration` seconds on
+ * the clock, and in that time a song at double speed plays twice as much.
+ */
+export function crossfadeWindowSeconds(fadeDuration: number, speed: number): number {
+  return Math.max(0, fadeDuration) * (speed > 0 ? speed : 1)
+}
+
+/**
+ * How long a fade starting at `position` may last, in seconds on the clock, or
+ * null when it must not start at all.
+ *
+ * A fade never outlasts the song it leaves: one that starts late (a throttled
+ * timer, a next song that was slow to open) is shortened to what is left. Below
+ * half the chosen length there is no proper fade any more, and the song plays
+ * to its end instead.
+ */
+export function planFadeLength(input: {
+  position: number
+  /** Metadata duration of the playing track. */
+  duration: number
+  fadeDuration: number
+  speed: number
+}): number | null {
+  const { position, duration, fadeDuration } = input
+  if (fadeDuration <= 0 || duration <= 0) return null
+  const remaining = (duration - position) / (input.speed > 0 ? input.speed : 1)
+  if (remaining > fadeDuration) return fadeDuration
+  return remaining >= fadeDuration / 2 ? remaining : null
+}
+
+export type CrossfadeCurve = 'exponential' | 'linear' | 'sigmoid'
+
+/**
+ * Progress of a fade at time fraction `t`: 0 at the start and exactly 1 at the
+ * end on every curve. The incoming gain is this value and the outgoing gain is
+ * the rest, so the two always add up to full level. Swift mirror:
+ * `RampCurve.factor(at:)`.
+ */
+export function crossfadeProgress(curve: CrossfadeCurve, t: number, steepness: number): number {
+  const x = Math.min(1, Math.max(0, t))
+  if (curve === 'linear') return x
+  if (curve === 'exponential') return x * x
+  const sigmoid = (at: number) => 1 / (1 + Math.exp(-steepness * (at - 0.5)))
+  const low = sigmoid(0)
+  return (sigmoid(x) - low) / (sigmoid(1) - low)
+}
+
 export type CrossfadeBlockReason =
   | 'disabled'
   | 'missingCurrentDuration'
@@ -24,7 +72,8 @@ export type CrossfadeBlockReason =
   | 'seekSuppressed'
 
 export interface CrossfadeGateInput {
-  /** Configured crossfade length in seconds (0 = feature off). */
+  /** The stretch of the song the fade covers, in seconds
+   *  (`crossfadeWindowSeconds`; 0 = feature off). */
   fadeDuration: number
   /** Metadata duration of the PLAYING track (0 = unknown). */
   currentDuration: number
@@ -36,7 +85,7 @@ export interface CrossfadeGateInput {
    * must never run blind into a target that may end mid-ramp.
    */
   nextDuration: number | null
-  /** A user seek landed inside this track's window — suppress until reload. */
+  /** The last user seek landed inside this track's window. */
   seekSuppressed: boolean
 }
 
@@ -71,9 +120,9 @@ export function evaluateCrossfadeGate(input: CrossfadeGateInput): CrossfadeGate 
 
 /**
  * True when a user seek lands INSIDE the playing track's crossfade window
- * (the last `fadeDuration` seconds). Such a seek latches the suppression for
- * the remainder of the track instance — the tail plays out and the normal
- * natural-end chain advances. Seeks elsewhere leave automation intact.
+ * (the last `fadeDuration` seconds of the song, see `crossfadeWindowSeconds`).
+ * Such a seek suppresses the fade: the tail plays out and the natural end
+ * advances. Once the playhead is before the window again the fade is back.
  */
 export function isSeekInCrossfadeWindow(
   positionSeconds: number,
