@@ -172,7 +172,7 @@ function setupTimed(): { transport: NativeTransport; client: FakeClient; plugin:
 test('init registers engine callbacks that forward policy events', async () => {
   const { transport, client } = setup()
   const changed: string[] = []
-  const states: Array<'playing' | 'paused'> = []
+  const states: string[] = []
   const ended: TransportEndedEvent[] = []
   transport.onTrackChanged = (id) => changed.push(id)
   transport.onPlaybackState = (s) => states.push(s)

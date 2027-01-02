@@ -229,6 +229,7 @@ final class TrackFileLoader {
     /// True while a staged stream writer owns a key (the engine's retry
     /// consults it before restarting a staged load).
     var hasActiveWriter: Bool { streamWriter != nil }
+    var activeWriterTrackId: String? { streamWriter?.track.trackId }
     /// True while the active writer is an EPHEMERAL epoch transfer (Phase 2):
     /// the engine cancels precisely this one on supersession/discard, so a
     /// row's own writer is never torn down by an epoch operation.

@@ -115,6 +115,10 @@ export class WebBgTransport {
   onLoad: ((target: 'fg' | 'bg', decision: LoadDecision) => void | Promise<void>) | null = null
   onStop: ((target: 'fg' | 'bg') => void) | null = null
   onParked: ((trackId: string) => void) | null = null
+  /** Sound stopped, or did not start, without a user command: another app took
+   *  the audio, a play() was refused, the queue ended. The manager owns the
+   *  button, and a stale 'playing' there swallows the next press (A27). */
+  onSilent: (() => void) | null = null
   onTick: ((position: number) => void) | null = null
   /** Every trackEnded event the machine processes, with its fromError flag —
    *  the manager's loop-one bound counts give-up cycles from this (2026-09-20). */
@@ -144,6 +148,7 @@ export class WebBgTransport {
     const el = this._engine.createBgElement()
     this._el = el
     el.addEventListener('ended', this._onEnded)
+    el.addEventListener('pause', this._onPause)
     el.addEventListener('error', this._onError)
     if (this._engine.isIOS) {
       document.addEventListener('visibilitychange', this._onVisibility)
@@ -153,6 +158,7 @@ export class WebBgTransport {
   teardown(): void {
     if (this._el) {
       this._el.removeEventListener('ended', this._onEnded)
+      this._el.removeEventListener('pause', this._onPause)
       this._el.removeEventListener('error', this._onError)
     }
     if (this._engine.isIOS) {
@@ -187,6 +193,8 @@ export class WebBgTransport {
 
   /** Lock-screen/app play while engaged (park-pending resumes the parked tail). */
   mediaPlay(): void {
+    // iOS may freeze the page before the 'pause' event arrives.
+    if (this._state.name === 'bg-playing' && this._el?.paused) this._state = { name: 'bg-paused' }
     void this._dispatch({ type: 'playCmd' })
   }
 
@@ -229,6 +237,18 @@ export class WebBgTransport {
     const prevFgSrc = this._deps.fgElement().src
     this._deps.fgElement().src = url
     return this._settlePlay(++this._settleToken, prevFgSrc)
+  }
+
+  /** Loads without playing: the user paused while the source was resolving.
+   *  False when an exit raced it (the fg element then takes the source). */
+  parkBgLoad(url: string): boolean {
+    ++this._settleToken
+    if (!this._el || !this.engaged) return false
+    this._el.src = url
+    this._el.playbackRate = this._speed
+    this._deps.fgElement().src = url
+    if (this._state.name === 'handoff') this._state = { name: 'bg-paused' }
+    return true
   }
 
   /** Aborts an in-flight bg load without touching the element (pendingStop
@@ -344,6 +364,14 @@ export class WebBgTransport {
     void this._dispatch(this._endEvent(false))
   }
 
+  private readonly _onPause = (): void => {
+    // Our own pauses leave bg-playing first, so this one came from outside.
+    if (this._state.name !== 'bg-playing' || !this._el?.paused || this._el.ended) return
+    dbgAlways('bg', 'bg element paused by the system')
+    this._state = { name: 'bg-paused' }
+    this.onSilent?.()
+  }
+
   private readonly _onError = (): void => {
     if (!this.engaged || !this._el) return
     dbgDanger('bg', `bg element error while ${this._state.name}`)
@@ -381,6 +409,9 @@ export class WebBgTransport {
     // Park extras fire only on the transition INTO park-pending — a re-trip
     // that stays parked must not re-report the park.
     if (prev.name !== 'park-pending' && t.state.name === 'park-pending') this._park()
+    // A bg load that never started, or a swap whose fg element the system
+    // paused meanwhile: either way nothing is audible.
+    if (event.type === 'bgFailed' && prev.name === 'handoff' && (t.state.name === 'bg-paused' || this._deps.fgElement().paused)) this.onSilent?.()
   }
 
   private async _executeCommand(command: BgCommand, event: BgEvent, prev: BgState): Promise<void> {
@@ -407,17 +438,35 @@ export class WebBgTransport {
         this._el?.pause()
         return
       case 'play':
-        this._el?.play().catch(() => {})
+        this._el?.play().then(
+          () => { if (this._state.name === 'bg-playing') this._startTick() },
+          () => {
+            if (this._state.name !== 'bg-playing' || !this._el?.paused) return
+            this._state = { name: 'bg-paused' }
+            this.onSilent?.()
+          },
+        )
         return
       case 'resumeFg':
         this._deps.fgElement().currentTime = command.position
-        await this._deps.fgElement().play().catch(() => {})
-        await this._dispatch({ type: 'resumed' })
+        {
+          const resumed = await this._deps.fgElement().play().then(() => true, () => false)
+          await this._dispatch({ type: 'resumed' })
+          if (!resumed && this._deps.fgElement().paused) this.onSilent?.()
+        }
         return
       case 'carryPaused':
         this._deps.fgElement().currentTime = command.position
+        this.onSilent?.()
         return
       case 'stop':
+        if (command.target === 'bg' && this._el) {
+          // The queue is over: the next Play starts this song from the top
+          // instead of playing its last moment.
+          this._el.pause()
+          this._el.currentTime = 0
+          this.onSilent?.()
+        }
         this.onStop?.(command.target)
         return
     }

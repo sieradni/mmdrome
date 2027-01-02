@@ -52,7 +52,10 @@ export type TransportEndedEvent =
  * can press play), undecodable bytes advance past the dead track, and
  * superseded loads stay silent. Never invents a name: an exotic rejection
  * keeps whatever (or no) name it carried, which routes to the legacy stop.
+ * `START_PAUSED` = the user paused before the song started: it stays loaded.
  */
+export const START_PAUSED = 'StartPaused'
+
 export interface PlayLoadedResult {
   started: boolean
   errorName: string | null

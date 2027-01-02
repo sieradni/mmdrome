@@ -20,6 +20,8 @@ import {
 const STANDBY_LEAD_S = 10
 
 const WORKLET_CACHE_BUST = '1' // increment when public/*-processor.js files change
+/** How long a Play waits for the AudioContext before it goes on without it. */
+const CONTEXT_RESUME_LIMIT_MS = 1000
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
@@ -229,6 +231,27 @@ class AudioManager {
     this._initialized = true
   }
 
+  /** Resume, but never wait for it longer than the limit: a context that iOS
+   *  holds back keeps the promise open for as long as it likes, and every Play
+   *  waits behind it. `reset` is the workaround for the iOS zombie context. */
+  private async _resumeContext(ctx: AudioContext, reset: boolean): Promise<boolean> {
+    const attempt = (async () => {
+      if (reset) await ctx.suspend().catch(() => {})
+      await ctx.resume()
+    })().catch(() => {})
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([attempt, new Promise<void>((done) => { timer = setTimeout(done, CONTEXT_RESUME_LIMIT_MS) })])
+    clearTimeout(timer)
+    return ctx.state === 'running'
+  }
+
+  /** After play(): can this be heard? An element feeding a stopped context
+   *  "plays" in silence. Asks once more, now that the element holds the audio. */
+  async confirmAudible(): Promise<boolean> {
+    if (!this._webAudioReady || !this._ctx || this._ctx.state === 'running') return true
+    return this._resumeContext(this._ctx, false)
+  }
+
   /** Suspends/resumes a suspended AudioContext (irrecoverable contexts fall back
    *  to plain element audio) and re-applies the effects graph. Called when
    *  exiting background mode — iOS suspends the context while backgrounded. */
@@ -236,14 +259,8 @@ class AudioManager {
     if (!this._ctx) return
     if (this._ctx.state !== 'running') {
       dbgAlways('engine', `bg-exit ctx revive (state=${this._ctx.state})`)
-      try {
-        await this._ctx.suspend()
-        await this._ctx.resume()
-        dbgAlways('engine', `bg-exit ctx revived → ${this._ctx.state}`)
-      } catch {
-        /* Context irrecoverable — play() on element will use system audio */
-        dbgDanger('engine', `bg-exit ctx revive FAILED (state=${this._ctx.state}) — plain element audio`)
-      }
+      if (await this._resumeContext(this._ctx, true)) dbgAlways('engine', `bg-exit ctx revived → ${this._ctx.state}`)
+      else dbgDanger('engine', `bg-exit ctx revive FAILED (state=${this._ctx.state})`)
     }
     this.reapplyEffects()
   }
@@ -328,15 +345,9 @@ class AudioManager {
         // Safari fires 'interrupted' and iOS suspends the ctx in background —
         // a stuck suspended ctx is THE "audio died after lock screen" class.
         dbgAlways('engine', `ctx revive attempt (state=${this._ctx.state})`)
-        try {
-          /* Work around iOS zombie AudioContext: suspend then resume resets state */
-          await this._ctx.suspend()
-          await this._ctx.resume()
-          dbgAlways('engine', `ctx revived → ${this._ctx.state}`)
-        } catch {
-          /* Context irrecoverable — new context can't reuse these audio elements */
-          dbgDanger('engine', `ctx revive FAILED (state=${this._ctx.state})`)
-        }
+        /* A new context can't reuse these audio elements, so revive this one. */
+        if (await this._resumeContext(this._ctx, true)) dbgAlways('engine', `ctx revived → ${this._ctx.state}`)
+        else dbgDanger('engine', `ctx revive FAILED (state=${this._ctx.state})`)
       }
       return true
     }
@@ -345,7 +356,7 @@ class AudioManager {
     try {
       this._ctx = new AudioContext()
       if (this._ctx.state === 'suspended') {
-        await this._ctx.resume()
+        await this._resumeContext(this._ctx, false)
       }
 
       try {

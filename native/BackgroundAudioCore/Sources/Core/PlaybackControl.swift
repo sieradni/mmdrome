@@ -89,6 +89,26 @@ public struct PlaybackControl: Equatable {
     }
 }
 
+/// What a play/pause button may claim. The button in the app and a toggle from
+/// a headset both follow this ONE answer (E15). "Wants to play" is not enough:
+/// while another app holds the audio, or after iOS refused to start, the wish
+/// stands but nothing is coming, and a press must then play.
+public enum PlaybackPresentation: Equatable {
+    case playing
+    /// Silent, but sound follows without another press (loading, buffering).
+    case waiting
+    case paused
+
+    public static func resolve(
+        rendering: Bool, desiredPlaying: Bool, interrupted: Bool, startFailed: Bool
+    ) -> PlaybackPresentation {
+        if rendering { return .playing }
+        return desiredPlaying && !interrupted && !startFailed ? .waiting : .paused
+    }
+
+    public var pressPauses: Bool { self != .paused }
+}
+
 public enum PlaybackCommand: Equatable {
     case play, pause, toggle, next, previous, seek(Double)
 
@@ -116,7 +136,7 @@ public enum PlaybackCommandInterpreter {
     public static func perform(
         _ command: PlaybackCommand,
         hasContent: Bool,
-        desiredPlaying: Bool,
+        pressPauses: Bool,
         execute: (PlaybackCommand) -> Void,
         publish: () -> Void
     ) -> PlaybackCommandResult {
@@ -125,7 +145,7 @@ public enum PlaybackCommandInterpreter {
         }
         guard hasContent else { return .noContent }
         let semantic: PlaybackCommand = command == .toggle
-            ? (desiredPlaying ? .pause : .play) : command
+            ? (pressPauses ? .pause : .play) : command
         execute(semantic)
         // Includes idempotent commands and accepted-but-buffering Play.
         publish()

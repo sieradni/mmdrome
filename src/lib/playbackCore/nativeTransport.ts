@@ -115,7 +115,7 @@ export interface NativePluginClient {
 export interface NativeEngineClient {
   init(callbacks: {
   onTrackChanged(trackId: string, queueEntryId?: string): void
-  onPlaybackStateChanged(playing: boolean, desiredPlaying?: boolean): void
+  onPlaybackStateChanged(playing: boolean, desiredPlaying?: boolean, waiting?: boolean): void
   onQueueEnded(): void
   onError(message: string, recovery?: 'stop'): void
   /** Seek-epoch lifecycle (Phase 2, 2026-10-07) — telemetry only, forwarded
@@ -143,10 +143,15 @@ const defaultTimers: NativeTransportTimers = {
 
 const NATIVE_RETRY: RetryPolicyConfig = { maxAttempts: 2, baseDelayMs: 1000 }
 
+/** `buffering` = silent now, but the engine goes on by itself. */
+export type NativePlaybackState = 'playing' | 'buffering' | 'paused'
+
 interface EngageRequest {
   snapshot: NativeSnapshotTrack[]
   activeIndex: number
   loopMode: NativeLoopMode
+  /** False once the user paused while this request was still queued (A28). */
+  autoPlay: boolean
   /** Resolves the CALLER's promise with this request's own outcome (see engage). */
   resolve: (ok: boolean) => void
 }
@@ -188,6 +193,13 @@ export class NativeTransport {
   private _desiredPlaying = true
   private _retryRevision = 0
   get loadFailed(): boolean { return this._loadFailed }
+  /** False after a Pause no newer Play or load has replaced. */
+  get desiredPlaying(): boolean { return this._desiredPlaying }
+  /** What the engine last said about the CURRENT command, null until it did.
+   *  A settled command is not proof of sound: the engine may have been refused
+   *  the audio session (A27). */
+  private _reportedState: NativePlaybackState | null = null
+  get reportedState(): NativePlaybackState | null { return this._reportedState }
 
   private _retryTrackId: string | null = null
   private _retryCancel: (() => void) | null = null
@@ -200,7 +212,7 @@ export class NativeTransport {
   /** Seek-epoch lifecycle (Phase 2): forwarded from the engine's event. */
   onStreamEpoch: ((event: StreamEpochTrailEvent) => void) | null = null
   onTrackEnded: ((event: TransportEndedEvent) => void) | null = null
-  onPlaybackState: ((state: 'playing' | 'paused') => void) | null = null
+  onPlaybackState: ((state: NativePlaybackState) => void) | null = null
   onRetry: ((trackId: string) => void) | null = null
   onTick: ((position: number) => void) | null = null
   /** The native recovery ladder surfaced (engine unavailable): the manager
@@ -254,14 +266,16 @@ export class NativeTransport {
         if (this._engaged) this._lastTrackId = trackId
         this.onTrackChanged?.(trackId, entryId)
       },
-      onPlaybackStateChanged: (playing, desiredPlaying) => {
+      onPlaybackStateChanged: (playing, desiredPlaying, waiting) => {
         // A remote/user Pause can arrive while rendering is already false.
         // Only explicit intent=false cancels retries; buffering/interruption
         // and legacy native builds (field absent) keep their retry ownership.
         if (desiredPlaying !== undefined) this._desiredPlaying = desiredPlaying
         if (desiredPlaying === false) this._resetRetry()
         if (playing) this._loadFailed = false
-        this.onPlaybackState?.(playing ? 'playing' : 'paused')
+        const state = playing ? 'playing' : waiting ? 'buffering' : 'paused'
+        if (waiting !== undefined) this._reportedState = state
+        this.onPlaybackState?.(state)
       },
       onQueueEnded: () => this.onTrackEnded?.({ kind: 'natural', fromError: false }),
       onError: (message, recovery) => this._handleEngineError(message, recovery),
@@ -298,7 +312,7 @@ export class NativeTransport {
     loopMode: NativeLoopMode,
   ): Promise<boolean> {
     const { promise, resolve } = deferred()
-    const request: EngageRequest = { snapshot, activeIndex, loopMode, resolve }
+    const request: EngageRequest = { snapshot, activeIndex, loopMode, autoPlay: true, resolve }
     if (this._engageCycle !== null) {
       if (this._pendingEngage !== null) this._pendingEngage.resolve(true)
       this._pendingEngage = request
@@ -379,7 +393,8 @@ export class NativeTransport {
       return false
     }
     this._loadFailed = false
-    this._desiredPlaying = true
+    this._desiredPlaying = request.autoPlay
+    this._reportedState = null
     this._lastTrackId = active.trackId
     const retryTarget = this._retryTrackId
     const mem = this._seekMemory
@@ -398,7 +413,7 @@ export class NativeTransport {
           tracks: request.snapshot,
           activeIndex: request.activeIndex,
           loopMode: request.loopMode,
-          autoPlay: true,
+          autoPlay: request.autoPlay,
         })
       } else {
         await plugin.setQueue({
@@ -537,12 +552,17 @@ export class NativeTransport {
 
   play(): Promise<void> {
     this._desiredPlaying = true
+    this._reportedState = null
+    if (this._pendingEngage !== null) this._pendingEngage.autoPlay = true
     this._failedTracks.clear()
     return this._client.plugin().play()
   }
 
   pause(): Promise<void> {
     this._desiredPlaying = false
+    // A queued load runs AFTER this pause reaches the engine: it must load its
+    // row silently, or the song the user just paused starts anyway (A28).
+    if (this._pendingEngage !== null) this._pendingEngage.autoPlay = false
     this._resetRetry()
     return this._client.plugin().pause()
   }
@@ -622,6 +642,9 @@ export class NativeTransport {
         // A shared outage must not consume the rest of the listening queue.
         trailBridge('event', 'retryCircuitOpen')
         this.onPlaybackState?.('paused')
+        // Nothing is coming any more, so the engine must not keep wanting to
+        // play: a headset toggle would then pause the silence (A27).
+        void this.pause().catch(() => {})
         // Say WHY it stopped: the manager's notice is the only feedback a
         // paused player has (three dead rows used to end in silence).
         this.onGiveUpCircuit?.()

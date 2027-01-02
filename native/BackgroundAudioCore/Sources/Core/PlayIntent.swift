@@ -69,6 +69,12 @@ public enum PlayIntent {
         return .plainResume
     }
 
+    /// Is THIS row's load under way? A writer that still finishes an earlier row
+    /// does not count: Play would wait for bytes that never reach this row.
+    public static func loadInFlight(trackId: String, writerTrackId: String?, downloadTrackIds: [String]) -> Bool {
+        writerTrackId == trackId || downloadTrackIds.contains(trackId)
+    }
+
     /// The position a row's FIRST schedule must start from (Phase 1): a seek
     /// that landed before any source could be scheduled is parked by the
     /// engine and applied here, instead of being dropped to 0 (or reported as
