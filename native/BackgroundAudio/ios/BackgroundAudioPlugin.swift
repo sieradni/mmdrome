@@ -87,7 +87,7 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let executedAt = ProcessInfo.processInfo.systemUptime
         let before = engine.controlState()
         let result = PlaybackCommandInterpreter.perform(command,
-            hasContent: engine.currentTrack() != nil, desiredPlaying: engine.desiredPlaying,
+            hasContent: engine.currentTrack() != nil, pressPauses: engine.presentation.pressPauses,
             execute: { semantic in
                 switch semantic {
                 case .play: self.engine.play()
@@ -444,6 +444,7 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             // trackChanged event fired synchronously above, but if the caller
             // restarts the same track (oldId==newId) no event fires and the previous
             // track's artwork/duration would linger until the next timer tick.
+            self.notifyPlaybackState(includeIntent: false)
             self.refreshNowPlaying()
             call.resolve()
         }
@@ -479,6 +480,7 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         performOnMain { [weak self] in
             guard let self else { call.resolve(); return }
             self.engine.playTrack(at: index, autoPlay: autoPlay)
+            self.notifyPlaybackState(includeIntent: false)
             self.refreshNowPlaying(publisher: "play-track")
             call.resolve()
         }
@@ -876,7 +878,7 @@ public class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private func notifyPlaybackState(includeIntent: Bool = true) {
         // Intent is included at semantic command/session/sleep boundaries.
         // Rendering-only transitions cannot claim an explicit user Pause.
-        var data: [String: Any] = ["playing": engine.isCurrentlyPlaying]
+        var data: [String: Any] = ["playing": engine.isCurrentlyPlaying, "waiting": engine.presentation == .waiting]
         if includeIntent { data["desiredPlaying"] = engine.desiredPlaying }
         notifyListeners("playbackStateChanged", data: data)
     }

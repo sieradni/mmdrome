@@ -246,6 +246,7 @@ public final class NativeAudioEngine: NSObject {
     private func beginPlaybackSession(autoPlay: Bool, replacingOccurrence: Bool = true) {
         cancelEngineRecovery()
         cancelActiveLoadRetries()
+        startFailed = false
         if replacingOccurrence { control.replace(playing: autoPlay) }
         else { control.request(playing: autoPlay) }
     }
@@ -384,6 +385,8 @@ public final class NativeAudioEngine: NSObject {
     private var cachedPosition: Double = 0
 
     private var isPlaying = false
+    /// iOS refused the last start and none has succeeded since.
+    private var startFailed = false
     /// True once a schedule exists that can be resumed (vs. an empty queue).
     private var hasLiveSchedule = false
     /// Phase 1 (2026-10-07, seek-intent plan): a seek that landed before any
@@ -845,6 +848,7 @@ public final class NativeAudioEngine: NSObject {
     private func noteEngineStartSucceeded() {
         engineRecoveryTimer?.invalidate()
         engineRecoveryTimer = nil
+        startFailed = false
         let recovered = availability.recordStartSuccess()
         // A start that SUCCEEDED while the flag reads true is itself proof the
         // interruption is over (2026-10-08 stale-flag fix).
@@ -862,7 +866,12 @@ public final class NativeAudioEngine: NSObject {
         guard control.desiredPlaying else { return false }
         resumeAfterEngineRecovery = true
         cachedPosition = currentPosition
+        startFailed = true
+        // The button must learn of it even when nothing was rendering before:
+        // a load that ends here was shown as waiting until now (E15).
+        let wasPlaying = isPlaying
         setPlaying(false)
+        if !wasPlaying { onPlaybackStateChanged?(false) }
         // Only `sessionNotActive` is consistent with a genuinely active
         // interruption; any other kind proves the session was activatable, so
         // a still-true flag is STALE and must not disarm the ladder
@@ -976,6 +985,9 @@ public final class NativeAudioEngine: NSObject {
             cancelEngineRecovery()
             cancelActiveLoadRetries()
             interruptionBeginCount += 1
+            // A song that was still loading was shown as waiting. Nothing
+            // stops rendering then, so nothing else reports the change (E15).
+            if !isPlaying { onPlaybackStateChanged?(false) }
         } else {
             interruptionEndCount += 1
         }
@@ -1006,6 +1018,7 @@ public final class NativeAudioEngine: NSObject {
         // Even a still-running graph may have lost session ownership. An
         // allowed interruption end must reactivate before touching its nodes.
         resumeAcceptedIntent(reactivateSession: true)
+        if !isPlaying { onPlaybackStateChanged?(false) }
     }
 
     /// Explicit user-requested restart (bridge `restartAudioEngine`): clears
@@ -1541,9 +1554,11 @@ public final class NativeAudioEngine: NSObject {
 
     public func play() {
         guard currentTrack() != nil else { return }
-        // Explicit duplicate Play is idempotent. Toggle is resolved against
-        // desired intent by the shared command interpreter, not rendering.
+        // Explicit duplicate Play is idempotent. Toggle is resolved by the
+        // shared command interpreter against `presentation` (E15).
         if !control.desiredPlaying || control.interrupted { control.request(playing: true) }
+        // A new press gets a new answer; a refusal below sets this again.
+        startFailed = false
         resumeAcceptedIntent(reactivateSession: true)
     }
 
@@ -1726,7 +1741,7 @@ public final class NativeAudioEngine: NSObject {
     }
 
     public func togglePlayPause() {
-        control.desiredPlaying ? pause() : play()
+        presentation.pressPauses ? pause() : play()
     }
 
     public func seek(to seconds: Double) {
@@ -2517,6 +2532,11 @@ public final class NativeAudioEngine: NSObject {
     public var currentIndex: Int { activeIndex }
     public var isCurrentlyPlaying: Bool { isPlaying }
     public var desiredPlaying: Bool { control.desiredPlaying }
+    public var presentation: PlaybackPresentation {
+        PlaybackPresentation.resolve(
+            rendering: isPlaying, desiredPlaying: control.desiredPlaying,
+            interrupted: control.interrupted, startFailed: startFailed)
+    }
     public var queueCount: Int { tracks.count }
     public var currentTrackId: String { currentTrack()?.trackId ?? "" }
     public var currentQueueEntryId: String? { currentTrack()?.queueEntryId }
@@ -3416,7 +3436,9 @@ public final class NativeAudioEngine: NSObject {
     /// track error. The staged writer is single-row by construction
     /// (`startStagedLoad` runs for the active row only).
     private func loadInFlight(for track: NativeTrack) -> Bool {
-        loader.hasActiveWriter || loader.inFlightProgress.contains { $0.trackId == track.trackId }
+        PlayIntent.loadInFlight(
+            trackId: track.trackId, writerTrackId: loader.activeWriterTrackId,
+            downloadTrackIds: loader.inFlightProgress.map { $0.trackId })
     }
 
     // MARK: - Staged streaming (A15 Phase 2)
@@ -4646,6 +4668,7 @@ public final class NativeAudioEngine: NSObject {
     private func setPlaying(_ playing: Bool) {
         if isPlaying == playing { return }
         isPlaying = playing
+        if playing { startFailed = false }
         // Preload-progress sampling rides the ENGAGED session, not the playing
         // state: while paused, downloads still run (the preload window and a
         // resumed track's own bytes) and their tints must not freeze. The

@@ -31,6 +31,8 @@ class FakeEl {
   src = ''
   currentTime = 0
   paused = false
+  removeAttribute(): void { this.src = '' }
+  load(): void {}
 }
 
 class FakeAudioManager {

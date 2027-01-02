@@ -76,4 +76,11 @@ final class PlayIntentTests: XCTestCase {
         // A negative/nonsense park can never rewind past the file start.
         XCTAssertEqual(PlayIntent.firstScheduleStartSeconds(pendingSeekSeconds: -3), 0)
     }
+
+    func testAnotherRowsWriterIsNotThisRowsLoad() {
+        XCTAssertFalse(PlayIntent.loadInFlight(trackId: "b", writerTrackId: "a", downloadTrackIds: ["c"]))
+        XCTAssertFalse(PlayIntent.loadInFlight(trackId: "b", writerTrackId: nil, downloadTrackIds: []))
+        XCTAssertTrue(PlayIntent.loadInFlight(trackId: "b", writerTrackId: "b", downloadTrackIds: []))
+        XCTAssertTrue(PlayIntent.loadInFlight(trackId: "b", writerTrackId: "a", downloadTrackIds: ["b"]))
+    }
 }

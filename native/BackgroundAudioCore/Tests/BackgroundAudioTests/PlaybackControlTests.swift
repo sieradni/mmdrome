@@ -101,7 +101,7 @@ final class PlaybackControlTests: XCTestCase {
         var publicationStates: [Bool] = []
         func issue(_ command: PlaybackCommand) {
             let result = PlaybackCommandInterpreter.perform(command,
-                hasContent: true, desiredPlaying: desired,
+                hasContent: true, pressPauses: desired,
                 execute: { semantic in
                     effects.append(semantic)
                     switch semantic {
@@ -127,12 +127,12 @@ final class PlaybackControlTests: XCTestCase {
         let commands: [PlaybackCommand] = [.play, .pause, .toggle, .next, .previous, .seek(12)]
         for command in commands {
             XCTAssertEqual(PlaybackCommandInterpreter.perform(command,
-                hasContent: false, desiredPlaying: false,
+                hasContent: false, pressPauses: false,
                 execute: { _ in executions += 1 }, publish: { publications += 1 }), .noContent)
         }
         for position in [-1.0, Double.nan, Double.infinity] {
             XCTAssertEqual(PlaybackCommandInterpreter.perform(.seek(position),
-                hasContent: true, desiredPlaying: true,
+                hasContent: true, pressPauses: true,
                 execute: { _ in executions += 1 }, publish: { publications += 1 }), .invalid)
         }
         XCTAssertEqual(executions, 0)
@@ -145,14 +145,14 @@ final class PlaybackControlTests: XCTestCase {
         var rendering = false
         var assignedRate = 1.0
         XCTAssertEqual(PlaybackCommandInterpreter.perform(.play,
-            hasContent: true, desiredPlaying: control.desiredPlaying,
+            hasContent: true, pressPauses: control.desiredPlaying,
             execute: { _ in control.request(playing: true) },
             publish: { assignedRate = rendering ? 1 : 0 }), .accepted)
         XCTAssertTrue(control.desiredPlaying)
         XCTAssertEqual(assignedRate, 0)
         let oldRetry = control.lease
         PlaybackCommandInterpreter.perform(.pause,
-            hasContent: true, desiredPlaying: control.desiredPlaying,
+            hasContent: true, pressPauses: control.desiredPlaying,
             execute: { _ in control.request(playing: false); rendering = false },
             publish: { assignedRate = rendering ? 1 : 0 })
         XCTAssertFalse(control.permits(oldRetry))
@@ -220,5 +220,42 @@ final class PlaybackControlTests: XCTestCase {
             control.stop()
             XCTAssertFalse(control.ownsSession(bytes))
         }
+    }
+
+    // MARK: - What a press does (E15)
+
+    private func toggleEffect(_ shown: PlaybackPresentation) -> PlaybackCommand? {
+        var effect: PlaybackCommand?
+        PlaybackCommandInterpreter.perform(.toggle, hasContent: true, pressPauses: shown.pressPauses,
+            execute: { effect = $0 }, publish: {})
+        return effect
+    }
+
+    func testFirstToggleWhileAnotherAppHoldsTheAudioPlays() {
+        var control = PlaybackControl()
+        control.replace(playing: true)
+        control.beginInterruption()
+        XCTAssertTrue(control.desiredPlaying, "the wish survives, for the automatic resume")
+        let shown = PlaybackPresentation.resolve(rendering: false,
+            desiredPlaying: control.desiredPlaying, interrupted: control.interrupted, startFailed: false)
+        XCTAssertEqual(shown, .paused)
+        XCTAssertEqual(toggleEffect(shown), .play)
+    }
+
+    func testFirstToggleAfterARefusedStartPlays() {
+        let shown = PlaybackPresentation.resolve(rendering: false, desiredPlaying: true, interrupted: false, startFailed: true)
+        XCTAssertEqual(shown, .paused)
+        XCTAssertEqual(toggleEffect(shown), .play)
+    }
+
+    func testFirstToggleWhileBufferingPauses() {
+        let shown = PlaybackPresentation.resolve(rendering: false, desiredPlaying: true, interrupted: false, startFailed: false)
+        XCTAssertEqual(shown, .waiting)
+        XCTAssertEqual(toggleEffect(shown), .pause)
+    }
+
+    func testRenderingAndUserPause() {
+        XCTAssertEqual(PlaybackPresentation.resolve(rendering: true, desiredPlaying: true, interrupted: false, startFailed: false), .playing)
+        XCTAssertEqual(PlaybackPresentation.resolve(rendering: false, desiredPlaying: false, interrupted: false, startFailed: false), .paused)
     }
 }

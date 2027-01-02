@@ -44,6 +44,8 @@ Object.getPrototypeOf(db.playQueue).put = (async () => undefined) as never
 
 class FakeEl {
   src = ''
+  removeAttribute(): void { this.src = '' }
+  load(): void { this.paused = true }
   currentTime = 0
   duration = 300
   paused = false
@@ -60,6 +62,7 @@ class FakeAudioManager {
   a = new FakeEl() as unknown as HTMLAudioElement
   b = new FakeEl() as unknown as HTMLAudioElement
   preamp: GainNode | null = null
+  async confirmAudible(): Promise<boolean> { return true }
   async ensureWebAudioReady(): Promise<void> {}
   finishCrossfade(): void {}
   pause(): void { this.activeElement.pause() }

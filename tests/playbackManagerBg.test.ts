@@ -45,6 +45,8 @@ import type { WebBgTransport, BgFacts, LoadDecision } from '../src/lib/playbackC
 
 class FakeEl {
   src = ''
+  removeAttribute(): void { this.src = '' }
+  load(): void { this.paused = true }
   currentTime = 0
   duration = 300
   paused = false
@@ -76,6 +78,7 @@ class FakeAudioManager {
   calls: string[] = []
   finishCrossfade(): void {}
   pause(): void { this.activeElement.pause() }
+  async confirmAudible(): Promise<boolean> { return true }
   async ensureWebAudioReady(): Promise<void> {
     this.calls.push('ensureWebAudioReady')
   }

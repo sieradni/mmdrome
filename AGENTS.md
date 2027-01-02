@@ -8,8 +8,8 @@ This file is loaded into every session, so it holds only what every task needs. 
 
 | Area | Read | Rules |
 |------|------|-------|
-| Web playback, crossfade, retry, low data mode, transcoding | [web-audio](docs/knowledge/web-audio.md) | A1 A2 A4–A8 A10 A12 A13 A23 A26 |
-| Swift engine, bridge, lock screen, streaming on iOS | [native-audio](docs/knowledge/native-audio.md) | A3 A13b A15–A17 E1–E4 E7–E10 E12–E14 |
+| Web playback, crossfade, retry, low data mode, transcoding | [web-audio](docs/knowledge/web-audio.md) | A1 A2 A4–A8 A10 A12 A13 A23 A26–A29 |
+| Swift engine, bridge, lock screen, streaming on iOS | [native-audio](docs/knowledge/native-audio.md) | A3 A13b A15–A17 E1–E4 E7–E10 E12–E15 |
 | Downloads, preloading, playing with no connection, service worker | [offline](docs/knowledge/offline.md) | A14 A18–A22 A24 A25 |
 | Queue, auto queue, shuffle, drag and drop | [queue](docs/knowledge/queue.md) | B1–B8 |
 | Equalizer and sliders | [equalizer](docs/knowledge/equalizer.md) | G1–G13 |

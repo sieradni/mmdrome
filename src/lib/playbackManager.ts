@@ -23,6 +23,7 @@ import { planOfflineAdvance } from './offline/offlineCore'
 import { transcodeParams, type TranscodeParams } from './transcodePolicy'
 import { sleepTimerManager } from './sleepTimer'
 import { WebTransport } from './playbackCore/webTransport'
+import { START_PAUSED } from './playbackCore/types'
 import { WebBgTransport, type BgFacts, type LoadDecision } from './playbackCore/webBgTransport'
 import { NativeTransport } from './playbackCore/nativeTransport'
 import { trailBridge } from './playbackCore/nativeBridgeTrail'
@@ -62,6 +63,8 @@ import {
 import { persistQueue } from './queuePersistence'
 import { cancelScan, cancelTagProbeIfActive } from './metadataScanner'
 import type { Track } from '../stores/appState'
+
+const PLAY_REFUSED_NOTICE = 'Playback could not start. Press play again.'
 
 export class PlaybackManager {
   private _initialized = false
@@ -123,6 +126,9 @@ export class PlaybackManager {
   private _nativeTransport: NativeTransport | null = null
   /** A newer pause supersedes a foreground resume awaiting the audio context. */
   private _foregroundPauseGeneration = 0
+  /** The latest press on web, play or pause. A load resolves its source across
+   *  awaits and must obey the press that is current when it arrives (A28). */
+  private _wantsPlay = true
   /** Test override for Capacitor.isNativePlatform — the glue suite runs under Node. */
   private _isNative: (() => boolean) | null = null
   private _refreshPositionState: () => void = () => {}
@@ -321,6 +327,9 @@ export class PlaybackManager {
       this._stm.parkAtEnd(trackId)
       setPlaybackState('paused')
     }
+    bg.onSilent = () => {
+      if (get(playbackState) !== 'stopped') setPlaybackState('paused')
+    }
     bg.onTick = (position) => {
       currentTime.set(position)
       this._refreshPositionState()
@@ -377,6 +386,7 @@ export class PlaybackManager {
     transport.onEngineUnavailable = () => {
       dbgDanger('playback', 'native audio engine unavailable — halting auto-advance')
       engineUnavailable.set(true)
+      setPlaybackState('paused')
     }
     transport.onEngineRecovered = () => {
       engineUnavailable.set(false)
@@ -930,7 +940,10 @@ export class PlaybackManager {
       return
     }
 
-    setPlaybackState(this._nativeTransport!.loadFailed ? 'paused' : 'playing')
+    const transport = this._nativeTransport!
+    setPlaybackState(
+      transport.loadFailed || transport.desiredPlaying === false ? 'paused' : transport.reportedState ?? 'playing',
+    )
     // setQueue stopped the engine, which also cancelled any armed sleep timer
     // (native `stopPlayback` invalidates the Timer + end-of-track flag). Re-arm
     // the mirror so the sleep intent survives this snapshot (0.2).
@@ -1200,6 +1213,7 @@ export class PlaybackManager {
     // The arm is cancelled BEFORE the async resolve (unchanged): a fade that
     // fires while this load is still resolving would advance the queue under it.
     this._webTransport!.cancelNext()
+    this._wantsPlay = true
 
     const { url, refused } = await this._loadSource(track)
     if (refused) {
@@ -1233,7 +1247,9 @@ export class PlaybackManager {
 
     // The end-of-track sleep timer fired during this transition: keep the
     // loaded track parked instead of letting the play() below resume it.
-    if (this._stm.consumePendingStop()) {
+    // The same for a Pause pressed while the source was resolving.
+    if (this._stm.consumePendingStop() || !this._wantsPlay) {
+      this._webTransport!.parkLoaded(track)
       setPlaybackState('paused')
       this._qm.promoteActiveTrack()
       this._qm.replenishAutoQueue()
@@ -1250,6 +1266,15 @@ export class PlaybackManager {
       // the outcome — writing stopped here would clobber the new track's
       // currentTrack/playing state.
       if (result.errorName === 'AbortError') return
+      // Paused before it started: loaded and waiting. The press that paused it
+      // (or a Play since) already wrote the state.
+      if (result.errorName === START_PAUSED) {
+        this._am.setReplayGainMode(get(settings).replayGainMode ?? 'off')
+        this._qm.promoteActiveTrack()
+        this._qm.replenishAutoQueue()
+        await this._setupNextTrack()
+        return
+      }
       // Undecodable bytes (NotSupportedError) can never play on this device —
       // stopping the whole queue forever strands playback over a single bad
       // file (and over transient decoder failures under load, which surface
@@ -1290,8 +1315,12 @@ export class PlaybackManager {
       }
       setCurrentTrack(null)
       setPlaybackState('stopped')
+      offlineNotice.set(PLAY_REFUSED_NOTICE)
       return
     }
+    const audible = await this._confirmAudible()
+    // A newer load took over while the context was asked.
+    if (get(currentTrack)?.trackId !== track.trackId) return
 
     // Push the RG mode onto the engine on every web load (parity with the
     // pre-extraction path): the settings subscription's `_initialized` guard
@@ -1304,7 +1333,14 @@ export class PlaybackManager {
     this._qm.promoteActiveTrack()
     this._qm.replenishAutoQueue()
 
-    setPlaybackState('playing')
+    // A Pause since then already wrote its state.
+    if (this._wantsPlay) {
+      if (audible) setPlaybackState('playing')
+      else {
+        this._am.pause()
+        this._playRefused('context not running')
+      }
+    }
 
     await this._setupNextTrack()
   }
@@ -1484,7 +1520,11 @@ export class PlaybackManager {
     this._nativeTransport?.disengage()
     if (!this.isNative()) {
       this._am.finishCrossfade()
-      this._am.activeElement.src = ''
+      // Never `src = ''`: it reads back as the page's address, so Play took it
+      // for a song and failed on every press (A29).
+      const el = this._am.activeElement
+      el.removeAttribute('src')
+      el.load()
     }
   }
 
@@ -1752,6 +1792,15 @@ export class PlaybackManager {
     const parked = consumeSeekIntent(this._seekIntent, track.trackId)
     setCurrentTrack(track)
     currentTime.set(parked ? parked.position : 0)
+    if (!this._wantsPlay) {
+      // Paused while the source was resolving: load it, play on the next press.
+      if (!this._bgTransport!.parkBgLoad(url)) this._am.activeElement.src = url
+      if (parked && parked.position > 0) this._applyWebStartPosition(this._bgTransport!.sessionElement, parked.position)
+      setPlaybackState('paused')
+      this._qm.promoteActiveTrack()
+      this._qm.replenishAutoQueue()
+      return
+    }
     setPlaybackState('playing')
 
     const started = await this._bgTransport!.startBgLoad(url)
@@ -1783,6 +1832,7 @@ export class PlaybackManager {
     // The queue was already advanced by the caller (next/prev/select/play);
     // the machine's 'reload' decision loads this resolved track.
     this._pendingBgTrack = track
+    this._wantsPlay = true
     this._bgTransport!.loadRequest()
   }
 
@@ -1983,20 +2033,23 @@ export class PlaybackManager {
     this._stm.clearPendingStop()
     if (this.isNative()) {
       if (get(currentTrack) && this._nativeTransport?.engaged) {
-        await this._nativeTransport.play().catch(() => {})
+        const transport = this._nativeTransport
+        const delivered = await transport.play().then(() => true, () => false)
+        // A Pause pressed while the command was under way is the newer press.
+        if (transport.desiredPlaying === false) return
         // 2026-11-17: a SURFACED engine may still be unable to start — that is
         // what surfaced it, and the explicit Play only re-opens its ladder. Do
-        // not claim playback: the native state edge owns the truth, and a
-        // failed start emits no edge (the engine was already not playing), so
-        // an optimistic 'playing' here would sit over the restart banner with
-        // nothing to correct it.
-        if (!get(engineUnavailable)) setPlaybackState('playing')
+        // not claim playback: the engine's own report owns the truth, also
+        // before it surfaces (E15).
+        if (!delivered) setPlaybackState('paused')
+        else if (!get(engineUnavailable)) setPlaybackState(transport.reportedState ?? 'playing')
       } else {
         await this._playFirstInQueue()
       }
       return
     }
 
+    this._wantsPlay = true
     // Lock-screen/app play while bg-engaged (also consumes a bg park — the
     // machine resumes the parked tail). Never touches the fg elements.
     const bg = this._bgTransport
@@ -2014,16 +2067,53 @@ export class PlaybackManager {
     // (never ended), so plain play() continues the tail and the re-fired
     // `ended` advances. clearPendingStop() above already cleared the park state.
     const el = this._am.activeElement
-    if (el.src && el.src !== '') {
-      try {
-        await el.play()
-        if (pauseGeneration === this._foregroundPauseGeneration) setPlaybackState('playing')
-      } catch {
-        /* play rejected — autoplay policy or no user gesture */
-      }
-    } else {
+    const track = get(currentTrack)
+    if (!track || !el.src) {
       await this._playFirstInQueue()
+      return
     }
+    if (el.error) {
+      await this._reloadCurrent(track)
+      return
+    }
+    try {
+      await el.play()
+    } catch (err) {
+      // Superseded by a Pause or a newer load: that one owns the outcome.
+      const name = err instanceof Error ? err.name : ''
+      if (name === 'AbortError' || pauseGeneration !== this._foregroundPauseGeneration) return
+      if (name === 'NotSupportedError') await this._reloadCurrent(track)
+      else this._playRefused(name)
+      return
+    }
+    const audible = await this._confirmAudible()
+    if (pauseGeneration !== this._foregroundPauseGeneration) return
+    if (audible) {
+      setPlaybackState('playing')
+      return
+    }
+    this._am.pause()
+    this._playRefused('context not running')
+  }
+
+  /** The phone may be locked while the context is asked. The background element
+   *  then carries the sound, and it does not use the context at all. */
+  private async _confirmAudible(): Promise<boolean> {
+    return (await this._am.confirmAudible()) || this._bgTransport?.engaged === true
+  }
+
+  /** The element lost its source (network, decoder): Play loads it again and
+   *  goes on where it stopped. */
+  private async _reloadCurrent(track: Track): Promise<void> {
+    latchSeekIntent(this._seekIntent, track.trackId, get(currentTime))
+    await this._loadAndPlay(track)
+  }
+
+  /** A press that led to no sound says so, and the button offers Play again. */
+  private _playRefused(reason: string): void {
+    dbgDanger('playback', `play refused: ${reason}`)
+    setPlaybackState('paused')
+    offlineNotice.set(PLAY_REFUSED_NOTICE)
   }
 
   pause(): void {
@@ -2033,6 +2123,8 @@ export class PlaybackManager {
       return
     }
     ++this._foregroundPauseGeneration
+    this._wantsPlay = false
+    this._webTransport?.cancelPending()
     // The engaged-pause filter: while bg-engaged the AUDIBLE element is the bg
     // element (via the machine) — pausing the fg element would silently fail
     // to stop background audio, and a swap-settle fg pause must never write

@@ -27,6 +27,7 @@ import { RetryPolicy, type RetryPolicyConfig } from './retryPolicy'
 import { dbgAlways, dbgDanger } from '../debugLog'
 import { assessEnded } from './truncationEvidence'
 import type { PlaybackTransport, PlayLoadedResult, ReplayGainFields, TransportEndedEvent, TransportTrack } from './types'
+import { START_PAUSED } from './types'
 
 /** The HTMLMediaElement error dictionary (mediaError.code) — the ONE
  *  diagnostic an element error carries. Names map to the user-meaningful
@@ -120,6 +121,9 @@ export class WebTransport implements PlaybackTransport {
   private _lastTrackId: string | null = null
   private _retryTrackId: string | null = null
   private _retryCancel: (() => void) | null = null
+  /** The latest start; an older one must not touch the element again. */
+  private _startId = 0
+  private _startPaused = false
 
   onTrackEnded: ((event: TransportEndedEvent) => void) | null = null
   onRetry: ((trackId: string) => void) | null = null
@@ -167,6 +171,8 @@ export class WebTransport implements PlaybackTransport {
 
   async playLoaded(track: TransportTrack): Promise<PlayLoadedResult> {
     const el = this._engine.activeElement
+    const startId = ++this._startId
+    this._startPaused = false
     let playAttempt = 0
     let played = false
     let errorName: string | null = null
@@ -184,6 +190,10 @@ export class WebTransport implements PlaybackTransport {
         // device too starved to START audio must not auto-advance forever,
         // and a slow network is excluded by the watch's progress check.
         errorName = err instanceof Error ? err.name : null
+        // Pause rejects a pending play() with AbortError. Trying again would
+        // start the song the user just paused (A28).
+        if (startId !== this._startId) return { started: false, errorName: 'AbortError' }
+        if (this._startPaused) return this._parked(track)
         playAttempt++
         // Parity with the native transport's error events (2026-09-20): the
         // rejection name + attempt are the decision input the manager routes
@@ -198,13 +208,36 @@ export class WebTransport implements PlaybackTransport {
           return { started: false, errorName }
         }
         await this._timers.sleep(Math.pow(2, playAttempt) * 500)
+        if (startId !== this._startId) return { started: false, errorName: 'AbortError' }
+        if (this._startPaused) return this._parked(track)
       }
     }
+    this._adopt(track)
+    return { started: true, errorName: null }
+  }
+
+  private _adopt(track: TransportTrack): void {
     this._engine.reapplyEffects()
     this._engine.applyReplayGain(track.replayGain, track.albumReplayGain)
     this._resetRetry()
     this._lastTrackId = track.trackId
-    return { started: true, errorName: null }
+  }
+
+  private _parked(track: TransportTrack): PlayLoadedResult {
+    this._adopt(track)
+    return { started: false, errorName: START_PAUSED }
+  }
+
+  /** The element holds this song but must not start: a later Play plays it. */
+  parkLoaded(track: TransportTrack): void {
+    ++this._startId
+    this._adopt(track)
+  }
+
+  /** The user paused: nothing that is still pending may start sound (A28). */
+  cancelPending(): void {
+    this._startPaused = true
+    this._resetRetry()
   }
 
   /** One el.play() raced against the progress-aware settle watch. The
