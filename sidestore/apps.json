@@ -16,11 +16,19 @@
       "iconURL": "https://sieradni.github.io/mmdrome/icon-512.png",
       "tintColor": "8E8E93",
       "category": "music",
-      "version": "1.16.0",
-      "versionDate": "2027-01-01T06:39:04.950Z",
-      "versionDescription": "Downloaded songs no longer look gone while their files are still on the phone, and files the app had lost track of are found again at the next start. Without a connection, a Downloaded button beside Filter shows only the songs you have saved, and a strip says how many can play and opens Downloads. Play all starts at a song that can play, and the library refreshes when the connection returns. A crossfade now happens completely or not at all: if the next song is not ready, the current one plays to its end and the next starts at its beginning.",
-      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.16.0/mmdrome.ipa",
+      "version": "1.16.1",
+      "versionDate": "2027-01-02T12:20:21.560Z",
+      "versionDescription": "Play and pause now do what the button says, with one press. After another app or a call took the audio, the first press plays again, also from a headset or the lock screen. While a song is buffering, one press pauses it. Pausing while a song starts, during a retry or right after a skip holds, and the next press plays that song. Play works again after the queue has ended, and no longer waits for another song's download. If playback cannot start, the app says so.",
+      "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.16.1/mmdrome.ipa",
       "versions": [
+        {
+          "version": "1.16.1",
+          "buildVersion": "113",
+          "date": "2027-01-02T12:20:21.560Z",
+          "localizedDescription": "Play and pause now do what the button says, with one press. After another app or a call took the audio, the first press plays again, also from a headset or the lock screen. While a song is buffering, one press pauses it. Pausing while a song starts, during a retry or right after a skip holds, and the next press plays that song. Play works again after the queue has ended, and no longer waits for another song's download. If playback cannot start, the app says so.",
+          "downloadURL": "https://github.com/sieradni/mmdrome/releases/download/ios-v1.16.1/mmdrome.ipa",
+          "minOSVersion": "15.0"
+        },
         {
           "version": "1.16.0",
           "buildVersion": "112",
@@ -1025,6 +1033,15 @@
   ],
   "news": [
     {
+      "title": "mmdrome 1.16.1",
+      "identifier": "ios-v1.16.1",
+      "appID": "com.mmdrome.player",
+      "caption": "Play and pause now do what the button says, with one press. After another app or a call took the audio, the first press plays again, also fr",
+      "date": "2027-01-02T12:20:21.560Z",
+      "tintColor": "8E8E93",
+      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
+    },
+    {
       "title": "mmdrome 1.16.0",
       "identifier": "ios-v1.16.0",
       "appID": "com.mmdrome.player",
@@ -1057,15 +1074,6 @@
       "appID": "com.mmdrome.player",
       "caption": "Albums play in disc and track order, and albums that share a name are no longer merged. Your library shows straight away at startup and refr",
       "date": "2026-12-24T01:10:38.597Z",
-      "tintColor": "8E8E93",
-      "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
-    },
-    {
-      "title": "mmdrome 1.12.7",
-      "identifier": "ios-v1.12.7",
-      "appID": "com.mmdrome.player",
-      "caption": "Honest empty, cancelled, and source-error library states; improved transport, loop, push, and navigation accessibility; occurrence-keyed pre",
-      "date": "2026-12-19T07:18:54.126Z",
       "tintColor": "8E8E93",
       "imageURL": "https://sieradni.github.io/mmdrome/icon-512.png"
     }
