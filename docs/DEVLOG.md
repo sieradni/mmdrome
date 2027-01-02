@@ -3230,3 +3230,16 @@ Crossfade (A26): the web version switched to the next song before knowing that i
 - The WebDAV checks failed on every branch: Alpine keeps only the newest build of a package, so the pinned nginx 1.30.6 was gone. The pin is now 1.30.9 and will need the same update when Alpine moves on.
 - If the speed is raised during a fade, the old song ends before the fade does and the new one jumps to its full level.
 - `pushchanges.spec.ts` ("bucket breakdown") failed once in the full run, under load, and passed 12 of 12 alone.
+
+## 2027-01-02 — Play and pause that did nothing
+
+The maintainer asked for every case in which a press on play or pause has no effect. Twelve were found, by reading and by running the real manager and transports over fakes. They come down to three causes, now rules A27 to A29 and E15.
+
+- **The button said something else than the speaker.** iOS: a toggle followed the wish to play, which survives another app taking the audio, so the first press paused silence. A refused start was shown as playing, and buffering as paused. Web: nothing listened when the system paused the background element, a queue that ended there stayed "playing", and a refused `play()` was swallowed.
+- **An older command finished after the newer press.** Pausing while a song started was read as a failed start and repeated a second later. A pause did not cancel the retry after a lost connection, nor the load of a quick skip.
+- **Play waited for, or used, the wrong thing.** After the last song `src = ''` read back as the page's address. `AudioContext.resume()` was awaited without a limit. On iOS Play waited for any download, also another song's.
+
+A song paused before it starts now stays loaded, and the next press plays it. A start the system refuses ends in "Playback could not start. Press play again."
+
+- Checked: unit tests, a browser test for the end of the queue, and the Swift core tests on Linux. `AudioEngine.swift` and `BackgroundAudioPlugin.swift` were only parsed; CI compiles them.
+- Not checked on an iPhone: calls and other apps taking the audio, headset and lock screen presses, Safari in the background.
